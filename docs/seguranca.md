@@ -44,6 +44,10 @@ motoboy. A política é **sessão longa com renovação silenciosa**:
   (férias longas, troca de aparelho, celular perdido).
 - Desmarcando "manter conectado" (computador compartilhado, por exemplo):
   expira após **12 horas sem uso** e o cookie morre ao fechar o navegador.
+- Ao abrir/recarregar, o painel (e a visão web do motoboy) tenta restaurar
+  a sessão **pelo cookie**, sempre — sem depender de flag em
+  `localStorage`. Criar a primeira loja já emite a sessão "manter
+  conectado" e entra direto.
 - Por que 30 dias? É o equilíbrio entre não atrapalhar quem trabalha e
   não deixar uma sessão esquecida viva para sempre: um aparelho perdido
   sem uso perde o acesso sozinho em um mês — e dá para derrubar na hora
@@ -125,7 +129,11 @@ filtrado no servidor, nunca confiando na tela.
 - `client_id`/`client_secret` da aplicação **só no servidor** (variáveis de
   ambiente); o token OAuth é obtido e guardado só no servidor. Painel e APK
   nunca veem credencial do iFood.
-- Cada loja guarda apenas o seu `merchantId`.
+- Cada loja guarda apenas o seu `merchantId` (editável só pelo
+  administrador em **Configurações → Integração iFood**, único por loja —
+  é ele que roteia eventos/pedidos para a loja certa). A página mostra só
+  status e presença das credenciais, nunca valores; o botão **Testar
+  conexão** autentica no servidor sem expor segredo.
 - Webhook exige **assinatura HMAC-SHA256** válida; sem segredo configurado,
   o endpoint fica desligado.
 - O localizador (código que confirma a entrega no iFood) é cifrado no

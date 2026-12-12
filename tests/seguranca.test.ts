@@ -344,3 +344,80 @@ test("expurgo LGPD anonimiza pedido antigo e apaga sessão expirada", async () =
   assert.equal(rows[0].cliente, "(removido)");
   assert.equal(rows[0].endereco, "");
 });
+
+test("configurações: admin salva nome e merchantId; despachante só consulta status", async () => {
+  // Loja própria do teste (o admin demo fica bloqueado no teste de bloqueio).
+  const cadastro = await chamar("/api/lojas/cadastro", {
+    metodo: "POST",
+    corpo: {
+      nomeLoja: "Loja Config (teste)", nomeAdmin: "Admin Config",
+      emailAdmin: "admin@loja-config.example", senhaAdmin: "senha-forte-111",
+      lat: -15.8, lng: -48.1,
+    },
+  });
+  assert.equal(cadastro.status, 201);
+  const token = cadastro.dados.token;
+  const estado = await chamar("/api/estado", { token });
+  assert.equal(estado.dados.integracaoIfood.ligado, false);
+  assert.match(estado.dados.integracaoIfood.webhookUrl, /\/api\/ifood\/webhook$/);
+  assert.ok(!JSON.stringify(estado.dados.integracaoIfood).includes("SECRET"));
+
+  await chamar("/api/usuarios", {
+    metodo: "POST", token,
+    corpo: { nome: "Despacho Config", login: "despacho@loja-config.example",
+             senha: "despacho-forte-111", perfil: "despachante" },
+  });
+  const despacho = await login("despacho@loja-config.example", "despacho-forte-111");
+  assert.equal(
+    (await chamar("/api/loja/configuracoes", {
+      metodo: "POST", token: despacho.dados.token, corpo: { ifoodMerchantId: "merchant-x" },
+    })).status,
+    403,
+  );
+  assert.equal(
+    (await chamar("/api/ifood/testar-conexao", {
+      metodo: "POST", token: despacho.dados.token, corpo: {},
+    })).status,
+    403,
+  );
+
+  const invalido = await chamar("/api/loja/configuracoes", {
+    metodo: "POST", token, corpo: { ifoodMerchantId: "id com espaços!" },
+  });
+  assert.equal(invalido.status, 400);
+
+  const ok = await chamar("/api/loja/configuracoes", {
+    metodo: "POST", token,
+    corpo: { nome: "Loja Config Renomeada", ifoodMerchantId: "merchant-config-123" },
+  });
+  assert.equal(ok.status, 200);
+  assert.equal(ok.dados.loja.nome, "Loja Config Renomeada");
+  assert.equal(ok.dados.loja.ifoodMerchantId, "merchant-config-123");
+  const depois = await chamar("/api/estado", { token });
+  assert.equal(depois.dados.integracaoIfood.merchantId, "merchant-config-123");
+
+  // Mesmo merchantId em outra loja: recusado (roteamento não pode confundir).
+  const cadastroD = await chamar("/api/lojas/cadastro", {
+    metodo: "POST",
+    corpo: {
+      nomeLoja: "Loja D (teste)", nomeAdmin: "Admin D",
+      emailAdmin: "admin@loja-d.example", senhaAdmin: "senha-forte-222",
+      lat: -15.8, lng: -48.1,
+    },
+  });
+  assert.equal(cadastroD.status, 201);
+  const duplicado = await chamar("/api/loja/configuracoes", {
+    metodo: "POST", token: cadastroD.dados.token,
+    corpo: { ifoodMerchantId: "merchant-config-123" },
+  });
+  assert.equal(duplicado.status, 409);
+
+  // Testar conexão sem credenciais no ambiente: estado claro, sem valores.
+  const teste = await chamar("/api/ifood/testar-conexao", {
+    metodo: "POST", token, corpo: {},
+  });
+  assert.equal(teste.status, 200);
+  assert.equal(teste.dados.ligado, false);
+  assert.equal(teste.dados.ok, false);
+  assert.match(teste.dados.mensagem, /IFOOD_CLIENT_ID/);
+});

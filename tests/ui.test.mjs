@@ -23,8 +23,11 @@ const pedido = (id, codigo) => ({
   temBebida: false, observacaoCliente: "", observacaoLoja: "", status: "confirmado",
 });
 const estadoFake = () => ({
-  loja: { nome: "Sushi Demo", aberta: true, lat: -15.8267, lng: -48.1139 },
+  loja: { nome: "Sushi Demo", aberta: true, lat: -15.8267, lng: -48.1139, ifoodMerchantId: "merchant-demo-1" },
+  eu: { id: "u1", nome: "Admin", perfil: "administrador" },
   ifoodLigado: false,
+  integracaoIfood: { ligado: false, credenciaisPresentes: false, webhookConfigurado: false,
+    merchantId: "merchant-demo-1", webhookUrl: "https://rotacerta-teste.onrender.com/api/ifood/webhook" },
   pedidos: [pedido("p1", "1001"), pedido("p2", "1002"), pedido("p3", "1003")],
   motoboys: [
     { id: "m1", nome: "Carlos", placa: "ABC1D23", cpf: "***.***.***-01", ativoHoje: true, status: "na_loja", ordemFila: 1, diaria: 80 },
@@ -44,6 +47,12 @@ function abrirPainel(html, chamadas) {
         let corpo = {};
         if (caminho === "/api/estado") corpo = window.__estadoPosDespacho || estadoFake();
         if (caminho === "/api/despachar") corpo = { ifoodAvisado: false };
+        if (caminho === "/api/loja/configuracoes") {
+          const c = opts.body ? JSON.parse(opts.body) : {};
+          corpo = { loja: { ...estadoFake().loja, nome: c.nome, ifoodMerchantId: c.ifoodMerchantId } };
+        }
+        if (caminho === "/api/ifood/testar-conexao")
+          corpo = { ligado: false, ok: false, mensagem: "Credenciais ainda não configuradas no servidor (IFOOD_CLIENT_ID e IFOOD_CLIENT_SECRET no Environment do Render)." };
         if (caminho === "/api/loja/localizacao") {
           const c = opts.body ? JSON.parse(opts.body) : {};
           corpo = { loja: { ...estadoFake().loja, lat: c.lat, lng: c.lng } };
@@ -163,7 +172,7 @@ for (const [rotulo, caminho] of [
        dLoc.getElementById("cadLng").value === "-48.140000",
        "'Usar minha localização' centra o pin no aparelho");
 
-    // Edição na aba Mapa e valores, a partir das coordenadas salvas
+    // Edição na aba Configurações, a partir das coordenadas salvas
     const chamadasLoc = [];
     const wEd = abrirPainel(html, chamadasLoc);
     const dEd = wEd.document;
@@ -188,7 +197,7 @@ for (const [rotulo, caminho] of [
           window.__pins.push(mk); return mk; },
         divIcon(o){ return o; },
       };`);
-    wEd.eval(`estado = ${JSON.stringify(estadoFake())}; render(); trocarAba('mapa');`);
+    wEd.eval(`estado = ${JSON.stringify(estadoFake())}; render(); trocarAba('config');`);
     await dormir(60);
     ok(dEd.getElementById("locLat").value === "-15.826700" &&
        dEd.getElementById("locLng").value === "-48.113900",
@@ -202,6 +211,34 @@ for (const [rotulo, caminho] of [
     const postLoc = chamadasLoc.find(c => c.caminho === "/api/loja/localizacao");
     ok(postLoc && postLoc.corpo.lat === -15.827 && postLoc.corpo.lng === -48.114,
        "salvar localização envia as coordenadas do pin");
+
+    // Aba Configurações: dados da loja + integração iFood com passo a passo
+    ok(!!dEd.querySelector('[data-aba-btn="config"]') &&
+       !!dEd.querySelector('[data-aba="config"]'),
+       "aba Configurações existe no painel");
+    ok(dEd.getElementById("cfgNomeLoja").value === "Sushi Demo" &&
+       dEd.getElementById("cfgMerchantId").value === "merchant-demo-1",
+       "configurações preenchem nome da loja e merchantId salvos");
+    ok(dEd.getElementById("cfgStatusIfood").textContent.includes("iFood desligado") &&
+       dEd.getElementById("cfgWebhookUrl").textContent ===
+         "https://rotacerta-teste.onrender.com/api/ifood/webhook",
+       "status do iFood e URL do webhook aparecem nas configurações");
+    const textoCfg = dEd.querySelector('[data-aba="config"]').textContent;
+    ok(textoCfg.includes("IFOOD_CLIENT_ID") && textoCfg.includes("IFOOD_CLIENT_SECRET") &&
+       textoCfg.includes("Environment") && textoCfg.includes("Nunca mande client_secret por chat"),
+       "passo a passo manda colar credenciais no Render, nunca no chat");
+    dEd.getElementById("cfgMerchantId").value = "merchant-novo-2";
+    await wEd.eval("salvarConfiguracoes()");
+    const postCfg = chamadasLoc.find(c => c.caminho === "/api/loja/configuracoes");
+    ok(postCfg && postCfg.corpo.ifoodMerchantId === "merchant-novo-2",
+       "salvar configurações envia o merchantId");
+    await wEd.eval("testarConexaoIfood()");
+    ok(dEd.getElementById("cfgTesteResultado").textContent.includes("IFOOD_CLIENT_ID"),
+       "testar conexão mostra o estado sem expor segredo");
+    // Reload: restauração tenta o cookie sempre, sem depender de flag local
+    ok(html.includes("token = 'cookie'; carregar();") &&
+       !html.includes("if(localStorage.getItem('rotacerta_logado'))"),
+       "abrir/recarregar tenta restaurar a sessão pelo cookie, sem flag local");
   }
 
   const chamadas = [];
@@ -371,7 +408,7 @@ for (const caminho of [join(raiz, "web", "motoboy.html"), join(apkWww, "motoboy.
   const dom = new JSDOM(html, {
     url: "http://localhost/motoboy.html", runScripts: "dangerously", pretendToBeVisual: true,
     virtualConsole: vc,
-    beforeParse(window) { window.scrollTo = () => {}; window.fetch = async () => ({ ok: true, status: 200, headers: { get: () => null }, json: async () => ({}) }); },
+    beforeParse(window) { window.scrollTo = () => {}; window.fetch = async () => ({ ok: false, status: 401, headers: { get: () => null }, json: async () => ({ erro: "Faça login" }) }); },
   });
   const w = dom.window, d = w.document;
   w.eval(`dados = { eu:{nome:'Carlos',status:'em_rota'}, loja:{nome:'Sushi Demo'}, saldo:87,

@@ -261,3 +261,38 @@ test("administrador desativa usuário da loja e exportação pede confirmação 
     200,
   );
 });
+
+test("reload da página: só o cookie restaura a sessão, sem relogar", async () => {
+  const r = await login("admin@loja.demo", "admin123", { manterConectado: true });
+  assert.equal(r.status, 200);
+  const cookie = (r.headers.get("set-cookie") ?? "").split(";")[0];
+  assert.match(cookie, /^rotacerta_sessao=/);
+  // Simula recarregar a página: nova requisição só com o cookie do navegador.
+  const estado = await chamar("/api/estado", { cookie });
+  assert.equal(estado.status, 200);
+  assert.equal(estado.dados.eu.perfil, "administrador");
+  const deNovo = await chamar("/api/estado", { cookie });
+  assert.equal(deNovo.status, 200);
+});
+
+test("criar a primeira loja já entra logado: cookie do cadastro vale no reload", async () => {
+  const cadastro = await chamar("/api/lojas/cadastro", {
+    metodo: "POST",
+    corpo: {
+      nomeLoja: "Loja Nova (teste)",
+      nomeAdmin: "Admin Novo",
+      emailAdmin: "admin@loja-nova.example",
+      senhaAdmin: "senha-forte-789",
+      lat: -15.819,
+      lng: -48.108,
+    },
+  });
+  assert.equal(cadastro.status, 201);
+  const setCookie = cadastro.headers.get("set-cookie") ?? "";
+  assert.match(setCookie, /HttpOnly/);
+  assert.match(setCookie, /Max-Age=2592000/); // manter conectado: 30 dias
+  const cookie = setCookie.split(";")[0];
+  const estado = await chamar("/api/estado", { cookie });
+  assert.equal(estado.status, 200);
+  assert.equal(estado.dados.loja.nome, "Loja Nova (teste)");
+});

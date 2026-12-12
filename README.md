@@ -39,7 +39,9 @@ só expira após **30 dias sem uso** e cada uso renova o prazo em silêncio
 (token opaco com hash no banco, girando 1x/dia sem pedir senha; reuso de
 token antigo derruba a sessão). Desmarcado: 12h sem uso. Revogação imediata
 ao sair de todos os aparelhos, trocar a senha ou o administrador encerrar
-sessões/desativar a conta (aba Motoboys do painel). Detalhes e justificativa
+sessões/desativar a conta (aba Motoboys do painel). Recarregar a página
+não pede login: o painel tenta restaurar a sessão pelo cookie sempre ao
+abrir, e criar a primeira loja já entra logado. Detalhes e justificativa
 em [`docs/seguranca.md`](docs/seguranca.md).
 
 ## Rodar local (desenvolvimento)
@@ -128,8 +130,9 @@ de migração.
    loja, toque no ponto certo, arraste o pin ou use **Usar minha
    localização**; latitude/longitude acompanham ao vivo e podem ser
    digitadas para ajuste fino. Depois, o administrador pode corrigir o
-   ponto em **Mapa e valores → Localização da loja**.
-3. Você entra como administrador. Cadastre despachante e motoboys (cada
+   ponto em **Configurações → Localização da loja**.
+3. Você já entra logado como administrador (sem precisar relogar ao
+   recarregar). Cadastre despachante e motoboys (cada
    motoboy ganha login pelo telefone + senha forte que você define e passa
    para ele), ajuste a tabela de valores com a loja fechada e abra a loja.
 4. No APK, card **Servidor de teste**: cole a URL do Render e salve. Painel
@@ -137,7 +140,14 @@ de migração.
 
 ### 5. Sandbox do iFood
 
-Com `IFOOD_CLIENT_ID/SECRET` preenchidos, gere um pedido de teste no Portal
+Na aba **Configurações** do painel ficam os dados da loja, o mapa de
+localização e a **Integração iFood**: status (ligado/desligado), campo do
+**merchantId** daquela loja, botão **Testar conexão**, a URL do webhook
+(`https://<seu-servico>.onrender.com/api/ifood/webhook`) e o passo a passo
+de onde colar as credenciais (Render → serviço → **Environment** →
+`IFOOD_CLIENT_ID`/`IFOOD_CLIENT_SECRET`). O segredo nunca fica no app nem
+vai por chat. Com as credenciais preenchidas e o merchantId salvo, gere um
+pedido de teste no Portal
 do Desenvolvedor (menu **Testes**) e valide o fluxo: pedido no painel →
 despacho avisa o iFood → motoboy confirma com o código do cliente →
 confirmação oficial. Detalhes em `docs/ifood-sandbox.md`.

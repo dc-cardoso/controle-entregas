@@ -19,7 +19,7 @@ import { fileURLToPath } from "node:url";
 import * as dom from "./dominio.js";
 import * as db from "./db.js";
 import { bancoSeed, LOJA_DEMO_ID } from "./banco.js";
-import { ifoodLigado } from "./ifood/cliente.js";
+import { ifoodLigado, statusIntegracaoIfood, testarConexaoIfood } from "./ifood/cliente.js";
 import { pedidoSimulado } from "./ifood/simulador.js";
 import type { Banco, Usuario } from "./tipos.js";
 import { agora, mascararCpf, novoId } from "./util.js";
@@ -198,6 +198,20 @@ const limparCookieSessao = (res: ServerResponse): void => {
   );
 };
 
+// URL pública deste serviço (para mostrar a URL do webhook nas
+// Configurações). Host validado para não refletir header forjado.
+function urlPublica(req: IncomingMessage): string {
+  const host = String(req.headers.host ?? "");
+  if (!/^[a-z0-9.-]+(:\d+)?$/i.test(host)) return "";
+  const proto =
+    process.env.TRUST_PROXY === "1" && req.headers["x-forwarded-proto"] === "https"
+      ? "https"
+      : PRODUCAO
+        ? "https"
+        : "http";
+  return `${proto}://${host}`;
+}
+
 export interface OpcoesServidor {
   pool: db.PoolMinimo;
 }
@@ -250,11 +264,19 @@ export function criarServidor({ pool }: OpcoesServidor) {
         } catch {
           throw new ErroValidacao("JSON inválido");
         }
-        // Auditoria mínima, sem dados do cliente. O processamento do evento
-        // (buscar detalhes etc.) entra com o sandbox ligado.
-        await db.auditar(pool, null, null, "ifood.webhook", {
+        // Roteamento por loja: o merchantId do evento aponta para a loja
+        // dona dele (Configurações -> Integração iFood). Auditoria mínima,
+        // sem dados do cliente; o processamento do evento (buscar detalhes
+        // etc.) entra com o sandbox ligado.
+        const merchantId =
+          typeof evento.merchantId === "string" ? evento.merchantId.slice(0, 80) : null;
+        const lojaDoEvento = merchantId
+          ? await db.buscarLojaIdPorMerchantId(pool, merchantId)
+          : null;
+        await db.auditar(pool, lojaDoEvento, null, "ifood.webhook", {
           code: typeof evento.code === "string" ? evento.code.slice(0, 40) : null,
           orderId: typeof evento.orderId === "string" ? evento.orderId.slice(0, 64) : null,
+          merchantReconhecido: Boolean(lojaDoEvento),
         });
         return responder(res, 202, { ok: true });
       }
@@ -285,7 +307,24 @@ export function criarServidor({ pool }: OpcoesServidor) {
               ? undefined
               : textoValido(corpo.ifoodMerchantId, "merchantId iFood", { max: 80, obrigatorio: false }) || undefined,
         });
-        return responder(res, 201, { lojaId, usuario: usuarioPublico(admin) });
+        // Login automático: quem acabou de criar a loja já entra, com a
+        // mesma sessão longa "manter conectado" do login normal — recarregar
+        // a página não pede senha de novo.
+        const token = novoTokenSessao();
+        const sessao = await db.criarSessao(pool, token, admin, {
+          manterConectado: true,
+          aparelhoId:
+            typeof corpo.aparelhoId === "string" ? corpo.aparelhoId.slice(0, 128) : undefined,
+          aparelhoNome: "Painel da loja",
+        });
+        await db.auditar(pool, lojaId, admin.id, "loja.criada", {});
+        definirCookieSessao(req, res, token, true);
+        return responder(res, 201, {
+          lojaId,
+          token,
+          expiraEm: sessao.expiraEm,
+          usuario: usuarioPublico(admin),
+        });
       }
 
       // ---- login ----
@@ -432,6 +471,13 @@ export function criarServidor({ pool }: OpcoesServidor) {
             mensagens: b.mensagens,
             usuarios: ehAdmin ? b.usuarios.map(usuarioPublico) : [],
             ifoodLigado: ifoodLigado(),
+            // Página de Configurações: status (sem valores de segredo),
+            // merchantId desta loja e URL do webhook para o portal iFood.
+            integracaoIfood: {
+              ...statusIntegracaoIfood(),
+              merchantId: b.loja.ifoodMerchantId ?? "",
+              webhookUrl: `${urlPublica(req)}/api/ifood/webhook`,
+            },
           };
         });
         return responder(res, 200, estado);
@@ -458,6 +504,51 @@ export function criarServidor({ pool }: OpcoesServidor) {
           return b.loja;
         });
         return responder(res, 200, { loja });
+      }
+      // ---- configurações da loja e integração iFood (administrador) ----
+      if (metodo === "POST" && caminho === "/api/loja/configuracoes") {
+        if (!ehAdmin) return responder(res, 403, { erro: "Só administrador" });
+        let nome: string | undefined;
+        let merchantId: string | undefined;
+        if (corpo.nome !== undefined)
+          nome = textoValido(corpo.nome, "nome da loja", { max: 120 });
+        if (corpo.ifoodMerchantId !== undefined) {
+          merchantId = textoValido(corpo.ifoodMerchantId, "ID da loja no iFood (merchantId)", {
+            max: 80,
+            obrigatorio: false,
+          });
+          if (merchantId && !/^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(merchantId))
+            throw new ErroValidacao(
+              "ID da loja no iFood inválido: copie o merchantId exatamente como aparece no portal.",
+            );
+          if (merchantId) {
+            const dona = await db.buscarLojaIdPorMerchantId(pool, merchantId);
+            if (dona && dona !== lojaId)
+              return responder(res, 409, {
+                erro: "Este merchantId já está vinculado a outra loja no RotaCerta.",
+              });
+          }
+        }
+        const loja = await naLoja(async (b, tx) => {
+          if (nome !== undefined) b.loja.nome = nome;
+          if (merchantId !== undefined)
+            b.loja.ifoodMerchantId = merchantId || undefined;
+          await db.auditar(tx, lojaId, usuario.id, "loja.configuracoes_alteradas", {
+            nomeAlterado: nome !== undefined,
+            merchantIdDefinido: Boolean(b.loja.ifoodMerchantId),
+          });
+          return b.loja;
+        });
+        return responder(res, 200, { loja });
+      }
+      if (metodo === "POST" && caminho === "/api/ifood/testar-conexao") {
+        if (!ehAdmin) return responder(res, 403, { erro: "Só administrador" });
+        const resultado = await testarConexaoIfood();
+        await db.auditar(pool, lojaId, usuario.id, "ifood.teste_conexao", {
+          ligado: resultado.ligado,
+          ok: resultado.ok,
+        });
+        return responder(res, 200, resultado);
       }
       if (metodo === "POST" && caminho === "/api/tabela") {
         if (!ehAdmin) return responder(res, 403, { erro: "Só administrador" });

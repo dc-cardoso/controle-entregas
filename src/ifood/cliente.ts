@@ -15,6 +15,13 @@ const BASE = "https://merchant-api.ifood.com.br";
 export const ifoodLigado = (): boolean =>
   Boolean(process.env.IFOOD_CLIENT_ID && process.env.IFOOD_CLIENT_SECRET);
 
+// Status para a página de Configurações: só presença/ausência, NUNCA valores.
+export const statusIntegracaoIfood = () => ({
+  ligado: ifoodLigado(),
+  credenciaisPresentes: ifoodLigado(),
+  webhookConfigurado: Boolean(process.env.IFOOD_WEBHOOK_SECRET),
+});
+
 let tokenCache: { valor: string; expiraEm: number } | null = null;
 
 // OAuth 2.0 client_credentials. Renova antes de vencer (boa prática oficial).
@@ -23,6 +30,7 @@ export async function obterToken(): Promise<string> {
   if (tokenCache && tokenCache.expiraEm > Date.now() + 5 * 60_000) return tokenCache.valor;
   const resp = await fetch(`${BASE}/authentication/v1.0/oauth/token`, {
     method: "POST",
+    signal: AbortSignal.timeout(10_000),
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
     body: new URLSearchParams({
       grantType: "client_credentials",
@@ -82,3 +90,33 @@ export const despacharIfood = (orderId: string) =>
 // O código do cliente digitado no app do motoboy fica como prova interna.
 export const confirmarEntregaIfood = (orderId: string, localizador: string) =>
   chamar(`/order/v1.0/orders/${orderId}/verifyDeliveryCode`, "POST", { code: localizador });
+
+// Botão "Testar conexão" das Configurações: confirma que as credenciais do
+// ambiente autenticam no iFood, sem expor nenhum valor ao cliente.
+export async function testarConexaoIfood(): Promise<{
+  ligado: boolean;
+  ok: boolean;
+  mensagem: string;
+}> {
+  if (!ifoodLigado()) {
+    return {
+      ligado: false,
+      ok: false,
+      mensagem:
+        "Credenciais ainda não configuradas no servidor (IFOOD_CLIENT_ID e " +
+        "IFOOD_CLIENT_SECRET no Environment do Render).",
+    };
+  }
+  try {
+    await obterToken();
+    return { ligado: true, ok: true, mensagem: "Conexão com o iFood funcionando." };
+  } catch {
+    return {
+      ligado: true,
+      ok: false,
+      mensagem:
+        "As credenciais estão no servidor, mas o iFood recusou a autenticação " +
+        "ou não respondeu. Confira client_id/client_secret no Render.",
+    };
+  }
+}

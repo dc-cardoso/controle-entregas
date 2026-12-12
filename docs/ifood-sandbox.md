@@ -20,8 +20,14 @@
    ```
    IFOOD_CLIENT_ID=...
    IFOOD_CLIENT_SECRET=...
-   IFOOD_MERCHANT_ID=...   # id da loja de teste
    ```
+
+   No ambiente hospedado, essas variáveis vão no **Render → serviço →
+   Environment** (nunca no app, nunca por chat). O `merchantId` da loja de
+   teste **não** é variável de ambiente: ele é por loja e fica no painel,
+   em **Configurações → Integração iFood** (com status, botão **Testar
+   conexão** e a URL do webhook `https://<serviço>/api/ifood/webhook` para
+   cadastrar no portal, junto do `IFOOD_WEBHOOK_SECRET`).
 
 3. Reiniciar a API: `GET /api/saude` passa a mostrar `ifoodLigado: true`.
 4. No portal, menu **Testes → Gerar pedido de teste** na loja de teste.

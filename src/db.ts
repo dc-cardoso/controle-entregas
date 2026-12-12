@@ -588,6 +588,20 @@ export async function buscarUsuarioPorLogin(
   };
 }
 
+// Vínculo loja <-> iFood: cada loja guarda só o seu merchantId (os segredos
+// da aplicação ficam no ambiente do servidor). Usado para rotear eventos/
+// pedidos do iFood para a loja certa e impedir o mesmo merchantId em duas lojas.
+export async function buscarLojaIdPorMerchantId(
+  pool: Consultavel,
+  merchantId: string,
+): Promise<string | null> {
+  const { rows } = await pool.query(
+    "SELECT id FROM lojas WHERE ifood_merchant_id = $1",
+    [merchantId],
+  );
+  return rows[0]?.id ?? null;
+}
+
 // ------------------------------------------------- política de sessões
 // Objetivo (pedido do Daniel): ninguém reloga no uso normal. A sessão só
 // expira após um longo período SEM uso; usando o sistema, ela se renova
