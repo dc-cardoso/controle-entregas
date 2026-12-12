@@ -52,7 +52,8 @@ function abrirPainel(html, chamadas) {
           corpo = { loja: { ...estadoFake().loja, nome: c.nome, ifoodMerchantId: c.ifoodMerchantId } };
         }
         if (caminho === "/api/ifood/testar-conexao")
-          corpo = { ligado: false, ok: false, mensagem: "Credenciais ainda não configuradas no servidor (IFOOD_CLIENT_ID e IFOOD_CLIENT_SECRET no Environment do Render)." };
+          corpo = window.__testeIfood || { ligado: false, ok: false, lojasAutorizadas: [],
+            mensagem: "Credenciais ainda não configuradas no servidor (IFOOD_CLIENT_ID e IFOOD_CLIENT_SECRET no Environment do Render)." };
         if (caminho === "/api/loja/localizacao") {
           const c = opts.body ? JSON.parse(opts.body) : {};
           corpo = { loja: { ...estadoFake().loja, lat: c.lat, lng: c.lng } };
@@ -235,6 +236,29 @@ for (const [rotulo, caminho] of [
     await wEd.eval("testarConexaoIfood()");
     ok(dEd.getElementById("cfgTesteResultado").textContent.includes("IFOOD_CLIENT_ID"),
        "testar conexão mostra o estado sem expor segredo");
+    // Com credenciais: lista lojas autorizadas, marca a vinculada e preenche o ID
+    wEd.__testeIfood = { ligado: true, ok: true,
+      mensagem: "Conexão com o iFood funcionando. 2 lojas autorizadas encontradas.",
+      lojasAutorizadas: [
+        { id: "merchant-demo-1", nome: "Sushi Teste" },
+        { id: "merchant-teste-9", nome: "Outra Loja Teste" },
+      ] };
+    await wEd.eval("testarConexaoIfood()");
+    const linhasLojas = [...dEd.querySelectorAll("#cfgLojasAutorizadas .loja-autorizada")];
+    ok(linhasLojas.length === 2 &&
+       linhasLojas[0].textContent.includes("Sushi Teste") &&
+       linhasLojas[0].textContent.includes("vinculado") &&
+       linhasLojas[1].textContent.includes("merchant-teste-9"),
+       "testar conexão lista lojas autorizadas e marca a vinculada");
+    const botaoUsar = [...linhasLojas[1].querySelectorAll("button")]
+      .find(b => b.textContent.includes("Usar este ID"));
+    ok(!!botaoUsar, "cada loja autorizada tem botão 'Usar este ID'");
+    botaoUsar.click();
+    ok(dEd.getElementById("cfgMerchantId").value === "merchant-teste-9" &&
+       dEd.getElementById("cfgMerchantId").dataset.sujo === "1",
+       "'Usar este ID' preenche o merchantId para o admin salvar");
+    ok(textoCfg.includes("Usar este ID") && textoCfg.includes("simulador"),
+       "passo a passo explica escolher a loja e gerar pedido no simulador");
     // Reload: restauração tenta o cookie sempre, sem depender de flag local
     ok(html.includes("token = 'cookie'; carregar();") &&
        !html.includes("if(localStorage.getItem('rotacerta_logado'))"),

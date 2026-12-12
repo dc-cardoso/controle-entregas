@@ -22,39 +22,81 @@ export const statusIntegracaoIfood = () => ({
   webhookConfigurado: Boolean(process.env.IFOOD_WEBHOOK_SECRET),
 });
 
-let tokenCache: { valor: string; expiraEm: number } | null = null;
+let tokenCache: {
+  valor: string;
+  expiraEm: number;
+  clientId: string;
+  clientSecret: string;
+} | null = null;
+
+// Erro tipado para o "Testar conexão" explicar o problema sem vazar detalhes
+// internos nem valores de credenciais/token.
+class ErroIfood extends Error {
+  constructor(
+    readonly etapa: "autenticacao" | "api",
+    readonly status?: number,
+  ) {
+    super(`iFood ${etapa}${status ? ` HTTP ${status}` : ""}`);
+  }
+}
 
 // OAuth 2.0 client_credentials. Renova antes de vencer (boa prática oficial).
 export async function obterToken(): Promise<string> {
   if (!ifoodLigado()) throw new Error("Integração iFood desligada (sem credenciais no ambiente)");
-  if (tokenCache && tokenCache.expiraEm > Date.now() + 5 * 60_000) return tokenCache.valor;
-  const resp = await fetch(`${BASE}/authentication/v1.0/oauth/token`, {
-    method: "POST",
-    signal: AbortSignal.timeout(10_000),
-    headers: { "Content-Type": "application/x-www-form-urlencoded" },
-    body: new URLSearchParams({
-      grantType: "client_credentials",
-      clientId: process.env.IFOOD_CLIENT_ID!,
-      clientSecret: process.env.IFOOD_CLIENT_SECRET!,
-    }),
-  });
-  if (!resp.ok) throw new Error(`iFood auth falhou: HTTP ${resp.status}`);
-  const dados = (await resp.json()) as { accessToken: string; expiresIn: number };
-  tokenCache = { valor: dados.accessToken, expiraEm: Date.now() + dados.expiresIn * 1000 };
+  const clientId = process.env.IFOOD_CLIENT_ID!;
+  const clientSecret = process.env.IFOOD_CLIENT_SECRET!;
+  if (
+    tokenCache &&
+    tokenCache.clientId === clientId &&
+    tokenCache.clientSecret === clientSecret &&
+    tokenCache.expiraEm > Date.now() + 5 * 60_000
+  ) return tokenCache.valor;
+  let resp: Response;
+  try {
+    resp = await fetch(`${BASE}/authentication/v1.0/oauth/token`, {
+      method: "POST",
+      signal: AbortSignal.timeout(10_000),
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({
+        grantType: "client_credentials",
+        clientId,
+        clientSecret,
+      }),
+    });
+  } catch {
+    throw new ErroIfood("autenticacao");
+  }
+  if (!resp.ok) throw new ErroIfood("autenticacao", resp.status);
+  const dados = (await resp.json().catch(() => null)) as
+    | { accessToken?: string; expiresIn?: number }
+    | null;
+  if (!dados?.accessToken) throw new ErroIfood("autenticacao");
+  tokenCache = {
+    valor: dados.accessToken,
+    expiraEm: Date.now() + (dados.expiresIn ?? 3600) * 1000,
+    clientId,
+    clientSecret,
+  };
   return dados.accessToken;
 }
 
 async function chamar(caminho: string, metodo: "GET" | "POST", corpo?: unknown) {
   const token = await obterToken();
-  const resp = await fetch(`${BASE}${caminho}`, {
-    method: metodo,
-    headers: {
-      Authorization: `Bearer ${token}`,
-      "Content-Type": "application/json",
-    },
-    body: corpo === undefined ? undefined : JSON.stringify(corpo),
-  });
-  if (!resp.ok) throw new Error(`iFood ${metodo} ${caminho} falhou: HTTP ${resp.status}`);
+  let resp: Response;
+  try {
+    resp = await fetch(`${BASE}${caminho}`, {
+      method: metodo,
+      signal: AbortSignal.timeout(10_000),
+      headers: {
+        Authorization: `Bearer ${token}`,
+        "Content-Type": "application/json",
+      },
+      body: corpo === undefined ? undefined : JSON.stringify(corpo),
+    });
+  } catch {
+    throw new ErroIfood("api");
+  }
+  if (!resp.ok) throw new ErroIfood("api", resp.status);
   return resp.status === 202 || resp.status === 204 ? null : resp.json();
 }
 
@@ -91,17 +133,51 @@ export const despacharIfood = (orderId: string) =>
 export const confirmarEntregaIfood = (orderId: string, localizador: string) =>
   chamar(`/order/v1.0/orders/${orderId}/verifyDeliveryCode`, "POST", { code: localizador });
 
-// Botão "Testar conexão" das Configurações: confirma que as credenciais do
-// ambiente autenticam no iFood, sem expor nenhum valor ao cliente.
+export interface LojaAutorizadaIfood {
+  id: string;
+  nome: string;
+}
+
+// Lojas (merchants) que autorizaram este aplicativo. Para o app Distribuído,
+// é assim que o Daniel descobre o merchantId de teste direto no painel, sem
+// caçar o ID no portal. Devolvemos SÓ id + nome, mesmo que a API mande mais.
+export async function listarLojasAutorizadasIfood(): Promise<LojaAutorizadaIfood[]> {
+  const dados = await chamar("/merchant/v1.0/merchants", "GET");
+  const lista = Array.isArray(dados)
+    ? dados
+    : Array.isArray((dados as { merchants?: unknown })?.merchants)
+      ? (dados as { merchants: unknown[] }).merchants
+      : Array.isArray((dados as { items?: unknown })?.items)
+        ? (dados as { items: unknown[] }).items
+        : [];
+  const lojas: LojaAutorizadaIfood[] = [];
+  for (const item of lista) {
+    if (!item || typeof item !== "object") continue;
+    const m = item as Record<string, unknown>;
+    const id = typeof m.id === "string" ? m.id.trim() : "";
+    if (!id) continue;
+    const nomeBruto = [m.name, m.corporateName, m.tradeName].find(
+      (v) => typeof v === "string" && v.trim(),
+    ) as string | undefined;
+    lojas.push({ id, nome: nomeBruto?.trim() || "Loja sem nome no iFood" });
+  }
+  return lojas;
+}
+
+// Botão "Testar conexão" das Configurações: autentica com as credenciais do
+// ambiente e lista as lojas autorizadas para vincular o merchantId certo.
+// Nunca expõe token, client_id ou client_secret ao cliente.
 export async function testarConexaoIfood(): Promise<{
   ligado: boolean;
   ok: boolean;
   mensagem: string;
+  lojasAutorizadas: LojaAutorizadaIfood[];
 }> {
   if (!ifoodLigado()) {
     return {
       ligado: false,
       ok: false,
+      lojasAutorizadas: [],
       mensagem:
         "Credenciais ainda não configuradas no servidor (IFOOD_CLIENT_ID e " +
         "IFOOD_CLIENT_SECRET no Environment do Render).",
@@ -109,14 +185,55 @@ export async function testarConexaoIfood(): Promise<{
   }
   try {
     await obterToken();
-    return { ligado: true, ok: true, mensagem: "Conexão com o iFood funcionando." };
-  } catch {
+  } catch (e) {
+    const recusada = e instanceof ErroIfood && (e.status === 400 || e.status === 401 || e.status === 403);
     return {
       ligado: true,
       ok: false,
-      mensagem:
-        "As credenciais estão no servidor, mas o iFood recusou a autenticação " +
-        "ou não respondeu. Confira client_id/client_secret no Render.",
+      lojasAutorizadas: [],
+      mensagem: recusada
+        ? "O iFood recusou as credenciais. Confira se o client_id e o " +
+          "client_secret do aplicativo de teste Distribuído foram colados " +
+          "corretamente no Environment do Render."
+        : "As credenciais estão no servidor, mas o iFood não respondeu à " +
+          "autenticação. Tente de novo em alguns instantes.",
     };
   }
+  let lojas: LojaAutorizadaIfood[];
+  try {
+    lojas = await listarLojasAutorizadasIfood();
+  } catch (e) {
+    const semPermissao = e instanceof ErroIfood && (e.status === 401 || e.status === 403);
+    return {
+      ligado: true,
+      ok: false,
+      lojasAutorizadas: [],
+      mensagem: semPermissao
+        ? "Autenticou no iFood, mas o aplicativo não conseguiu listar as " +
+          "lojas autorizadas. Confira se o app de teste é do tipo " +
+          "Distribuído e se a loja de teste foi autorizada para ele no portal."
+        : "Autenticou no iFood, mas a API não respondeu ao listar as lojas " +
+          "autorizadas. Tente de novo em alguns instantes.",
+    };
+  }
+  if (!lojas.length) {
+    return {
+      ligado: true,
+      ok: true,
+      lojasAutorizadas: [],
+      mensagem:
+        "Conexão com o iFood funcionando, mas nenhuma loja autorizou este " +
+        "aplicativo ainda. No Portal do Desenvolvedor, autorize a loja de " +
+        "teste para o aplicativo Distribuído e teste de novo aqui.",
+    };
+  }
+  return {
+    ligado: true,
+    ok: true,
+    lojasAutorizadas: lojas,
+    mensagem:
+      `Conexão com o iFood funcionando. ${lojas.length} ` +
+      `${lojas.length === 1 ? "loja autorizada encontrada" : "lojas autorizadas encontradas"}: ` +
+      "escolha a loja abaixo, toque em “Usar este ID” e depois em Salvar.",
+  };
 }

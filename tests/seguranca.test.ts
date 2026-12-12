@@ -421,3 +421,91 @@ test("configurações: admin salva nome e merchantId; despachante só consulta s
   assert.equal(teste.dados.ok, false);
   assert.match(teste.dados.mensagem, /IFOOD_CLIENT_ID/);
 });
+
+test("testar conexão iFood: lista lojas autorizadas, erros claros e nenhum segredo", async () => {
+  const admin = await login("admin@loja-config.example", "senha-forte-111");
+  assert.equal(admin.status, 200);
+  const token = admin.dados.token;
+  const despacho = await login("despacho@loja-config.example", "despacho-forte-111");
+  assert.equal(
+    (await chamar("/api/ifood/testar-conexao", {
+      metodo: "POST", token: despacho.dados.token, corpo: {},
+    })).status,
+    403,
+    "despachante não testa conexão nem vê lojas autorizadas",
+  );
+
+  const fetchOriginal = globalThis.fetch;
+  const segredoFalso = "segredo-falso-nao-vazar";
+  const tokenFalso = "token-falso-nao-vazar";
+  let modo: "lista" | "vazia" | "auth-recusada" | "api-fora" = "lista";
+  process.env.IFOOD_CLIENT_ID = "client-id-falso";
+  process.env.IFOOD_CLIENT_SECRET = segredoFalso;
+  globalThis.fetch = (async (input: unknown, init?: unknown) => {
+    const url = String(input);
+    if (!url.startsWith("https://merchant-api.ifood.com.br/")) {
+      return (fetchOriginal as Function)(input, init);
+    }
+    if (url.includes("/authentication/v1.0/oauth/token")) {
+      if (modo === "auth-recusada")
+        return new Response(JSON.stringify({ error: "invalid_client" }), { status: 401 });
+      return Response.json({ accessToken: tokenFalso, expiresIn: 3600 });
+    }
+    if (url.includes("/merchant/v1.0/merchants")) {
+      if (modo === "api-fora") return new Response("erro", { status: 503 });
+      if (modo === "vazia") return Response.json([]);
+      return Response.json([
+        { id: "merchant-teste-1", name: "Loja Teste Um", corporateName: "LTU LTDA",
+          address: { street: "Rua Secreta, 1" }, taxId: "00.000.000/0001-00" },
+        { id: "merchant-teste-2", corporateName: "Loja Teste Dois LTDA" },
+        { name: "Sem ID, ignorar" },
+      ]);
+    }
+    return new Response("não mockado", { status: 404 });
+  }) as typeof fetch;
+  try {
+    const lista = await chamar("/api/ifood/testar-conexao", {
+      metodo: "POST", token, corpo: {},
+    });
+    assert.equal(lista.status, 200);
+    assert.equal(lista.dados.ok, true);
+    assert.deepEqual(lista.dados.lojasAutorizadas, [
+      { id: "merchant-teste-1", nome: "Loja Teste Um" },
+      { id: "merchant-teste-2", nome: "Loja Teste Dois LTDA" },
+    ]);
+    const textoLista = JSON.stringify(lista.dados);
+    assert.ok(!textoLista.includes(segredoFalso), "client_secret nunca na resposta");
+    assert.ok(!textoLista.includes(tokenFalso), "token nunca na resposta");
+    assert.ok(!textoLista.includes("Rua Secreta"), "só id e nome, nada além");
+
+    modo = "vazia";
+    const vazia = await chamar("/api/ifood/testar-conexao", {
+      metodo: "POST", token, corpo: {},
+    });
+    assert.equal(vazia.dados.ok, true);
+    assert.deepEqual(vazia.dados.lojasAutorizadas, []);
+    assert.match(vazia.dados.mensagem, /nenhuma loja autorizou/i);
+    assert.match(vazia.dados.mensagem, /autorize a loja de teste/i);
+
+    modo = "api-fora";
+    process.env.IFOOD_CLIENT_SECRET = segredoFalso + "-2"; // força reautenticar
+    const fora = await chamar("/api/ifood/testar-conexao", {
+      metodo: "POST", token, corpo: {},
+    });
+    assert.equal(fora.dados.ok, false);
+    assert.match(fora.dados.mensagem, /não respondeu ao listar/i);
+
+    modo = "auth-recusada";
+    process.env.IFOOD_CLIENT_SECRET = segredoFalso + "-3"; // força reautenticar
+    const recusada = await chamar("/api/ifood/testar-conexao", {
+      metodo: "POST", token, corpo: {},
+    });
+    assert.equal(recusada.dados.ok, false);
+    assert.match(recusada.dados.mensagem, /recusou as credenciais/i);
+    assert.ok(!JSON.stringify(recusada.dados).includes(segredoFalso));
+  } finally {
+    globalThis.fetch = fetchOriginal;
+    delete process.env.IFOOD_CLIENT_ID;
+    delete process.env.IFOOD_CLIENT_SECRET;
+  }
+});

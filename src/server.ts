@@ -878,6 +878,7 @@ export function criarServidor({ pool }: OpcoesServidor) {
         await db.auditar(pool, lojaId, usuario.id, "ifood.teste_conexao", {
           ligado: resultado.ligado,
           ok: resultado.ok,
+          lojasAutorizadas: resultado.lojasAutorizadas.length,
         });
         return responder(res, 200, resultado);
       }
