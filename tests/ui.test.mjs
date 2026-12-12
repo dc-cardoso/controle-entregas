@@ -644,5 +644,13 @@ ok(mainTs.includes("env(safe-area-inset-top"), "barra de troca de papel respeita
   wPainel.close();
 }
 
+// Estrutura HTML íntegra: um único <style> e </head> antes do <body> (regressão /plataforma)
+for (const arq of ["painel.html", "motoboy.html", "plataforma.html"]) {
+  const h = readFileSync(join(raiz, "web", arq), "utf8");
+  ok((h.match(/<style>/g) || []).length === 1 && (h.match(/<\/style>/g) || []).length === 1
+     && h.indexOf("</head>") > -1 && h.indexOf("</head>") < h.indexOf("<body"),
+     arq + " com estrutura head/style íntegra");
+}
+
 console.log(`\nUI: ${passou} passaram, ${falhou} falharam`);
 process.exit(falhou ? 1 : 0);
