@@ -27,7 +27,6 @@ export function bancoSeed(): Banco {
       aberta: true,
       lat: -15.8267, // Ceilândia/DF (aprox.) — ponto fictício da loja
       lng: -48.1139,
-      percentualRotaCancelada: 100,
     },
     usuarios: [
       { id: novoId(), nome: "Admin Demo", login: "admin@loja.demo", senhaHash: hashSenha("admin123"), perfil: "administrador" },

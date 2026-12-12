@@ -24,6 +24,8 @@ export interface Motoboy {
   status: StatusMotoboy;
   ordemFila: number; // posição na fila de espera
   diaria: number; // valor da diária configurado para ele
+  diariaAlteradaEm?: string; // última alteração do valor (vale p/ próximos lançamentos)
+  diariaAlteradaPor?: string;
   localizacao?: { lat: number; lng: number; em: string };
 }
 
@@ -37,6 +39,26 @@ export type StatusPedido =
   | "cancelado" // cancelado antes do despacho
   | "devolucao_pendente" // cancelado depois do despacho, aguardando retorno
   | "devolvido";
+
+// Pagamento da rota de um pedido cancelado APÓS o despacho: não entra
+// automático no faturamento. Fica "pendente" até a loja escolher uma opção
+// (integral, parcial/metade ou nenhum) e confirmar; só então vira
+// lançamento no extrato do motoboy. A decisão registrada é imutável —
+// correção posterior só por estorno/ajuste registrado.
+export type OpcaoPagamentoRotaCancelada = "integral" | "parcial" | "nenhum";
+
+export interface PagamentoRotaCancelada {
+  status: "pendente" | "decidido";
+  valorRota: number; // valor da rota congelado no despacho (base do cálculo)
+  motoboyId: string;
+  canceladoEm: string;
+  canceladoPor: string;
+  opcao?: OpcaoPagamentoRotaCancelada;
+  valorPago?: number; // integral = valorRota; parcial = metade; nenhum = 0
+  decididoEm?: string;
+  decididoPor?: string;
+  lancamentoId?: string; // lançamento taxa_cancelada gerado pela decisão
+}
 
 export interface Pedido {
   id: string;
@@ -71,6 +93,7 @@ export interface Pedido {
   tentativasCodigo: number;
   valorRecebido?: number; // dinheiro/cartão recebido na entrega (caixa da rota)
   codigoDevolucao?: string; // gerado pela loja, só a loja vê
+  pagamentoRotaCancelada?: PagamentoRotaCancelada; // só em cancelamento após despacho
   localizacaoErrada?: {
     latCorreta: number;
     lngCorreta: number;
@@ -144,7 +167,6 @@ export interface Banco {
     aberta: boolean;
     lat: number;
     lng: number;
-    percentualRotaCancelada: number; // 100 = paga integral
   };
   usuarios: Usuario[];
   motoboys: Motoboy[];

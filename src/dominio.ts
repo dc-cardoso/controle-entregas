@@ -1,6 +1,12 @@
 // Regras de negócio (o "cérebro"). Cada função recebe o banco, valida a regra
 // e devolve o resultado ou lança ErroDominio com mensagem para a tela.
-import type { Banco, Lancamento, Pedido, TabelaValores } from "./tipos.js";
+import type {
+  Banco,
+  Lancamento,
+  OpcaoPagamentoRotaCancelada,
+  Pedido,
+  TabelaValores,
+} from "./tipos.js";
 import { agora, codigoDevolucao, distanciaKm, hoje, novoId, sugereBebida } from "./util.js";
 
 export class ErroDominio extends Error {}
@@ -27,6 +33,21 @@ function lancar(b: Banco, l: Omit<Lancamento, "id" | "criadoEm">): Lancamento {
 
 export const saldoMotoboy = (b: Banco, motoboyId: string): number =>
   b.lancamentos.filter((l) => l.motoboyId === motoboyId).reduce((s, l) => s + l.valor, 0);
+
+// Diária editável por motoboy: muda o valor configurado daqui em diante.
+// Lançamentos já feitos NÃO mudam (extrato imutável); o próximo lançamento
+// de diária (novo dia/escala) já usa o valor novo.
+export function alterarDiariaMotoboy(b: Banco, motoboyId: string, valor: number, autor: string) {
+  const m = b.motoboys.find((x) => x.id === motoboyId);
+  if (!m) throw new ErroDominio("Motoboy não encontrado");
+  if (!Number.isFinite(valor) || valor < 0) {
+    throw new ErroDominio("Diária deve ser um valor válido, zero ou maior");
+  }
+  m.diaria = Math.round(valor * 100) / 100;
+  m.diariaAlteradaEm = agora();
+  m.diariaAlteradaPor = autor;
+  return m;
+}
 
 // Ativar na escala do dia lança a diária uma única vez por dia.
 export function definirAtivoHoje(b: Banco, motoboyId: string, ativo: boolean, autor: string) {
@@ -210,7 +231,10 @@ function atualizarStatusMotoboy(b: Banco, motoboyId: string) {
 }
 
 // Cancelamento (evento do iFood ou manual no protótipo).
-// Antes do despacho: só cancela. Depois: devolução pendente + taxa conforme regra.
+// Antes do despacho: só cancela, sem pagamento nem pendência.
+// Depois do despacho: devolução pendente e o pagamento da rota fica
+// PENDENTE de decisão da loja — nada entra no faturamento do motoboy
+// até a loja escolher integral, parcial (metade) ou nenhum pagamento.
 export function cancelarPedido(b: Banco, pedidoId: string, autor: string) {
   const p = buscarPedido(b, pedidoId);
   if (["entregue", "cancelado", "devolvido"].includes(p.status)) {
@@ -218,21 +242,68 @@ export function cancelarPedido(b: Banco, pedidoId: string, autor: string) {
   }
   if (p.status === "despachado" && p.motoboyId) {
     p.status = "devolucao_pendente";
-    const valor = ((p.valorRota ?? 0) * b.loja.percentualRotaCancelada) / 100;
-    if (valor > 0) {
-      lancar(b, {
-        motoboyId: p.motoboyId,
-        tipo: "taxa_cancelada",
-        valor,
-        descricao: `Rota cancelada após despacho — pedido ${p.codigo} (${b.loja.percentualRotaCancelada}%)`,
-        pedidoCodigo: p.codigo,
-        autor,
-      });
-    }
+    p.pagamentoRotaCancelada = {
+      status: "pendente",
+      valorRota: p.valorRota ?? 0,
+      motoboyId: p.motoboyId,
+      canceladoEm: agora(),
+      canceladoPor: autor,
+    };
     atualizarStatusMotoboy(b, p.motoboyId);
   } else {
     p.status = "cancelado";
   }
+  return p;
+}
+
+const ROTULO_OPCAO_CANCELADA: Record<OpcaoPagamentoRotaCancelada, string> = {
+  integral: "pagamento integral da rota",
+  parcial: "pagamento parcial (metade) da rota",
+  nenhum: "nenhum pagamento da rota",
+};
+
+// Decisão da loja sobre o pagamento da rota cancelada. Só depois dela o
+// valor entra no extrato do motoboy, como lançamento identificado (pedido,
+// opção, autor e horário). "Nenhum" também gera lançamento de R$ 0,00 —
+// assim a decisão fica auditável no extrato sem afetar o saldo. A decisão
+// é imutável: decidir de novo é recusado (correção só por estorno/ajuste).
+export function decidirPagamentoRotaCancelada(
+  b: Banco,
+  pedidoId: string,
+  opcao: OpcaoPagamentoRotaCancelada,
+  autor: string,
+) {
+  const p = buscarPedido(b, pedidoId);
+  const pendencia = p.pagamentoRotaCancelada;
+  if (!pendencia) {
+    throw new ErroDominio("Este pedido não tem pagamento de rota cancelada para decidir");
+  }
+  if (pendencia.status !== "pendente") {
+    throw new ErroDominio("Pagamento desta rota cancelada já foi decidido pela loja");
+  }
+  if (!["integral", "parcial", "nenhum"].includes(opcao)) {
+    throw new ErroDominio("Opção inválida: escolha integral, parcial (metade) ou nenhum pagamento");
+  }
+  const valorPago =
+    opcao === "integral"
+      ? pendencia.valorRota
+      : opcao === "parcial"
+        ? Math.round((pendencia.valorRota / 2) * 100) / 100
+        : 0;
+  const lanc = lancar(b, {
+    motoboyId: pendencia.motoboyId,
+    tipo: "taxa_cancelada",
+    valor: valorPago,
+    descricao: `Rota cancelada após despacho — pedido ${p.codigo}: ${ROTULO_OPCAO_CANCELADA[opcao]}`,
+    pedidoCodigo: p.codigo,
+    autor,
+  });
+  pendencia.status = "decidido";
+  pendencia.opcao = opcao;
+  pendencia.valorPago = valorPago;
+  pendencia.decididoEm = agora();
+  pendencia.decididoPor = autor;
+  pendencia.lancamentoId = lanc.id;
   return p;
 }
 
@@ -266,11 +337,44 @@ export function atualizarTabela(
   if (b.loja.aberta) {
     throw new ErroDominio("Feche a loja para alterar a tabela de valores");
   }
+  // Raio e valor podem ser digitados na tela: validar antes de versionar.
+  const faixasValidas = faixas.map((f) => {
+    const ateKm = Number(f.ateKm);
+    const valor = Number(f.valor);
+    if (!Number.isFinite(ateKm) || ateKm <= 0 || ateKm > 200) {
+      throw new ErroDominio("Raio da faixa deve ser maior que zero (em km)");
+    }
+    if (!Number.isFinite(valor) || valor < 0) {
+      throw new ErroDominio("Valor da faixa deve ser zero ou maior");
+    }
+    return { ateKm: Math.round(ateKm * 100) / 100, valor: Math.round(valor * 100) / 100 };
+  });
+  const regioesValidas = regioes.map((r) => {
+    const raioKm = Number(r.raioKm);
+    const valor = Number(r.valor);
+    if (!String(r.nome ?? "").trim()) throw new ErroDominio("Região precisa de um nome");
+    if (!Number.isFinite(raioKm) || raioKm <= 0 || raioKm > 100) {
+      throw new ErroDominio("Raio da região deve ser maior que zero (em km)");
+    }
+    if (!Number.isFinite(valor) || valor < 0) {
+      throw new ErroDominio("Valor da região deve ser zero ou maior");
+    }
+    if (!Number.isFinite(Number(r.lat)) || !Number.isFinite(Number(r.lng))) {
+      throw new ErroDominio("Região sem localização válida no mapa");
+    }
+    return {
+      nome: String(r.nome).trim(),
+      lat: Number(r.lat),
+      lng: Number(r.lng),
+      raioKm: Math.round(raioKm * 100) / 100,
+      valor: Math.round(valor * 100) / 100,
+    };
+  });
   const nova: TabelaValores = {
     versao: tabelaAtual(b).versao + 1,
     criadaEm: agora(),
-    faixas,
-    regioes,
+    faixas: faixasValidas,
+    regioes: regioesValidas,
   };
   b.tabelas.push(nova);
   return nova;

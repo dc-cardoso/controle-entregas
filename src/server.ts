@@ -58,6 +58,16 @@ const servidor = createServer(async (req, res) => {
   const metodo = req.method ?? "GET";
   const b = carregarBanco();
 
+  // CORS: o APK de teste pode apontar para esta API hospedada (origem
+  // capacitor://localhost). Sem cookies — autenticação é por token Bearer.
+  res.setHeader("Access-Control-Allow-Origin", "*");
+  res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization");
+  res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
+  if (metodo === "OPTIONS") {
+    res.writeHead(204);
+    return res.end();
+  }
+
   try {
     // ---- arquivos web ----
     if (metodo === "GET" && (caminho === "/" || caminho === "/painel")) {
@@ -156,6 +166,14 @@ const servidor = createServer(async (req, res) => {
       return responder(res, 200, { motoboy: motoboyPublico(m) });
     }
 
+    const rotaDiaria = caminho.match(/^\/api\/motoboys\/([^/]+)\/diaria$/);
+    if (metodo === "POST" && rotaDiaria) {
+      if (usuario.perfil !== "administrador") return responder(res, 403, { erro: "Só administrador" });
+      const m = dom.alterarDiariaMotoboy(b, rotaDiaria[1], Number(corpo.diaria), usuario.nome);
+      salvar();
+      return responder(res, 200, { motoboy: motoboyPublico(m) });
+    }
+
     // ---- pedidos ----
     if (metodo === "POST" && caminho === "/api/pedidos") {
       if (!ehLoja) return responder(res, 403, { erro: "Sem acesso" });
@@ -192,6 +210,16 @@ const servidor = createServer(async (req, res) => {
       }
       if (acao === "cancelar" && ehLoja) {
         const p = dom.cancelarPedido(b, id, usuario.nome);
+        salvar();
+        return responder(res, 200, { pedido: pedidoParaLoja(p) });
+      }
+      if (acao === "decidir-pagamento-cancelamento") {
+        // Decisão financeira da loja: só administrador (despachante não
+        // altera valores). O valor só entra no extrato após esta escolha.
+        if (usuario.perfil !== "administrador") {
+          return responder(res, 403, { erro: "Só administrador decide o pagamento da rota cancelada" });
+        }
+        const p = dom.decidirPagamentoRotaCancelada(b, id, corpo.opcao, usuario.nome);
         salvar();
         return responder(res, 200, { pedido: pedidoParaLoja(p) });
       }
@@ -241,7 +269,13 @@ const servidor = createServer(async (req, res) => {
         loja: { nome: b.loja.nome, lat: b.loja.lat, lng: b.loja.lng },
         eu: motoboyPublico(b.motoboys.find((m) => m.id === id)!),
         pedidos: b.pedidos
-          .filter((p) => p.motoboyId === id && ["despachado", "devolucao_pendente"].includes(p.status))
+          .filter(
+            (p) =>
+              p.motoboyId === id &&
+              (["despachado", "devolucao_pendente"].includes(p.status) ||
+                // já devolveu, mas a loja ainda não decidiu o pagamento da rota
+                p.pagamentoRotaCancelada?.status === "pendente"),
+          )
           .sort((a, c) => (a.ordemEntrega ?? 99) - (c.ordemEntrega ?? 99))
           .map(pedidoParaMotoboy),
         tabela: b.tabelas[b.tabelas.length - 1],

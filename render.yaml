@@ -1,0 +1,31 @@
+# RotaCerta — ambiente de teste hospedado no Render (Blueprint).
+# Como usar: no Render, "New > Blueprint", conecte o repositório privado
+# dc-cardoso/controle-entregas e aplique. Detalhes no README, seção
+# "Deploy de teste no Render".
+#
+# Observações honestas do protótipo:
+# - O banco é um arquivo JSON local (data/banco.json). No plano free o disco
+#   é efêmero: reinícios/redeploys voltam ao seed de demonstração. Serve
+#   para testar o fluxo e o sandbox; produção pede banco de verdade.
+# - O plano free "dorme" após inatividade; a primeira chamada pode demorar.
+services:
+  - type: web
+    name: rotacerta-teste
+    runtime: node
+    plan: free
+    buildCommand: npm install
+    startCommand: npm start
+    healthCheckPath: /api/saude
+    envVars:
+      # A porta é injetada pelo Render na variável PORT (o servidor já lê).
+      - key: NODE_VERSION
+        value: "20"
+      # Integração iFood (sandbox). Preencher no painel do Render com as
+      # credenciais do app de teste do Portal do Desenvolvedor — NUNCA no
+      # código nem neste arquivo. Vazias = integração desligada (manual).
+      - key: IFOOD_CLIENT_ID
+        sync: false
+      - key: IFOOD_CLIENT_SECRET
+        sync: false
+      - key: IFOOD_MERCHANT_ID
+        sync: false

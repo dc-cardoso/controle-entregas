@@ -43,22 +43,87 @@ test("confirmação de entrega lança taxa e soma diária + taxa no saldo", () =
   assert.equal(dom.saldoMotoboy(b, carlos.id), carlos.diaria + (p.valorRota ?? 0));
 });
 
-test("cancelamento após despacho gera devolução, paga rota e não bloqueia", () => {
+test("cancelamento após despacho gera devolução, não bloqueia e NÃO paga automático", () => {
   const { b, carlos } = cenario();
   const [p1, p2] = dom.despachar(b, [b.pedidos[0].id, b.pedidos[2].id], carlos.id);
   dom.cancelarPedido(b, p1.id, "loja");
   assert.equal(p1.status, "devolucao_pendente");
+  // pagamento da rota fica pendente de decisão da loja, sem lançamento
+  assert.equal(p1.pagamentoRotaCancelada?.status, "pendente");
+  assert.equal(p1.pagamentoRotaCancelada?.valorRota, p1.valorRota);
+  assert.equal(b.lancamentos.some((l) => l.tipo === "taxa_cancelada"), false);
   // outra entrega continua confirmável (devolução não bloqueia)
   dom.confirmarEntrega(b, p2.id, carlos.id, "1234");
   assert.equal(p2.status, "entregue");
-  // código de devolução: errado recusa, certo baixa
+  // saldo = diária + taxa da entregue (cancelada ainda não entrou)
+  assert.equal(dom.saldoMotoboy(b, carlos.id), carlos.diaria + (p2.valorRota ?? 0));
+  // código de devolução: errado recusa, certo baixa — pendência continua
   dom.gerarCodigoDevolucao(b, p1.id);
   assert.throws(() => dom.confirmarDevolucao(b, p1.id, carlos.id, "0000"), /incorreto/);
   dom.confirmarDevolucao(b, p1.id, carlos.id, p1.codigoDevolucao!);
   assert.equal(p1.status, "devolvido");
-  // saldo = diária + taxa da entregue + taxa integral da cancelada
-  const esperado = carlos.diaria + (p2.valorRota ?? 0) + (p1.valorRota ?? 0);
-  assert.equal(dom.saldoMotoboy(b, carlos.id), esperado);
+  assert.equal(p1.pagamentoRotaCancelada?.status, "pendente");
+  assert.equal(dom.saldoMotoboy(b, carlos.id), carlos.diaria + (p2.valorRota ?? 0));
+});
+
+test("decisão integral da rota cancelada soma 100% e registra autor/horário", () => {
+  const { b, carlos } = cenario();
+  const [p] = dom.despachar(b, [b.pedidos[0].id], carlos.id);
+  dom.cancelarPedido(b, p.id, "loja");
+  const saldoAntes = dom.saldoMotoboy(b, carlos.id);
+  dom.decidirPagamentoRotaCancelada(b, p.id, "integral", "Admin Demo");
+  assert.equal(dom.saldoMotoboy(b, carlos.id), saldoAntes + (p.valorRota ?? 0));
+  const d = p.pagamentoRotaCancelada!;
+  assert.equal(d.status, "decidido");
+  assert.equal(d.opcao, "integral");
+  assert.equal(d.valorPago, p.valorRota);
+  assert.equal(d.decididoPor, "Admin Demo");
+  assert.ok(d.decididoEm);
+  const lanc = b.lancamentos.find((l) => l.id === d.lancamentoId);
+  assert.equal(lanc?.tipo, "taxa_cancelada");
+  assert.equal(lanc?.valor, p.valorRota);
+  assert.equal(lanc?.autor, "Admin Demo");
+  assert.match(lanc?.descricao ?? "", /integral/);
+  // decisão é imutável: decidir de novo é recusado
+  assert.throws(() => dom.decidirPagamentoRotaCancelada(b, p.id, "nenhum", "Admin"), /já foi decidido/);
+});
+
+test("decisão parcial soma metade da rota (arredondado em centavos)", () => {
+  const { b, carlos } = cenario();
+  const [p] = dom.despachar(b, [b.pedidos[2].id], carlos.id); // Águas Claras, rota R$ 15
+  assert.equal(p.valorRota, 15);
+  dom.cancelarPedido(b, p.id, "loja");
+  const saldoAntes = dom.saldoMotoboy(b, carlos.id);
+  dom.decidirPagamentoRotaCancelada(b, p.id, "parcial", "Admin Demo");
+  assert.equal(p.pagamentoRotaCancelada?.valorPago, 7.5);
+  assert.equal(dom.saldoMotoboy(b, carlos.id), saldoAntes + 7.5);
+});
+
+test("decisão nenhum pagamento soma 0 e fica auditável no extrato", () => {
+  const { b, carlos } = cenario();
+  const [p] = dom.despachar(b, [b.pedidos[0].id], carlos.id);
+  dom.cancelarPedido(b, p.id, "loja");
+  const saldoAntes = dom.saldoMotoboy(b, carlos.id);
+  dom.decidirPagamentoRotaCancelada(b, p.id, "nenhum", "Admin Demo");
+  assert.equal(dom.saldoMotoboy(b, carlos.id), saldoAntes);
+  const lanc = b.lancamentos.find((l) => l.tipo === "taxa_cancelada");
+  assert.equal(lanc?.valor, 0);
+  assert.match(lanc?.descricao ?? "", /nenhum pagamento/);
+  assert.equal(p.pagamentoRotaCancelada?.opcao, "nenhum");
+});
+
+test("cancelamento antes do despacho não gera pagamento nem pendência", () => {
+  const { b, carlos } = cenario();
+  const p = b.pedidos[0];
+  dom.cancelarPedido(b, p.id, "loja");
+  assert.equal(p.status, "cancelado");
+  assert.equal(p.pagamentoRotaCancelada, undefined);
+  assert.equal(b.lancamentos.some((l) => l.tipo === "taxa_cancelada"), false);
+  assert.throws(
+    () => dom.decidirPagamentoRotaCancelada(b, p.id, "integral", "Admin"),
+    /não tem pagamento/,
+  );
+  assert.equal(dom.saldoMotoboy(b, carlos.id), carlos.diaria);
 });
 
 test("pagamento parcial, vale com saldo negativo e pagamento integral", () => {
@@ -101,4 +166,40 @@ test("localização errada aprovada gera ajuste de valor", () => {
   assert.equal(p.valorRota, 15);
   const ajuste = b.lancamentos.find((l) => l.tipo === "ajuste_localizacao");
   assert.equal(ajuste?.valor, 15 - valorAntes);
+});
+
+test("diária editável vale para próximos lançamentos, sem retroagir o extrato", () => {
+  const { b, carlos } = cenario(); // diária de R$ 80 já lançada hoje
+  const lancamentosAntes = b.lancamentos.map((l) => ({ ...l }));
+  dom.alterarDiariaMotoboy(b, carlos.id, 95.5, "admin");
+  assert.equal(carlos.diaria, 95.5);
+  assert.equal(carlos.diariaAlteradaPor, "admin");
+  assert.deepEqual(b.lancamentos, lancamentosAntes); // extrato antigo intacto
+  assert.equal(dom.saldoMotoboy(b, carlos.id), 80);
+  // próximo lançamento de diária (novo dia) já usa o valor novo
+  b.diariasLancadas = b.diariasLancadas.filter((c) => !c.startsWith(carlos.id + ":"));
+  dom.definirAtivoHoje(b, carlos.id, true, "teste");
+  const diarias = b.lancamentos.filter((l) => l.tipo === "diaria").map((l) => l.valor);
+  assert.deepEqual(diarias, [80, 95.5]);
+  assert.throws(() => dom.alterarDiariaMotoboy(b, carlos.id, -1, "admin"), /válido/);
+  assert.throws(() => dom.alterarDiariaMotoboy(b, "ninguem", 10, "admin"), /não encontrado/);
+});
+
+test("raio e valor digitados são validados ao salvar a tabela", () => {
+  const { b } = cenario();
+  b.loja.aberta = false;
+  const nova = dom.atualizarTabela(
+    b,
+    [{ ateKm: 4.5, valor: 8.5 }],
+    [{ nome: "Águas Claras", lat: -15.842, lng: -48.028, raioKm: 3.2, valor: 18.25 }],
+  );
+  assert.equal(nova.faixas[0].ateKm, 4.5);
+  assert.equal(nova.regioes[0].raioKm, 3.2);
+  assert.equal(nova.regioes[0].valor, 18.25);
+  assert.throws(() => dom.atualizarTabela(b, [{ ateKm: 0, valor: 8 }], []), /Raio da faixa/);
+  assert.throws(() => dom.atualizarTabela(b, [{ ateKm: 3, valor: -1 }], []), /Valor da faixa/);
+  assert.throws(
+    () => dom.atualizarTabela(b, [], [{ nome: "X", lat: 0, lng: 0, raioKm: 0, valor: 1 }]),
+    /Raio da região/,
+  );
 });

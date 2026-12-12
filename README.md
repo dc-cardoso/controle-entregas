@@ -1,4 +1,6 @@
-# Controle de Entregas — protótipo
+# RotaCerta — controle de entregas próprias (protótipo)
+
+Nome do produto: **RotaCerta** — curto, fácil de falar na loja e na rua, e diz exatamente o que o sistema faz: a rota certa para cada motoboy.
 
 Aplicação para lojas que vendem pelo iFood com **motoboys próprios**: despacho,
 rota, confirmação de entrega por código + localização, cancelamento com
@@ -44,11 +46,42 @@ O banco do protótipo é `data/banco.json` (criado com seed de demonstração:
 loja de sushi fictícia, motoboys e pedidos fictícios). O botão
 "Limpar e recomeçar demonstração" no painel volta ao seed.
 
+## Deploy de teste no Render (sandbox iFood)
+
+O repositório já traz um `render.yaml` (Blueprint) pronto. Passo a passo:
+
+1. Crie a conta no [Render](https://render.com) (pode entrar com o GitHub).
+2. **New → Blueprint**, conecte o repositório privado `dc-cardoso/controle-entregas`
+   e autorize o acesso do Render a ele.
+3. O Render lê o `render.yaml` e propõe o serviço web `rotacerta-teste`
+   (Node 20, plano free, health check em `/api/saude`). Aplique.
+4. No serviço criado, em **Environment**, preencha as variáveis da
+   integração iFood com as credenciais do **app de teste** do Portal do
+   Desenvolvedor (sandbox) — só os valores, direto no painel do Render:
+   - `IFOOD_CLIENT_ID`
+   - `IFOOD_CLIENT_SECRET`
+   - `IFOOD_MERCHANT_ID` (loja de teste do sandbox)
+   Sem preencher, o sistema sobe em modo manual/simulador.
+5. Aguarde o deploy e abra a URL pública do serviço:
+   `/painel` (loja), `/motoboy` (motoboy) e `/api/saude` (saúde da API).
+6. No APK de teste, na tela inicial, informe essa URL em
+   **"URL da API hospedada"** para o app conversar com o servidor em vez do
+   modo demonstração offline.
+
+Limitações do ambiente de teste (plano free): o banco é um arquivo JSON
+local em disco efêmero — reinícios e redeploys voltam ao seed de
+demonstração — e o serviço "dorme" após inatividade (a primeira chamada
+pode demorar ~1 minuto). Para produção: banco persistente, senhas com
+bcrypt/argon2 e sessões persistentes.
+
 ## Testes
 
 ```bash
 npm test          # fluxo principal: despacho, confirmação, cancelamento/
-                  # devolução, faturamento, tabela, localização errada
+                  # devolução, faturamento, tabela, localização errada,
+                  # diária editável, raio/valor digitados validados
+npm run test:ui   # interface (jsdom): seleção, abas, mapa, foco/teclado,
+                  # rota genérica geo:, diária e raio digitáveis
 npm run typecheck
 ```
 

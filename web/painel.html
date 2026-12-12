@@ -2,120 +2,626 @@
 <html lang="pt-BR">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Painel da Loja — Controle de Entregas</title>
-<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>RotaCerta — Painel da loja</title>
 <style>
-  body{font-family:system-ui,sans-serif;margin:0;background:#f4f6f8;color:#17202a}
-  header{background:#0d3b3e;color:#fff;padding:12px 16px;display:flex;gap:12px;align-items:center;flex-wrap:wrap}
-  header h1{font-size:18px;margin:0}
-  main{padding:16px;display:grid;grid-template-columns:1fr 1fr;gap:16px}
-  @media(max-width:900px){main{grid-template-columns:1fr}}
-  section{background:#fff;border-radius:10px;padding:14px;box-shadow:0 1px 4px #0002}
-  .pedido{border:1px solid #dde3e8;border-radius:8px;padding:10px;margin:8px 0}
-  .pedido.cancelado{border-color:#c0392b;background:#fdf0ef}
-  .codigo{font-size:22px;font-weight:800}
-  .tag{display:inline-block;padding:2px 8px;border-radius:20px;font-size:12px;font-weight:700;margin-right:4px}
-  .dinheiro{background:#fde68a}.maquininha{background:#bfdbfe}.online{background:#d1fae5}.bebida{background:#fbcfe8}
-  button{background:#0d7a6f;color:#fff;border:0;border-radius:6px;padding:7px 12px;cursor:pointer}
-  button.sec{background:#e5e7eb;color:#111} button.perigo{background:#c0392b}
-  input,select,textarea{padding:7px;border:1px solid #cbd5e1;border-radius:6px;margin:2px}
-  #mapa{height:320px;border-radius:8px;background:#e8eef2}
-  .muted{color:#64748b;font-size:13px}
+  /* ===== RotaCerta · design system "asfalto e sinalização" ===== */
+  :root{
+    --tinta:#0e1b18; --tinta-2:#16302a; --papel:#eef2ef; --cartao:#ffffff;
+    --linha:#d8e0da; --texto:#14211d; --suave:#5c6f68;
+    --rota:#0b7a5c; --rota-escuro:#075c45; --rota-claro:#e2f2ec;
+    --sinal:#f2a900; --sinal-fundo:#fdf0d3; --sinal-texto:#6b4a00;
+    --alerta:#c93a2a; --alerta-fundo:#fdecea;
+    --maquininha:#2456c8; --maquininha-fundo:#e4ebfc;
+    --bebida:#a62b6e; --bebida-fundo:#fbe7f1;
+    --raio:16px; --raio-p:10px;
+    --sombra:0 1px 2px rgba(14,27,24,.06),0 8px 24px -12px rgba(14,27,24,.18);
+    --fonte:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;
+    --mono:ui-monospace,"SF Mono","Roboto Mono",Consolas,monospace;
+  }
+  @media (prefers-color-scheme:dark){
+    :root{--papel:#0b1512;--cartao:#13211d;--linha:#24382f;--texto:#e8f0ec;--suave:#93a89e;
+      --rota-claro:#12352a;--sinal-fundo:#3a2d08;--sinal-texto:#ffd97a;
+      --alerta-fundo:#3a1712;--maquininha-fundo:#16294f;--bebida-fundo:#3a1226;
+      --sombra:0 1px 2px rgba(0,0,0,.4),0 8px 24px -12px rgba(0,0,0,.6)}
+  }
+  *{box-sizing:border-box}
+  html{-webkit-text-size-adjust:100%}
+  body{font-family:var(--fonte);margin:0;background:var(--papel);color:var(--texto);
+       font-size:15px;line-height:1.45}
+  button{font-family:inherit;cursor:pointer}
+  :focus-visible{outline:3px solid var(--sinal);outline-offset:2px;border-radius:6px}
+  @media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+
+  /* ---- topo ---- */
+  header.topo{background:var(--tinta);color:#eef6f2;padding:calc(14px + env(safe-area-inset-top,0px)) calc(20px + env(safe-area-inset-right,0px)) 14px calc(20px + env(safe-area-inset-left,0px));display:flex;
+    gap:14px;align-items:center;flex-wrap:wrap;position:sticky;top:0;z-index:30;
+    box-shadow:0 6px 20px -10px rgba(14,27,24,.55)}
+  .marca{display:flex;align-items:center;gap:11px;min-width:0}
+  .marca svg{flex:none}
+  .marca .nome{font-size:21px;font-weight:850;letter-spacing:-.02em;line-height:1}
+  .marca .nome em{font-style:normal;color:var(--sinal)}
+  .marca .sub{font-size:11.5px;color:#9db8ad;letter-spacing:.04em;margin-top:3px}
+  #lojaInfo{font-size:13px;color:#c9ddd3;background:rgba(255,255,255,.07);
+    border:1px solid rgba(255,255,255,.14);padding:6px 12px;border-radius:999px}
+  #lojaInfo b{color:#fff}
+  .topo .espaco{flex:1}
+  .btn-topo{background:rgba(255,255,255,.08);color:#eef6f2;border:1px solid rgba(255,255,255,.18);
+    border-radius:999px;padding:8px 16px;font-weight:650;font-size:13.5px;transition:background .15s}
+  .btn-topo:hover{background:rgba(255,255,255,.16)}
+
+  /* ---- login ---- */
+  #login{max-width:400px;margin:calc(9vh + env(safe-area-inset-top,0px)) auto calc(24px + env(safe-area-inset-bottom,0px));background:var(--cartao);padding:30px 28px;
+    border-radius:20px;box-shadow:var(--sombra);border:1px solid var(--linha)}
+  #login .marca{color:var(--texto);margin-bottom:6px}
+  #login h2{margin:14px 0 4px;font-size:24px;letter-spacing:-.02em}
+  #login .muted{margin:0 0 18px}
+  #login input{width:100%;margin:0 0 10px}
+  #login button{width:100%;padding:13px;font-size:16px}
+  #loginErro{color:var(--alerta);font-weight:600;min-height:1.2em;margin:10px 0 0}
+
+  /* ---- layout ---- */
+  main{padding:20px calc(20px + env(safe-area-inset-right,0px)) calc(28px + env(safe-area-inset-bottom,0px)) calc(20px + env(safe-area-inset-left,0px));max-width:980px;margin:0 auto}
+  #app{display:none}
+  .kpis{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-bottom:16px}
+  @media(max-width:760px){.kpis{grid-template-columns:repeat(2,1fr)}}
+  .kpi{background:var(--cartao);border:1px solid var(--linha);border-radius:var(--raio);
+    padding:14px 16px;box-shadow:var(--sombra)}
+  .kpi .num{font-size:30px;font-weight:850;letter-spacing:-.03em;line-height:1;
+    font-variant-numeric:tabular-nums}
+  .kpi .rot{font-size:12.5px;color:var(--suave);margin-top:5px;font-weight:600}
+  .kpi.destaque{background:var(--tinta);border-color:var(--tinta);color:#eef6f2}
+  .kpi.destaque .rot{color:#9db8ad}
+  .kpi.destaque .num{color:var(--sinal)}
+  .grade{display:grid;grid-template-columns:1.15fr .85fr;gap:16px;align-items:start}
+  @media(max-width:980px){.grade{grid-template-columns:1fr}}
+  section.bloco{background:var(--cartao);border:1px solid var(--linha);border-radius:20px;
+    padding:20px;box-shadow:var(--sombra);margin-bottom:16px;min-width:0}
+  section.bloco>h2{margin:0 0 4px;font-size:19px;letter-spacing:-.02em;
+    display:flex;align-items:center;gap:9px}
+  section.bloco>h2 svg{color:var(--rota);flex:none}
+  section.bloco h3{margin:20px 0 8px;font-size:14.5px;letter-spacing:-.01em}
+  .desc{color:var(--suave);font-size:13.5px;margin:0 0 14px}
+  .muted{color:var(--suave);font-size:13px}
+  hr.sep{border:0;border-top:1px dashed var(--linha);margin:20px 0}
+
+  /* ---- botões e campos ---- */
+  button.btn,button.primario{background:var(--rota);color:#fff;border:0;border-radius:12px;
+    padding:10px 18px;font-weight:750;font-size:14.5px;transition:background .15s,transform .1s}
+  button.btn:hover,button.primario:hover{background:var(--rota-escuro)}
+  button.btn:active,button.primario:active{transform:scale(.98)}
+  button.sec{background:transparent;color:var(--texto);border:1.5px solid var(--linha);
+    border-radius:12px;padding:9px 16px;font-weight:700;font-size:14px;transition:border-color .15s,background .15s}
+  button.sec:hover{border-color:var(--rota);background:var(--rota-claro)}
+  button.perigo{background:transparent;color:var(--alerta);border:1.5px solid var(--alerta);
+    border-radius:12px;padding:8px 14px;font-weight:700;font-size:13.5px}
+  button.perigo:hover{background:var(--alerta-fundo)}
+  button.mini{padding:6px 12px;font-size:13px;border-radius:9px}
+  input,select,textarea{font-family:inherit;font-size:15px;color:var(--texto);
+    background:var(--cartao);border:1.5px solid var(--linha);border-radius:11px;
+    padding:10px 12px;transition:border-color .15s}
+  input:focus,select:focus,textarea:focus{border-color:var(--rota);outline:none;
+    box-shadow:0 0 0 3px var(--rota-claro)}
+  textarea{font-family:var(--mono);font-size:13px;width:100%}
+  label{font-size:14px}
+  .linha-form{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+  .linha-form input,.linha-form select{min-width:0}
+  .acoes-topo{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px}
+
+  /* ---- card de pedido: trilho de rota ---- */
+  .pedido{position:relative;border:1.5px solid var(--linha);border-radius:var(--raio);
+    padding:16px 16px 16px 22px;margin:12px 0;background:var(--cartao);
+    transition:border-color .15s,box-shadow .15s}
+  .pedido::before{content:"";position:absolute;left:9px;top:16px;bottom:16px;width:0;
+    border-left:3px dashed var(--linha);border-radius:3px}
+  .pedido::after{content:"";position:absolute;left:5px;top:14px;width:11px;height:11px;
+    border-radius:50%;background:var(--cartao);border:3px solid var(--rota)}
+  .pedido.selecionavel{cursor:pointer}
+  .pedido.selecionado,.pedido:has(.selPedido:checked){
+    border:2.5px solid var(--rota);
+    background:linear-gradient(180deg,var(--rota-claro),var(--cartao) 58%);
+    box-shadow:0 0 0 4px var(--rota-claro),0 16px 32px -16px rgba(11,122,92,.65)}
+  .pedido.selecionado::before,.pedido:has(.selPedido:checked)::before{border-color:var(--rota)}
+  .pedido.selecionado::after,.pedido:has(.selPedido:checked)::after{background:var(--rota)}
+  .seletor-pedido{position:relative;flex:none;width:48px;height:48px;margin:-6px 0 -6px -4px;
+    display:inline-flex;align-items:center;justify-content:center;cursor:pointer;
+    border-radius:50%;-webkit-tap-highlight-color:transparent}
+  .seletor-pedido input{position:absolute;inset:0;width:100%;height:100%;opacity:0;margin:0;cursor:pointer}
+  .circulo-selecao{width:34px;height:34px;border-radius:50%;border:2.5px solid var(--suave);
+    background:var(--cartao);display:flex;align-items:center;justify-content:center;
+    transition:background .18s,border-color .18s,box-shadow .18s,transform .18s}
+  .circulo-selecao svg{width:20px;height:20px}
+  .circulo-selecao path{stroke:#fff;stroke-width:3.4;fill:none;stroke-linecap:round;
+    stroke-linejoin:round;stroke-dasharray:26;stroke-dashoffset:26;opacity:0;
+    transition:stroke-dashoffset .22s ease,opacity .15s}
+  .seletor-pedido:hover .circulo-selecao{border-color:var(--rota);transform:scale(1.06)}
+  .seletor-pedido input:checked + .circulo-selecao{background:var(--rota);
+    border-color:var(--rota);box-shadow:0 0 0 5px var(--rota-claro),0 8px 18px -8px rgba(11,122,92,.8);
+    transform:scale(1.08)}
+  .seletor-pedido input:checked + .circulo-selecao path{stroke-dashoffset:0;opacity:1}
+  .seletor-pedido input:focus-visible + .circulo-selecao{outline:3px solid var(--sinal);outline-offset:3px}
+  .selo-selecionado{display:none;align-items:center;gap:5px;background:var(--rota);color:#fff;
+    font-size:11.5px;font-weight:850;letter-spacing:.05em;text-transform:uppercase;
+    padding:5px 11px;border-radius:999px;white-space:nowrap}
+  .pedido.selecionado .selo-selecionado{display:inline-flex}
+  .pedido.cancelado{border-color:var(--alerta);background:var(--alerta-fundo)}
+  .pedido.cancelado::after{border-color:var(--alerta)}
+  .pedido.cancelado::before{border-color:var(--alerta)}
+  .pedido .cab{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+  .codigo{font-size:27px;font-weight:850;letter-spacing:-.03em;line-height:1;
+    font-variant-numeric:tabular-nums}
+  .cliente{font-weight:750;font-size:16px}
+  .status{margin-left:auto;font-size:11.5px;font-weight:800;letter-spacing:.05em;
+    text-transform:uppercase;padding:4px 10px;border-radius:999px;background:var(--rota-claro);
+    color:var(--rota-escuro);white-space:nowrap}
+  @media (prefers-color-scheme:dark){.status{color:#7fd8bb}}
+  .status.pronto{background:var(--sinal-fundo);color:var(--sinal-texto)}
+  .status.despachado{background:var(--maquininha-fundo);color:var(--maquininha)}
+  .status.devolucao{background:var(--alerta);color:#fff}
+  .detalhes{color:var(--suave);font-size:13.5px;margin-top:7px}
+  .detalhes b{color:var(--texto)}
+  .obs{background:var(--papel);border-radius:var(--raio-p);padding:9px 12px;
+    font-size:13.5px;margin-top:9px}
+  .obs b{font-weight:750}
+  .pedido .rodape{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:12px}
+  .pedido .rodape input[type=text]{flex:1;min-width:150px}
+  .check-bebida{display:inline-flex;align-items:center;gap:7px;font-weight:700;
+    font-size:13.5px;padding:8px 12px;border:1.5px solid var(--linha);border-radius:11px;cursor:pointer}
+  .check-bebida input{width:19px;height:19px;accent-color:var(--bebida);margin:0}
+  .check-bebida:has(input:checked){border-color:var(--bebida);background:var(--bebida-fundo);color:var(--bebida)}
+  .cod-devolucao{font-family:var(--mono);font-size:21px;font-weight:800;letter-spacing:.14em;
+    background:var(--cartao);border:2px dashed var(--alerta);border-radius:11px;
+    padding:5px 14px;display:inline-block}
+  .aviso-cancelado{font-weight:800;color:var(--alerta);display:flex;align-items:center;gap:8px}
+  /* decisão do pagamento da rota cancelada (pendente até a loja escolher) */
+  .decisao-cancelamento{background:var(--sinal-fundo);border:1.5px dashed var(--sinal);
+    border-radius:12px;padding:12px 14px;margin-top:12px}
+  .decisao-cancelamento .titulo{font-weight:850;color:var(--sinal-texto);
+    display:flex;align-items:center;gap:8px;font-size:14.5px}
+  .decisao-cancelamento .explica{color:var(--sinal-texto);font-size:13px;margin:5px 0 10px}
+  .opcoes-cancelamento{display:grid;gap:8px}
+  .opcao-cancelamento{display:flex;align-items:center;gap:10px;background:var(--cartao);
+    border:1.5px solid var(--linha);border-radius:11px;padding:10px 13px;cursor:pointer;
+    font-weight:700;font-size:14px}
+  .opcao-cancelamento input{width:20px;height:20px;accent-color:var(--rota);margin:0;flex:none}
+  .opcao-cancelamento .valor-opcao{margin-left:auto;font-weight:850;
+    font-variant-numeric:tabular-nums;white-space:nowrap}
+  .opcao-cancelamento:has(input:checked){border-color:var(--rota);background:var(--rota-claro)}
+  .opcao-cancelamento .sugestao{font-size:11px;font-weight:850;letter-spacing:.04em;
+    text-transform:uppercase;background:var(--sinal);color:#2b1d00;
+    padding:2px 8px;border-radius:999px;white-space:nowrap}
+  .decisao-cancelamento .confirmar-decisao{margin-top:11px}
+  .decisao-feita{display:flex;align-items:center;gap:8px;flex-wrap:wrap;
+    background:var(--rota-claro);color:var(--rota-escuro);border-radius:11px;
+    padding:10px 13px;font-weight:700;font-size:13.5px;margin-top:12px}
+  @media (prefers-color-scheme:dark){.decisao-feita{color:#7fd8bb}}
+
+  /* ---- faixas de sinalização: pagamento e bebida ---- */
+  .faixas{display:grid;gap:7px;margin-top:11px}
+  .faixa{display:flex;align-items:center;gap:10px;border-radius:11px;padding:9px 13px;
+    font-weight:800;font-size:14.5px;letter-spacing:.01em}
+  .faixa svg{flex:none}
+  .faixa small{font-weight:650;opacity:.85}
+  .faixa.dinheiro{background:var(--sinal);color:#2b1d00}
+  .faixa.maquininha{background:var(--maquininha);color:#fff}
+  .faixa.online{background:var(--rota-claro);color:var(--rota-escuro)}
+  @media (prefers-color-scheme:dark){.faixa.online{color:#7fd8bb}}
+  .faixa.bebida{background:var(--bebida);color:#fff}
+
+  /* ---- barra de despacho fixa ---- */
+  .barra-despacho{position:sticky;bottom:calc(12px + env(safe-area-inset-bottom,0px));z-index:20;background:var(--tinta);color:#eef6f2;
+    border-radius:16px;padding:14px 16px;margin-top:16px;display:flex;gap:10px;
+    align-items:center;flex-wrap:wrap;box-shadow:0 14px 34px -12px rgba(14,27,24,.6)}
+  .barra-despacho label{font-weight:700;font-size:14px}
+  .barra-despacho select{flex:1;min-width:160px;border:0}
+  .barra-despacho button{background:var(--sinal);color:#2b1d00;border:0;border-radius:12px;
+    padding:12px 24px;font-weight:850;font-size:15.5px;transition:filter .15s,transform .1s}
+  .barra-despacho button:hover{filter:brightness(1.07)}
+  .barra-despacho button:active{transform:scale(.98)}
+  #avisoDespacho{width:100%;margin:0;color:#b9d4c7;font-size:13px}
+  #avisoDespacho:empty{display:none}
+
+  /* ---- motoboys ---- */
+  .motoboy{border:1.5px solid var(--linha);border-radius:var(--raio);padding:14px 16px;margin:10px 0}
+  .motoboy .cab{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+  .avatar{width:40px;height:40px;border-radius:50%;background:var(--tinta);color:var(--sinal);
+    display:flex;align-items:center;justify-content:center;font-weight:850;font-size:16px;flex:none}
+  .motoboy .nome{font-weight:800;font-size:16px}
+  .ponto{width:10px;height:10px;border-radius:50%;background:#b6c4bc;flex:none}
+  .ponto.ativo{background:#22b573;box-shadow:0 0 0 3px rgba(34,181,115,.22)}
+  .placa{font-family:var(--mono);font-size:12.5px;font-weight:700;border:1.5px solid var(--linha);
+    border-radius:6px;padding:2px 7px;letter-spacing:.06em}
+  .switch{margin-left:auto;display:inline-flex;align-items:center;gap:8px;font-weight:700;
+    font-size:13.5px;cursor:pointer}
+  .switch input{width:21px;height:21px;accent-color:var(--rota);margin:0;cursor:pointer}
+  .diaria-editor{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:11px;
+    background:var(--papel);border:1px dashed var(--linha);border-radius:12px;padding:10px 12px}
+  .diaria-editor label{font-weight:800}
+  .diaria-editor input{width:112px;padding:9px 11px;font-weight:750}
+  .diaria-editor .nota{flex-basis:100%;color:var(--suave);font-size:12.5px}
+
+  /* ---- faturamento ---- */
+  .fin{border:1.5px solid var(--linha);border-radius:var(--raio);padding:15px 16px;margin:10px 0}
+  .fin .cab{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap}
+  .fin .nome{font-weight:800;font-size:16px}
+  .fin .saldo{margin-left:auto;font-size:24px;font-weight:850;letter-spacing:-.02em;
+    font-variant-numeric:tabular-nums}
+  .fin .saldo.neg{color:var(--alerta)}
+  .fin .meta{color:var(--suave);font-size:13px;margin-top:2px}
+  .lancamentos{margin-top:11px;border-top:1px dashed var(--linha);padding-top:9px;
+    display:grid;gap:5px;font-size:13px}
+  .lanc{display:flex;gap:8px;align-items:baseline}
+  .lanc .quando{color:var(--suave);font-size:12px;white-space:nowrap;
+    font-variant-numeric:tabular-nums}
+  .lanc .desc-l{flex:1;min-width:0}
+  .lanc .valor{font-weight:750;font-variant-numeric:tabular-nums;white-space:nowrap}
+  .lanc .valor.pos{color:var(--rota)} .lanc .valor.neg{color:var(--alerta)}
+  .pendente{display:flex;gap:9px;align-items:center;background:var(--sinal-fundo);
+    color:var(--sinal-texto);border-radius:11px;padding:10px 13px;font-weight:700;
+    font-size:13.5px;margin-top:10px}
+  .pendente svg{flex:none}
+
+  /* ---- chat ---- */
+  #chat{max-height:280px;overflow:auto;display:flex;flex-direction:column;gap:7px;
+    padding:4px 2px;margin:10px 0}
+  .msg{max-width:82%;padding:9px 13px;border-radius:16px;font-size:14px;line-height:1.4;
+    overflow-wrap:anywhere}
+  .msg .hora{display:block;font-size:11px;opacity:.65;margin-top:3px}
+  .msg.loja{align-self:flex-end;background:var(--rota);color:#fff;border-bottom-right-radius:5px}
+  .msg.moto{align-self:flex-start;background:var(--papel);border:1px solid var(--linha);
+    border-bottom-left-radius:5px}
+  .chat-form{display:flex;gap:8px}
+  .chat-form input{flex:1;min-width:0}
+
+  /* ---- tabela de valores ---- */
+  .chips{display:flex;gap:7px;flex-wrap:wrap;margin:8px 0}
+  .chip{background:var(--rota-claro);color:var(--rota-escuro);font-weight:750;font-size:13px;
+    padding:6px 12px;border-radius:999px;font-variant-numeric:tabular-nums}
+  @media (prefers-color-scheme:dark){.chip{color:#7fd8bb}}
+  .chip.regiao{background:var(--sinal-fundo);color:var(--sinal-texto)}
+
+  /* ---- estado vazio ---- */
+  .vazio{text-align:center;padding:30px 18px;color:var(--suave)}
+  .vazio svg{color:var(--linha);margin-bottom:8px}
+  .vazio b{display:block;color:var(--texto);font-size:16px;margin-bottom:3px}
+  .vazio p{margin:0;font-size:13.5px}
+
+  /* ---- toast ---- */
+  #toast{position:fixed;left:50%;bottom:calc(24px + env(safe-area-inset-bottom,0px));transform:translate(-50%,16px);z-index:60;
+    background:var(--tinta);color:#eef6f2;font-weight:700;font-size:14.5px;
+    padding:13px 20px;border-radius:13px;box-shadow:0 16px 38px -12px rgba(14,27,24,.65);
+    opacity:0;pointer-events:none;transition:opacity .2s,transform .2s;max-width:min(92vw,480px);
+    text-align:center}
+  #toast.mostra{opacity:1;transform:translate(-50%,0)}
+  #toast.erro{background:var(--alerta);color:#fff}
+  @media(max-width:560px){
+    main{padding:14px 12px}
+    section.bloco{padding:16px 14px;border-radius:16px}
+    .codigo{font-size:24px}
+    .status{margin-left:0}
+    header.topo{padding:calc(12px + env(safe-area-inset-top,0px)) 14px 12px}
+    main{padding:14px 12px calc(24px + env(safe-area-inset-bottom,0px))}
+    #lojaInfo{order:3;width:100%;text-align:center}
+  }
+
+  /* ---- abas do painel ---- */
+  nav.abas{display:flex;gap:8px;overflow-x:auto;padding:4px 2px 12px;scrollbar-width:none}
+  nav.abas::-webkit-scrollbar{display:none}
+  nav.abas button{flex:1 0 auto;border:1.5px solid var(--linha);background:var(--cartao);
+    color:var(--suave);border-radius:999px;padding:11px 18px;font-weight:800;font-size:14.5px;
+    display:inline-flex;align-items:center;gap:8px;justify-content:center;transition:all .15s}
+  nav.abas button.ativa{background:var(--tinta);border-color:var(--tinta);color:#eef6f2}
+  nav.abas button.ativa svg{color:var(--sinal)}
+  nav.abas .badge{background:var(--sinal);color:#2b1d00;border-radius:999px;min-width:22px;
+    height:22px;display:inline-flex;align-items:center;justify-content:center;
+    font-size:12.5px;font-weight:850;padding:0 6px}
+  section.bloco[data-aba]{display:none}
+  section.bloco[data-aba].ativa{display:block}
+  .contagem-selecao{font-weight:800;color:var(--sinal)}
+  /* ---- mapa SVG de raios/regiões (offline) ---- */
+  #mapaSvg{background:var(--papel);border:1.5px solid var(--linha);border-radius:var(--raio);
+    overflow:hidden;touch-action:none}
+  #mapaSvg svg{display:block;width:100%;height:auto}
+  .anel{fill:none;stroke:var(--rota);stroke-width:.55;stroke-dasharray:2.2 1.6;opacity:.75}
+  .anel-rotulo{font-size:4.6px;font-weight:800;fill:var(--rota-escuro)}
+  @media (prefers-color-scheme:dark){.anel-rotulo{fill:#7fd8bb}}
+  .regiao-circulo{fill:rgba(242,169,0,.20);stroke:var(--sinal);stroke-width:.8;cursor:grab}
+  .regiao-circulo.sel{fill:rgba(242,169,0,.38);stroke-width:1.4}
+  .regiao-rotulo{font-size:4.8px;font-weight:850;fill:var(--sinal-texto);pointer-events:none}
+  .ponto-loja{fill:var(--tinta);stroke:#fff;stroke-width:.8}
+  .ponto-pedido{fill:var(--alerta);stroke:#fff;stroke-width:.6}
+  .ponto-motoboy{fill:var(--rota);stroke:#fff;stroke-width:.6}
+  .mapa-legenda{display:flex;gap:14px;flex-wrap:wrap;font-size:12.5px;color:var(--suave);margin:9px 2px 0}
+  .mapa-legenda span{display:inline-flex;align-items:center;gap:6px}
+  .mapa-legenda i{width:11px;height:11px;border-radius:50%;display:inline-block}
+  .editor-linha{display:grid;grid-template-columns:1fr auto;gap:6px 12px;align-items:center;
+    border:1.5px solid var(--linha);border-radius:var(--raio-p);padding:12px 14px;margin:9px 0}
+  .editor-linha.sel{border-color:var(--sinal);box-shadow:0 0 0 3px var(--sinal-fundo)}
+  .editor-linha .titulo{font-weight:800}
+  .editor-linha input[type=range]{grid-column:1/-1;width:100%;accent-color:var(--rota);padding:0;border:0}
+  .editor-linha .campos{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+  .editor-linha input[type=number],.editor-linha input[type=text]{width:96px;padding:8px 10px}
+  .editor-linha input.invalido{border-color:var(--alerta);box-shadow:0 0 0 3px var(--alerta-fundo)}
+  .editor-linha .campo-num{display:inline-flex;align-items:center;gap:6px;font-weight:750}
+  .editor-acoes{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+  .aviso-loja-aberta{background:var(--sinal-fundo);color:var(--sinal-texto);border-radius:11px;
+    padding:11px 14px;font-weight:750;font-size:13.5px;margin:10px 0}
 </style>
 </head>
 <body>
-<header>
-  <h1>🛵 Painel da Loja — Controle de Entregas</h1>
-  <span id="lojaInfo"></span>
-  <span style="flex:1"></span>
-  <button class="sec" onclick="alternarLoja()" id="btnLoja">…</button>
-  <button class="sec" onclick="sair()">Sair</button>
+<header class="topo">
+  <div class="marca">
+    <svg width="38" height="38" viewBox="0 0 48 48" fill="none" aria-hidden="true">
+      <path d="M10 38 C10 24 38 26 38 12" stroke="#f2a900" stroke-width="3.4"
+        stroke-linecap="round" stroke-dasharray="1 7"/>
+      <circle cx="10" cy="38" r="5" fill="#0e1b18" stroke="#eef6f2" stroke-width="3"/>
+      <path d="M38 4c4.4 0 8 3.5 8 7.9 0 5.6-8 12.1-8 12.1S30 17.5 30 11.9C30 7.5 33.6 4 38 4Z" fill="#0b7a5c"/>
+      <circle cx="38" cy="12" r="3.2" fill="#fff"/>
+    </svg>
+    <div>
+      <div class="nome">Rota<em>Certa</em></div>
+      <div class="sub">PAINEL DA LOJA</div>
+    </div>
+  </div>
+  <span id="lojaInfo">carregando…</span>
+  <span class="espaco"></span>
+  <button class="btn-topo" onclick="alternarLoja()" id="btnLoja">…</button>
+  <button class="btn-topo" onclick="sair()">Sair</button>
 </header>
 
-<div id="login" style="max-width:380px;margin:40px auto;background:#fff;padding:20px;border-radius:10px">
-  <h2>Entrar</h2>
+<div id="login">
+  <div class="marca">
+    <svg width="42" height="42" viewBox="0 0 48 48" fill="none" aria-hidden="true">
+      <path d="M10 38 C10 24 38 26 38 12" stroke="#f2a900" stroke-width="3.4"
+        stroke-linecap="round" stroke-dasharray="1 7"/>
+      <circle cx="10" cy="38" r="5" fill="#fff" stroke="#0e1b18" stroke-width="3"/>
+      <path d="M38 4c4.4 0 8 3.5 8 7.9 0 5.6-8 12.1-8 12.1S30 17.5 30 11.9C30 7.5 33.6 4 38 4Z" fill="#0b7a5c"/>
+      <circle cx="38" cy="12" r="3.2" fill="#fff"/>
+    </svg>
+    <div><div class="nome">Rota<em>Certa</em></div>
+    <div class="sub" style="color:var(--suave)">ENTREGAS PRÓPRIAS SOB CONTROLE</div></div>
+  </div>
+  <h2>Entrar no painel</h2>
   <p class="muted">Demonstração: admin@loja.demo / admin123<br>despacho@loja.demo / despacho123</p>
-  <input id="loginUsuario" placeholder="login" style="width:95%"><br>
-  <input id="loginSenha" type="password" placeholder="senha" style="width:95%"><br><br>
-  <button onclick="entrar()">Entrar</button>
-  <p id="loginErro" style="color:#c0392b"></p>
+  <input id="loginUsuario" placeholder="login" autocomplete="username">
+  <input id="loginSenha" type="password" placeholder="senha" autocomplete="current-password"
+    onkeydown="if(event.key==='Enter')entrar()">
+  <button class="primario" onclick="entrar()">Entrar</button>
+  <p id="loginErro"></p>
 </div>
 
-<main id="app" style="display:none">
-  <section>
+<main id="app">
+  <div class="kpis">
+    <div class="kpi"><div class="num" id="kpiFila">–</div><div class="rot">Pedidos na fila</div></div>
+    <div class="kpi"><div class="num" id="kpiRota">–</div><div class="rot">Em rota agora</div></div>
+    <div class="kpi"><div class="num" id="kpiMotoboys">–</div><div class="rot">Motoboys ativos hoje</div></div>
+    <div class="kpi destaque"><div class="num" id="kpiSaldo">–</div><div class="rot">A pagar aos motoboys</div></div>
+  </div>
+
+  <nav class="abas" role="tablist" aria-label="Seções do painel">
+    <button role="tab" data-aba-btn="pedidos" class="ativa" onclick="trocarAba('pedidos')">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M4 6h16M4 12h16M4 18h10"/></svg>
+      Pedidos <span class="badge" id="badgePedidos" hidden>0</span></button>
+    <button role="tab" data-aba-btn="motoboys" onclick="trocarAba('motoboys')">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="5.5" cy="17.5" r="3.5"/><circle cx="18.5" cy="17.5" r="3.5"/><path d="M5.5 17.5 9 9h4l2.5 5M13 9l1.5-3H17"/></svg>
+      Motoboys</button>
+    <button role="tab" data-aba-btn="mapa" onclick="trocarAba('mapa')">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21s7-6.1 7-11a7 7 0 1 0-14 0c0 4.9 7 11 7 11Z"/><circle cx="12" cy="10" r="2.8"/></svg>
+      Mapa e valores</button>
+    <button role="tab" data-aba-btn="faturamento" onclick="trocarAba('faturamento')">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><rect x="3" y="6" width="18" height="13" rx="2.5"/><path d="M3 10h18"/></svg>
+      Faturamento</button>
+    <button role="tab" data-aba-btn="chat" onclick="trocarAba('chat')">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a8 8 0 0 1-8 8H4l2.3-2.9A8 8 0 1 1 21 12Z"/></svg>
+      Chat</button>
+  </nav>
+
+  <section class="bloco ativa" data-aba="pedidos">
     <h2>Fila de pedidos</h2>
-    <button onclick="pedidoSimulado()">+ Pedido de teste (simulador)</button>
-    <button class="sec" onclick="document.getElementById('novoPedido').style.display='block'">+ Lançar manual</button>
-    <div id="novoPedido" style="display:none;margin-top:10px">
-      <input id="npCodigo" placeholder="código" size="8">
-      <input id="npCliente" placeholder="cliente">
-      <input id="npItens" placeholder="itens resumidos" style="width:90%"><br>
-      <input id="npEndereco" placeholder="endereço" style="width:60%">
-      <input id="npBairro" placeholder="bairro" size="14"><br>
-      <input id="npLat" placeholder="lat" size="10" value="-15.819">
-      <input id="npLng" placeholder="lng" size="10" value="-48.108">
-      <select id="npPagamento"><option value="online">já pago online</option><option value="dinheiro">dinheiro na entrega</option><option value="maquininha">levar maquininha</option></select>
-      <input id="npValor" placeholder="valor R$" size="8">
-      <label><input type="checkbox" id="npBebida"> tem bebida</label>
-      <button onclick="lancarManual()">Lançar</button>
+    <p class="desc">Marque os pedidos prontos, escolha o motoboy e despache. A seleção fica guardada mesmo com a tela atualizando sozinha.</p>
+    <div class="acoes-topo">
+      <button class="btn" onclick="pedidoSimulado()">+ Pedido de teste</button>
+      <button class="sec" onclick="document.getElementById('novoPedido').style.display='block'">+ Lançar manual</button>
     </div>
+    <div id="novoPedido" style="display:none;margin-bottom:14px">
+      <div class="linha-form">
+        <input id="npCodigo" placeholder="código" size="8">
+        <input id="npCliente" placeholder="cliente" style="flex:1">
+      </div>
+      <div class="linha-form" style="margin-top:8px">
+        <input id="npItens" placeholder="itens resumidos" style="flex:1">
+      </div>
+      <div class="linha-form" style="margin-top:8px">
+        <input id="npEndereco" placeholder="endereço" style="flex:1">
+        <input id="npBairro" placeholder="bairro" size="14">
+      </div>
+      <div class="linha-form" style="margin-top:8px">
+        <input id="npLat" placeholder="lat" size="10" value="-15.819">
+        <input id="npLng" placeholder="lng" size="10" value="-48.108">
+        <select id="npPagamento"><option value="online">já pago online</option><option value="dinheiro">dinheiro na entrega</option><option value="maquininha">levar maquininha</option></select>
+        <input id="npValor" placeholder="valor R$" size="8">
+        <label class="check-bebida"><input type="checkbox" id="npBebida"> tem bebida</label>
+        <button class="btn" onclick="lancarManual()">Lançar</button>
+      </div>
+    </div>
+    <div id="alertasDecisao"></div>
     <div id="pedidos"></div>
-    <hr>
-    <label>Despachar selecionados para:
-      <select id="motoboyDespacho"></select>
-    </label>
-    <button onclick="despachar()">Despachar</button>
-    <p class="muted" id="avisoDespacho"></p>
+    <div class="barra-despacho">
+      <span class="contagem-selecao" id="contagemSelecao">Nenhum selecionado</span>
+      <label for="motoboyDespacho">Despachar para</label>
+      <select id="motoboyDespacho" onchange="motoboyDespachoSel=this.value"></select>
+      <button onclick="despachar()">Despachar</button>
+      <p id="avisoDespacho"></p>
+    </div>
   </section>
 
-  <section>
+  <section class="bloco" data-aba="motoboys">
     <h2>Motoboys e escala do dia</h2>
+    <p class="desc">Quem está ativo hoje recebe despacho. A diária entra no faturamento uma vez por dia.</p>
     <div id="motoboys"></div>
     <h3>Cadastrar motoboy</h3>
-    <input id="mbNome" placeholder="nome completo">
-    <input id="mbTelefone" placeholder="telefone (login)">
-    <input id="mbPlaca" placeholder="placa" size="9">
-    <input id="mbCpf" placeholder="CPF" size="14">
-    <input id="mbDiaria" placeholder="diária R$" size="8" value="80">
-    <button onclick="cadastrarMotoboy()">Cadastrar</button>
-    <h3>Mapa (loja, pedidos, motoboys)</h3>
-    <div id="mapa"></div>
-    <p class="muted" id="mapaAviso"></p>
+    <div class="linha-form">
+      <input id="mbNome" placeholder="nome completo" style="flex:1">
+      <input id="mbTelefone" placeholder="telefone (login)" style="flex:1">
+    </div>
+    <div class="linha-form" style="margin-top:8px">
+      <input id="mbPlaca" placeholder="placa" size="9">
+      <input id="mbCpf" placeholder="CPF" size="14">
+      <input id="mbDiaria" placeholder="diária R$" size="8" value="80">
+      <button class="btn" onclick="cadastrarMotoboy()">Cadastrar</button>
+    </div>
   </section>
 
-  <section>
-    <h2>Faturamento</h2>
-    <div id="faturamento"></div>
-    <h3>Pagamento / vale</h3>
-    <select id="finMotoboy"></select>
-    <select id="finTipo"><option value="pagamento">pagamento</option><option value="vale">vale</option></select>
-    <input id="finValor" placeholder="valor R$" size="9">
-    <button onclick="solicitarFinanceiro()">Solicitar (motoboy confirma no app)</button>
-  </section>
-
-  <section>
-    <h2>Chat com motoboy</h2>
-    <select id="chatMotoboy" onchange="render()"></select>
-    <div id="chat" style="max-height:240px;overflow:auto"></div>
-    <input id="chatTexto" placeholder="mensagem" style="width:70%">
-    <button onclick="enviarChat()">Enviar</button>
-    <hr>
-    <h3>Tabela de valores (só com loja fechada)</h3>
+  <section class="bloco" data-aba="mapa">
+    <h2>Mapa e valores da rota</h2>
+    <p class="desc">Anéis de raio a partir da loja e regiões nomeadas, com o valor de cada um. Funciona sem internet. Para editar, feche a loja; cada salvamento cria uma nova versão e pedidos despachados mantêm o valor da época.</p>
+    <div id="avisoTabela"></div>
+    <div id="mapaSvg" aria-label="Mapa de raios e regiões de valor"></div>
+    <div class="mapa-legenda">
+      <span><i style="background:var(--tinta)"></i> loja</span>
+      <span><i style="background:var(--alerta)"></i> pedido ativo</span>
+      <span><i style="background:var(--rota)"></i> motoboy</span>
+      <span><i style="background:rgba(242,169,0,.55)"></i> região (arraste para mover, com a loja fechada)</span>
+    </div>
     <div id="tabela"></div>
-    <textarea id="tabelaJson" rows="6" style="width:95%"></textarea><br>
-    <button onclick="salvarTabela()">Salvar nova versão</button>
-    <hr>
+    <div id="editorTabela"></div>
+    <div class="editor-acoes">
+      <button class="sec" onclick="adicionarFaixa()">+ Faixa de raio</button>
+      <button class="sec" onclick="adicionarRegiao()">+ Região</button>
+      <button class="btn" onclick="salvarTabela()">Salvar nova versão</button>
+    </div>
+    <hr class="sep">
     <button class="perigo" onclick="reiniciar()">Limpar e recomeçar demonstração</button>
   </section>
-</main>
 
-<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <section class="bloco" data-aba="faturamento">
+    <h2>Faturamento</h2>
+    <p class="desc">Diária + taxas de cada motoboy, com extrato completo. Pagamento e vale só valem depois que ele confirma no app.</p>
+    <div id="faturamento"></div>
+    <h3>Pagamento / vale</h3>
+    <div class="linha-form">
+      <select id="finMotoboy" style="flex:1"></select>
+      <select id="finTipo"><option value="pagamento">pagamento</option><option value="vale">vale</option></select>
+      <input id="finValor" placeholder="valor R$" size="9" inputmode="decimal">
+      <button class="btn" onclick="solicitarFinanceiro()">Solicitar</button>
+    </div>
+    <p class="muted">O motoboy confirma o recebimento (ou aceita o vale) no aplicativo dele.</p>
+  </section>
+
+  <section class="bloco" data-aba="chat">
+    <h2>Chat com o motoboy</h2>
+    <select id="chatMotoboy" onchange="render()" style="width:100%"></select>
+    <div id="chat"></div>
+    <div class="chat-form">
+      <input id="chatTexto" placeholder="mensagem para o motoboy"
+        onkeydown="if(event.key==='Enter')enviarChat()">
+      <button class="btn" onclick="enviarChat()">Enviar</button>
+    </div>
+  </section>
+</main>
+<div id="toast" role="status"></div>
+
 <script>
 let token = localStorage.getItem('token') || '';
-let estado = null, mapa = null, marcadores = [];
+let estado = null, toastTimer = null;
+// Seleção de despacho vive FORA do DOM: o refresh automático (polling de 8s)
+// reconstrói a lista, mas não pode apagar o que o despachante marcou.
+const selecionados = new Set();
+// Motoboy escolhido para o despacho também vive fora do DOM (o refresh
+// reconstruía o <select> e trocava a escolha do despachante).
+let motoboyDespachoSel = '';
+// Opção marcada na decisão do pagamento da rota cancelada, por pedido:
+// também fora do DOM para o refresh não trocar a escolha da loja.
+const decisaoCancelamentoSel = {};
+let abaAtual = 'pedidos';
+let rascunho = null, rascunhoVersao = 0, rascunhoSujo = false, regiaoSel = -1, escalaMapa = 10;
+function trocarAba(nome){
+  abaAtual = nome;
+  document.querySelectorAll('[data-aba]').forEach(el=>el.classList.toggle('ativa', el.dataset.aba===nome));
+  document.querySelectorAll('[data-aba-btn]').forEach(el=>{
+    el.classList.toggle('ativa', el.dataset.abaBtn===nome);
+    el.setAttribute('aria-selected', el.dataset.abaBtn===nome ? 'true' : 'false');
+  });
+  window.scrollTo({top:0});
+}
+function alternarSelecao(id, marcado){
+  if(marcado) selecionados.add(id); else selecionados.delete(id);
+  const card = document.querySelector(`[data-pedido-card="${id}"]`);
+  if(card) card.classList.toggle('selecionado', marcado);
+  atualizarContagemSelecao();
+}
+// Toque em qualquer área livre do card (fora de botões/campos) seleciona.
+function cliqueCardPedido(evento, id){
+  if(evento.target.closest('button,input,select,textarea,a,label,.rodape')) return;
+  const check = document.querySelector(`.selPedido[value="${id}"]`);
+  if(check) check.click();
+}
+function atualizarContagemSelecao(){
+  const n = selecionados.size;
+  const el = $('contagemSelecao');
+  if(el) el.textContent = n===0 ? 'Nenhum selecionado'
+    : n===1 ? '1 pedido selecionado' : n+' pedidos selecionados';
+}
+// Refresh automático não fecha teclado nem rouba foco: o polling pausa
+// enquanto um campo está em edição e qualquer re-render restaura foco+cursor.
+let refreshPendente = false;
+function campoEmEdicao(){
+  const el = document.activeElement;
+  if(!el || !/^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName)) return null;
+  if(el.type==='checkbox' || el.type==='range' || el.type==='button') return null;
+  return el;
+}
+function capturarFoco(){
+  const el = campoEmEdicao();
+  if(!el || !el.id) return null;
+  let inicio=null, fim=null;
+  try{ inicio=el.selectionStart; fim=el.selectionEnd; }catch(e){}
+  return {id:el.id, inicio, fim};
+}
+function restaurarFoco(foco){
+  if(!foco) return;
+  const el = document.getElementById(foco.id);
+  if(!el) return;
+  el.focus({preventScroll:true});
+  try{
+    if(foco.inicio!==null && foco.inicio!==undefined && 'value' in el)
+      el.setSelectionRange(Math.min(foco.inicio, el.value.length),
+                           Math.min(foco.fim ?? foco.inicio, el.value.length));
+  }catch(e){}
+}
+document.addEventListener('focusout', ()=>{
+  setTimeout(()=>{
+    if(refreshPendente && !campoEmEdicao() && token && estado){
+      refreshPendente = false;
+      recarregar().catch(()=>{});
+    }
+  }, 60);
+});
+const parseNumero = v => Number(String(v ?? '').trim().replace(',', '.'));
+// Preserva o que está sendo digitado (chat, observações, formulários) entre refreshes.
+function capturarCampos(){
+  const mapa = {};
+  document.querySelectorAll('#app input[id], #app select[id], #app textarea[id]').forEach(el=>{
+    if(el.classList.contains('selPedido')) return;
+    mapa[el.id] = el.type==='checkbox' ? {checked:el.checked} : {value:el.value};
+  });
+  return mapa;
+}
+function restaurarCampos(mapa){
+  Object.entries(mapa).forEach(([id,v])=>{
+    const el = document.getElementById(id);
+    if(!el) return;
+    if('checked' in v) el.checked = v.checked; else if(el.value !== v.value) el.value = v.value;
+  });
+}
 const $ = id => document.getElementById(id);
 const brl = v => Number(v||0).toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+function toast(msg, erro){
+  const t = $('toast'); t.textContent = msg;
+  t.className = 'mostra' + (erro ? ' erro' : '');
+  clearTimeout(toastTimer); toastTimer = setTimeout(()=>{ t.className=''; }, 4200);
+}
 async function api(caminho, metodo='GET', corpo){
   const r = await fetch(caminho,{method:metodo,headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},body:corpo?JSON.stringify(corpo):undefined});
   const d = await r.json().catch(()=>({}));
@@ -130,129 +636,500 @@ async function entrar(){
 }
 function sair(){ token=''; localStorage.removeItem('token'); location.reload(); }
 async function carregar(){
-  try{ estado = await api('/api/estado'); $('login').style.display='none'; $('app').style.display='grid'; render(); }
+  try{ estado = await api('/api/estado'); $('login').style.display='none'; $('app').style.display='block'; render(); }
   catch(e){ if(token) $('loginErro').textContent = e.message; }
 }
-const tagPagamento = p => p.pagamento==='dinheiro'
-  ? `<span class="tag dinheiro">💵 DINHEIRO${p.trocoPara?` troco p/ ${brl(p.trocoPara)}`:''}</span>`
-  : p.pagamento==='maquininha' ? '<span class="tag maquininha">💳 LEVAR MAQUININHA</span>'
-  : '<span class="tag online">✅ já pago online</span>';
+const ICO = {
+  dinheiro:'<svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"><rect x="2.5" y="6" width="19" height="12" rx="2"/><circle cx="12" cy="12" r="3"/></svg>',
+  maquininha:'<svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"><rect x="6" y="2.5" width="12" height="19" rx="2.5"/><path d="M6 7h12M9.5 17.5h.01M12 17.5h.01M14.5 17.5h.01"/></svg>',
+  online:'<svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m4.5 12.5 5 5 10-11"/></svg>',
+  bebida:'<svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h12l-1.6 18h-8.8L6 3Z"/><path d="M6.7 9h10.6M13 3l2.2-1.2"/></svg>',
+  alerta:'<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 3 2.5 20h19L12 3Z"/><path d="M12 10v4.5M12 17.5h.01"/></svg>',
+  relogio:'<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/></svg>',
+  rotaVazia:'<svg width="64" height="64" viewBox="0 0 48 48" fill="none"><path d="M10 38 C10 24 38 26 38 12" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-dasharray="1 7"/><circle cx="10" cy="38" r="5" fill="none" stroke="currentColor" stroke-width="3"/><path d="M38 4c4.4 0 8 3.5 8 7.9 0 5.6-8 12.1-8 12.1S30 17.5 30 11.9C30 7.5 33.6 4 38 4Z" fill="none" stroke="currentColor" stroke-width="3"/></svg>'
+};
+const faixaPagamento = p => p.pagamento==='dinheiro'
+  ? `<div class="faixa dinheiro">${ICO.dinheiro} DINHEIRO NA ENTREGA${p.trocoPara?` <small>· troco para ${brl(p.trocoPara)}</small>`:''}</div>`
+  : p.pagamento==='maquininha' ? `<div class="faixa maquininha">${ICO.maquininha} LEVAR MAQUININHA <small>· cartão na entrega</small></div>`
+  : `<div class="faixa online">${ICO.online} Já pago online</div>`;
+const faixaBebida = `<div class="faixa bebida">${ICO.bebida} TEM BEBIDA <small>· cuidado no transporte</small></div>`;
+const STATUS = {confirmado:'Confirmado',pronto:'Pronto',despachado:'Em rota',
+  devolucao_pendente:'Devolução pendente',entregue:'Entregue',devolvido:'Devolvido',cancelado:'Cancelado'};
+const iniciais = nome => nome.trim().split(/\s+/).slice(0,2).map(p=>p[0]).join('').toUpperCase();
+const ROTULO_DECISAO = {integral:'pagamento integral', parcial:'pagamento parcial (metade)',
+  nenhum:'nenhum pagamento'};
+// Bloco da decisão do pagamento da rota cancelada. Pendente: a loja escolhe
+// integral, parcial (metade) ou nenhum e confirma — só então o valor entra
+// no faturamento do motoboy. Sugestão pré-marcada: cancelou logo após o
+// despacho (motoboy nem se encaminhou) -> nenhum; senão, integral.
+function blocoDecisaoCancelamento(p){
+  const d = p.pagamentoRotaCancelada;
+  if(!d) return '';
+  if(d.status==='decidido'){
+    return `<div class="decisao-feita">${ICO.online} Pagamento da rota cancelada: <b>${ROTULO_DECISAO[d.opcao]}</b>
+      (${brl(d.valorPago)}) — decidido por ${esc(d.decididoPor||'loja')} em
+      ${new Date(d.decididoEm).toLocaleString('pt-BR',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})}.</div>`;
+  }
+  const minutos = p.despachadoEm ? (Date.now()-new Date(p.despachadoEm).getTime())/60000 : 999;
+  const sugestao = minutos < 3 ? 'nenhum' : 'integral';
+  const marcada = decisaoCancelamentoSel[p.id] || sugestao;
+  const opcao = (valor, rotulo, preco) => `
+    <label class="opcao-cancelamento">
+      <input type="radio" name="opcao-cancel-${p.id}" id="opcao-cancel-${p.id}-${valor}" value="${valor}"
+        ${marcada===valor?'checked':''} onchange="decisaoCancelamentoSel['${p.id}']=this.value">
+      <span>${rotulo}</span>
+      ${sugestao===valor?'<span class="sugestao">sugestão</span>':''}
+      <span class="valor-opcao">${brl(preco)}</span>
+    </label>`;
+  return `<div class="decisao-cancelamento" data-decisao="${p.id}">
+    <div class="titulo">${ICO.alerta} Pagamento da rota cancelada — aguardando sua decisão</div>
+    <p class="explica">O valor da rota (${brl(d.valorRota)}) ainda <b>não entrou</b> no faturamento do motoboy.
+      Escolha como a loja vai pagar esta rota e confirme:</p>
+    <div class="opcoes-cancelamento" role="radiogroup" aria-label="Pagamento da rota cancelada do pedido ${esc(p.codigo)}">
+      ${opcao('integral','Pagamento integral da rota', d.valorRota)}
+      ${opcao('parcial','Pagamento parcial (metade)', Math.round(d.valorRota/2*100)/100)}
+      ${opcao('nenhum','Nenhum pagamento (nem se encaminhou)', 0)}
+    </div>
+    <button class="btn confirmar-decisao" onclick="decidirPagamentoCancelamento('${p.id}')">Confirmar decisão</button>
+  </div>`;
+}
 function render(){
   if(!estado) return;
-  $('lojaInfo').textContent = `${estado.loja.nome} — ${estado.loja.aberta?'ABERTA':'FECHADA'} · iFood: ${estado.ifoodLigado?'ligado':'desligado (manual/simulador)'}`;
+  const campos = capturarCampos();
+  const foco = capturarFoco();
+  // Seleção só sai se o pedido deixar a fila (despachado/cancelado por outro caminho).
+  const naFila = new Set(estado.pedidos.filter(p=>['confirmado','pronto'].includes(p.status)).map(p=>p.id));
+  [...selecionados].forEach(id=>{ if(!naFila.has(id)) selecionados.delete(id); });
+  $('lojaInfo').innerHTML = `<b>${esc(estado.loja.nome)}</b> · ${estado.loja.aberta?'aberta':'fechada'} · iFood ${estado.ifoodLigado?'ligado':'desligado (manual/simulador)'}`;
   $('btnLoja').textContent = estado.loja.aberta ? 'Fechar loja' : 'Abrir loja';
   const ativos = estado.motoboys.filter(m=>m.ativoHoje);
-  $('motoboyDespacho').innerHTML = ativos.map(m=>`<option value="${m.id}">${m.nome} (${m.status})</option>`).join('');
-  $('finMotoboy').innerHTML = estado.motoboys.map(m=>`<option value="${m.id}">${m.nome}</option>`).join('');
+  const fila = estado.pedidos.filter(p=>['confirmado','pronto'].includes(p.status));
+  const emRota = estado.pedidos.filter(p=>p.status==='despachado');
+  const saldoTotal = estado.lancamentos.reduce((s,l)=>s+l.valor,0);
+  $('kpiFila').textContent = fila.length;
+  const badge = $('badgePedidos');
+  badge.hidden = fila.length===0; badge.textContent = fila.length;
+  $('kpiRota').textContent = emRota.length;
+  $('kpiMotoboys').textContent = ativos.length;
+  $('kpiSaldo').textContent = brl(saldoTotal);
+  $('motoboyDespacho').innerHTML = ativos.map(m=>`<option value="${m.id}">${esc(m.nome)} (${esc(m.status)})</option>`).join('')
+    || '<option value="">nenhum motoboy ativo</option>';
+  if(motoboyDespachoSel && ativos.some(m=>m.id===motoboyDespachoSel))
+    $('motoboyDespacho').value = motoboyDespachoSel;
+  else motoboyDespachoSel = $('motoboyDespacho').value;
+  const selFin = $('finMotoboy').value;
+  $('finMotoboy').innerHTML = estado.motoboys.map(m=>`<option value="${m.id}">${esc(m.nome)}</option>`).join('');
+  if(selFin) $('finMotoboy').value = selFin;
   const chatSel = $('chatMotoboy').value;
-  $('chatMotoboy').innerHTML = estado.motoboys.map(m=>`<option value="${m.id}">${m.nome}</option>`).join('');
+  $('chatMotoboy').innerHTML = estado.motoboys.map(m=>`<option value="${m.id}">${esc(m.nome)}</option>`).join('');
   if(chatSel) $('chatMotoboy').value = chatSel;
 
-  $('pedidos').innerHTML = estado.pedidos.filter(p=>!['entregue','devolvido','cancelado'].includes(p.status)).map(p=>`
-    <div class="pedido ${p.status==='devolucao_pendente'?'cancelado':''}">
-      ${['confirmado','pronto'].includes(p.status)?`<input type="checkbox" class="selPedido" value="${p.id}">`:''}
-      <span class="codigo">#${p.codigo}</span> <b>${p.status}</b> — ${p.cliente}<br>
-      ${tagPagamento(p)} ${p.temBebida?'<span class="tag bebida">🥤 TEM BEBIDA</span>':''}<br>
-      <span class="muted">${p.itensResumo} · ${p.endereco} (${p.bairro}) · pedido ${brl(p.valorPedido)}${p.valorRota?` · rota ${brl(p.valorRota)}`:''}</span><br>
-      ${p.observacaoCliente?`Obs. cliente: ${p.observacaoCliente}<br>`:''}
+  // Pendências de decisão do pagamento de rotas canceladas: alerta visível
+  // no topo da fila até a loja decidir (o valor não entrou no faturamento).
+  const decisoesPendentes = estado.pedidos.filter(p=>p.pagamentoRotaCancelada?.status==='pendente');
+  $('alertasDecisao').innerHTML = decisoesPendentes.length
+    ? `<div class="pendente" role="alert">${ICO.alerta} ${decisoesPendentes.length}
+       ${decisoesPendentes.length===1?'rota cancelada aguarda':'rotas canceladas aguardam'} sua decisão de pagamento
+       (integral, metade ou nenhum) — o valor ainda não entrou no faturamento do motoboy.</div>` : '';
+
+  const ativosPedidos = estado.pedidos.filter(p=>
+    !['entregue','cancelado'].includes(p.status) &&
+    // devolvido só continua na lista se a decisão do pagamento estiver pendente
+    (p.status!=='devolvido' || p.pagamentoRotaCancelada?.status==='pendente'));
+  $('pedidos').innerHTML = ativosPedidos.map(p=>`
+    <article class="pedido ${['devolucao_pendente','devolvido'].includes(p.status)?'cancelado':''} ${['confirmado','pronto'].includes(p.status)?'selecionavel':''} ${selecionados.has(p.id)?'selecionado':''}"
+      data-pedido-card="${p.id}" ${['confirmado','pronto'].includes(p.status)?`onclick="cliqueCardPedido(event,'${p.id}')"` : ''}>
+      <div class="cab">
+        ${['confirmado','pronto'].includes(p.status)?`<label class="seletor-pedido" title="Selecionar para despacho">
+          <input type="checkbox" class="selPedido" value="${p.id}" ${selecionados.has(p.id)?'checked':''} onchange="alternarSelecao('${p.id}',this.checked)" aria-label="Selecionar pedido ${esc(p.codigo)} para despacho">
+          <span class="circulo-selecao" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="m4.5 12.5 5 5 10-11"/></svg></span>
+        </label>`:''}
+        <span class="codigo">#${esc(p.codigo)}</span>
+        <span class="cliente">${esc(p.cliente)}</span>
+        <span class="selo-selecionado">Selecionado</span>
+        <span class="status ${['devolucao_pendente','devolvido'].includes(p.status)?'devolucao':p.status}">${p.status==='devolvido'?'Devolvido — decidir pagamento':STATUS[p.status]||esc(p.status)}</span>
+      </div>
+      <div class="faixas">${faixaPagamento(p)}${p.temBebida?faixaBebida:''}</div>
+      <div class="detalhes">${esc(p.itensResumo)}<br>${esc(p.endereco)} · ${esc(p.bairro)}<br>
+        Pedido <b>${brl(p.valorPedido)}</b>${p.valorRota?` · rota <b>${brl(p.valorRota)}</b>`:''}</div>
+      ${p.observacaoCliente?`<div class="obs"><b>Obs. do cliente:</b> ${esc(p.observacaoCliente)}</div>`:''}
+      ${p.status==='devolucao_pendente'?`
+        <div class="rodape"><span class="aviso-cancelado">${ICO.alerta} Cancelado — aguardando devolução na loja.</span></div>
+        <div class="rodape">${p.codigoDevolucao
+          ? `<span>Código de devolução:</span> <span class="cod-devolucao">${esc(p.codigoDevolucao)}</span>`
+          : `<button class="btn" onclick="acaoPedido('${p.id}','gerar-codigo-devolucao')">Gerar código de devolução</button>`}</div>`:''}
+      ${p.status==='devolvido'?`
+        <div class="rodape"><span class="aviso-cancelado">${ICO.alerta} Cancelado e já devolvido na loja.</span></div>`:''}
+      ${blocoDecisaoCancelamento(p)}
+      ${p.localizacaoErrada?.status==='pendente'?`
+        <div class="obs"><b>Localização errada relatada pelo motoboy.</b> Aprovar a correção pode gerar ajuste no faturamento.</div>
+        <div class="rodape">
+          <button class="btn mini" onclick="aprovarLoc('${p.id}',true)">Aprovar correção</button>
+          <button class="sec mini" onclick="aprovarLoc('${p.id}',false)">Recusar</button>
+        </div>`:''}
       ${['confirmado','pronto'].includes(p.status)?`
-        <input id="obs-${p.id}" placeholder="observação do logista" value="${p.observacaoLoja||''}" style="width:55%">
-        <label><input type="checkbox" id="beb-${p.id}" ${p.temBebida?'checked':''}> bebida</label>
-        <button class="sec" onclick="editarPedido('${p.id}')">Salvar</button>
-        ${p.status==='confirmado'?`<button class="sec" onclick="acaoPedido('${p.id}','pronto')">Pronto</button>`:''}
-      `:`<span class="muted">Obs. loja: ${p.observacaoLoja||'—'} (travada após despacho)</span><br>`}
-      ${p.status==='devolucao_pendente'?`<b style="color:#c0392b">CANCELADO — aguardando devolução.</b>
-        ${p.codigoDevolucao?`Código de devolução: <b>${p.codigoDevolucao}</b>`:`<button onclick="acaoPedido('${p.id}','gerar-codigo-devolucao')">Gerar código de devolução</button>`}<br>`:''}
-      ${p.localizacaoErrada?.status==='pendente'?`<b>Localização errada relatada.</b>
-        <button onclick="aprovarLoc('${p.id}',true)">Aprovar correção</button>
-        <button class="sec" onclick="aprovarLoc('${p.id}',false)">Recusar</button><br>`:''}
-      ${!['entregue','cancelado','devolvido'].includes(p.status)?`<button class="perigo" onclick="if(confirm('Cancelar pedido ${p.codigo}?'))acaoPedido('${p.id}','cancelar')">Cancelar</button>`:''}
-    </div>`).join('') || '<p class="muted">Nenhum pedido ativo.</p>';
+        <div class="rodape">
+          <input type="text" id="obs-${p.id}" placeholder="observação do logista" value="${esc(p.observacaoLoja||'')}">
+          <label class="check-bebida"><input type="checkbox" id="beb-${p.id}" ${p.temBebida?'checked':''}> bebida</label>
+          <button class="sec mini" onclick="editarPedido('${p.id}')">Salvar</button>
+          ${p.status==='confirmado'?`<button class="btn mini" onclick="acaoPedido('${p.id}','pronto')">Marcar pronto</button>`:''}
+          <button class="perigo mini" onclick="if(confirm('Cancelar pedido ${esc(p.codigo)}?'))acaoPedido('${p.id}','cancelar')">Cancelar</button>
+        </div>`
+      : `<div class="obs"><b>Obs. da loja:</b> ${esc(p.observacaoLoja||'—')} <span class="muted">(travada após o despacho)</span></div>
+        ${p.status==='despachado'?`<div class="rodape"><button class="perigo mini" onclick="if(confirm('Cancelar pedido ${esc(p.codigo)} já despachado? O motoboy será avisado para devolver e você decide depois o pagamento da rota (integral, metade ou nenhum).'))acaoPedido('${p.id}','cancelar')">Cancelar e pedir devolução</button></div>`:''}`}
+    </article>`).join('')
+    || `<div class="vazio">${ICO.rotaVazia}<b>Nenhum pedido ativo</b>
+        <p>Quando um pedido confirmado chegar, ele aparece aqui pronto para despacho.</p></div>`;
 
   $('motoboys').innerHTML = estado.motoboys.map(m=>{
     const saldo = estado.lancamentos.filter(l=>l.motoboyId===m.id).reduce((s,l)=>s+l.valor,0);
-    return `<div class="pedido"><b>${m.nome}</b> · ${m.placa} · CPF ${m.cpf}<br>
-      <span class="muted">status: ${m.status} · fila ${m.ordemFila} · diária ${brl(m.diaria)} · saldo ${brl(saldo)}</span><br>
-      <label><input type="checkbox" ${m.ativoHoje?'checked':''} onchange="ativar('${m.id}',this.checked)"> ativo hoje</label></div>`;
-  }).join('');
+    return `<div class="motoboy">
+      <div class="cab">
+        <span class="avatar">${esc(iniciais(m.nome))}</span>
+        <span class="ponto ${m.ativoHoje?'ativo':''}"></span>
+        <span class="nome">${esc(m.nome)}</span>
+        <span class="placa">${esc(m.placa)}</span>
+        <label class="switch"><input type="checkbox" ${m.ativoHoje?'checked':''} onchange="ativar('${m.id}',this.checked)"> ativo hoje</label>
+      </div>
+      <div class="detalhes">Status <b>${esc(m.status)}</b> · fila ${m.ordemFila} · saldo <b>${brl(saldo)}</b> · CPF ${esc(m.cpf)}</div>
+      <div class="diaria-editor">
+        <label for="diaria-${m.id}">Diária R$</label>
+        <input id="diaria-${m.id}" type="number" min="0" step="0.01" inputmode="decimal"
+          value="${Number(m.diaria).toFixed(2)}" aria-label="Diária de ${esc(m.nome)} em reais">
+        <button class="btn mini" onclick="salvarDiaria('${m.id}')">Salvar diária</button>
+        <span class="nota">Valor individual deste motoboy. A mudança vale para os próximos lançamentos — o extrato já lançado não muda.</span>
+      </div>
+    </div>`;
+  }).join('') || `<div class="vazio">${ICO.rotaVazia}<b>Nenhum motoboy cadastrado</b><p>Cadastre o primeiro motoboy no formulário abaixo.</p></div>`;
 
   $('faturamento').innerHTML = estado.motoboys.map(m=>{
     const ls = estado.lancamentos.filter(l=>l.motoboyId===m.id);
     const saldo = ls.reduce((s,l)=>s+l.valor,0);
     const rotas = ls.filter(l=>l.tipo==='taxa_entrega').length;
     const caixa = estado.pedidos.filter(p=>p.motoboyId===m.id&&p.valorRecebido).reduce((s,p)=>s+p.valorRecebido,0);
-    return `<div class="pedido"><b>${m.nome}</b> — saldo <b>${brl(saldo)}</b> · ${rotas} entregas · caixa a devolver ${brl(caixa)}
-      <div class="muted">${ls.slice(-8).reverse().map(l=>`${new Date(l.criadoEm).toLocaleString('pt-BR')} · ${l.descricao} · ${brl(l.valor)}`).join('<br>')||'sem lançamentos'}</div></div>`;
-  }).join('') + estado.solicitacoes.filter(s=>s.status==='pendente').map(s=>
-    `<p class="muted">⏳ ${s.tipo} de ${brl(s.valor)} aguardando confirmação do motoboy</p>`).join('');
+    return `<div class="fin">
+      <div class="cab"><span class="nome">${esc(m.nome)}</span>
+        <span class="saldo ${saldo<0?'neg':''}">${brl(saldo)}</span></div>
+      <div class="meta">${rotas} entregas · caixa a devolver ${brl(caixa)}</div>
+      <div class="lancamentos">${ls.slice(-8).reverse().map(l=>`
+        <div class="lanc"><span class="quando">${new Date(l.criadoEm).toLocaleString('pt-BR',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})}</span>
+        <span class="desc-l">${esc(l.descricao)}</span>
+        <span class="valor ${l.valor>=0?'pos':'neg'}">${l.valor>=0?'+':'−'} ${brl(Math.abs(l.valor))}</span></div>`).join('')
+        || '<span class="muted">Sem lançamentos ainda.</span>'}</div>
+    </div>`;
+  }).join('') + decisoesPendentes.map(p=>{
+    const m = estado.motoboys.find(x=>x.id===p.pagamentoRotaCancelada.motoboyId);
+    return `<div class="pendente">${ICO.alerta} Rota cancelada do pedido #${esc(p.codigo)}${m?` (${esc(m.nome)})`:''}:
+      pagamento de ${brl(p.pagamentoRotaCancelada.valorRota)} aguardando sua decisão na aba Pedidos — ainda não entrou no saldo.</div>`;
+  }).join('') + estado.solicitacoes.filter(s=>s.status==='pendente').map(s=>{
+    const m = estado.motoboys.find(x=>x.id===s.motoboyId);
+    return `<div class="pendente">${ICO.relogio} ${s.tipo==='pagamento'?'Pagamento':'Vale'} de ${brl(s.valor)}${m?` para ${esc(m.nome)}`:''} aguardando confirmação no app dele.</div>`;
+  }).join('');
 
   const mid = $('chatMotoboy').value;
-  $('chat').innerHTML = estado.mensagens.filter(m=>m.motoboyId===mid)
-    .map(m=>`<p><b>${m.de==='loja'?'Loja':'Motoboy'}:</b> ${m.texto} <span class="muted">${new Date(m.criadoEm).toLocaleTimeString('pt-BR')}</span></p>`).join('');
+  const msgs = estado.mensagens.filter(m=>m.motoboyId===mid);
+  $('chat').innerHTML = msgs.map(m=>
+    `<div class="msg ${m.de==='loja'?'loja':'moto'}">${esc(m.texto)}<span class="hora">${new Date(m.criadoEm).toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'})}</span></div>`).join('')
+    || '<p class="muted" style="text-align:center">Nenhuma mensagem ainda. Mande a primeira abaixo.</p>';
+  $('chat').scrollTop = $('chat').scrollHeight;
 
-  $('tabela').innerHTML = `<span class="muted">Versão atual ${estado.tabela.versao} · faixas: ${estado.tabela.faixas.map(f=>`até ${f.ateKm}km ${brl(f.valor)}`).join(' · ')} · regiões: ${estado.tabela.regioes.map(r=>`${r.nome} ${brl(r.valor)}`).join(', ')||'nenhuma'}</span>`;
-  if(document.activeElement !== $('tabelaJson'))
-    $('tabelaJson').value = JSON.stringify({faixas:estado.tabela.faixas,regioes:estado.tabela.regioes},null,1);
-  desenharMapa();
+  $('tabela').innerHTML = `<span class="muted">Versão atual ${estado.tabela.versao} da tabela</span>
+    <div class="chips">${estado.tabela.faixas.map(f=>`<span class="chip">até ${f.ateKm} km · ${brl(f.valor)}</span>`).join('')}
+    ${estado.tabela.regioes.map(r=>`<span class="chip regiao">${esc(r.nome)} · ${brl(r.valor)}</span>`).join('')}</div>`;
+  $('avisoTabela').innerHTML = estado.loja.aberta
+    ? '<div class="aviso-loja-aberta">Loja aberta: o mapa é só consulta. Feche a loja (botão no topo) para editar raios, regiões e valores.</div>' : '';
+  garantirRascunho();
+  const editando = document.activeElement && document.activeElement.closest &&
+    document.activeElement.closest('#editorTabela, #mapaSvg');
+  if(!editando){ desenharMapaSvg(); renderEditorTabela(); }
+  atualizarContagemSelecao();
+  restaurarCampos(campos);
+  restaurarFoco(foco);
 }
-function desenharMapa(){
-  if(typeof L === 'undefined'){ $('mapaAviso').textContent = 'Mapa indisponível (sem internet para o Leaflet); pedidos e motoboys seguem nas listas.'; return; }
-  if(!mapa){ mapa = L.map('mapa').setView([estado.loja.lat, estado.loja.lng], 12);
-    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{attribution:'© OpenStreetMap'}).addTo(mapa); }
-  marcadores.forEach(m=>m.remove()); marcadores = [];
-  marcadores.push(L.marker([estado.loja.lat,estado.loja.lng]).addTo(mapa).bindPopup('Loja'));
+
+/* ===== Mapa de raios/regiões em SVG próprio (sem CDN, funciona offline) ===== */
+function garantirRascunho(){
+  if(!rascunho || (!rascunhoSujo && rascunhoVersao !== estado.tabela.versao)){
+    rascunho = JSON.parse(JSON.stringify({faixas:estado.tabela.faixas, regioes:estado.tabela.regioes}));
+    rascunhoVersao = estado.tabela.versao; rascunhoSujo = false;
+  }
+}
+const KM_LAT = 111.32;
+function projKm(lat,lng){
+  return {x:(lng-estado.loja.lng)*KM_LAT*Math.cos(estado.loja.lat*Math.PI/180),
+          y:-(lat-estado.loja.lat)*KM_LAT};
+}
+function desprojKm(x,y){
+  return {lat: estado.loja.lat - y/KM_LAT,
+          lng: estado.loja.lng + x/(KM_LAT*Math.cos(estado.loja.lat*Math.PI/180))};
+}
+function desenharMapaSvg(){
+  garantirRascunho();
+  const dist = (lat,lng)=>{ const p=projKm(lat,lng); return Math.hypot(p.x,p.y); };
+  let maxKm = 3;
+  rascunho.faixas.forEach(f=>{ maxKm=Math.max(maxKm,f.ateKm); });
+  rascunho.regioes.forEach(r=>{ maxKm=Math.max(maxKm, dist(r.lat,r.lng)+r.raioKm); });
   estado.pedidos.filter(p=>['confirmado','pronto','despachado'].includes(p.status))
-    .forEach(p=>marcadores.push(L.circleMarker([p.lat,p.lng],{color:'#c0392b'}).addTo(mapa).bindPopup(`#${p.codigo} ${p.cliente}`)));
-  estado.motoboys.filter(m=>m.localizacao)
-    .forEach(m=>marcadores.push(L.circleMarker([m.localizacao.lat,m.localizacao.lng],{color:'#0d7a6f'}).addTo(mapa).bindPopup(m.nome)));
+    .forEach(p=>{ maxKm=Math.max(maxKm, dist(p.lat,p.lng)); });
+  maxKm *= 1.12;
+  escalaMapa = 94/maxKm; // unidades do viewBox por km
+  const E = escalaMapa;
+  const aneis = [...rascunho.faixas].sort((a,b)=>b.ateKm-a.ateKm).map(f=>`
+    <circle class="anel" cx="0" cy="0" r="${(f.ateKm*E).toFixed(1)}"></circle>
+    <text class="anel-rotulo" x="1.5" y="${(-f.ateKm*E+4.6).toFixed(1)}">até ${f.ateKm} km · ${brl(f.valor)}</text>`).join('');
+  const regioes = rascunho.regioes.map((r,i)=>{
+    const p = projKm(r.lat,r.lng);
+    return `<g>
+      <circle class="regiao-circulo ${i===regiaoSel?'sel':''}" data-regiao="${i}"
+        cx="${p.x*E}" cy="${p.y*E}" r="${Math.max(r.raioKm*E,3)}">
+        <title>${esc(r.nome)} · ${brl(r.valor)}</title></circle>
+      <text class="regiao-rotulo" x="${p.x*E}" y="${p.y*E}" text-anchor="middle">${esc(r.nome)} · ${brl(r.valor)}</text>
+    </g>`;
+  }).join('');
+  const pedidos = estado.pedidos.filter(p=>['confirmado','pronto','despachado'].includes(p.status)).map(p=>{
+    const q = projKm(p.lat,p.lng);
+    return `<circle class="ponto-pedido" cx="${q.x*E}" cy="${q.y*E}" r="2.1"><title>#${esc(p.codigo)} ${esc(p.cliente)}</title></circle>`;
+  }).join('');
+  const motoboys = estado.motoboys.filter(m=>m.localizacao).map(m=>{
+    const q = projKm(m.localizacao.lat,m.localizacao.lng);
+    return `<circle class="ponto-motoboy" cx="${q.x*E}" cy="${q.y*E}" r="2.1"><title>${esc(m.nome)}</title></circle>`;
+  }).join('');
+  $('mapaSvg').innerHTML =
+    `<svg viewBox="-100 -100 200 200" role="img" aria-label="Anéis de raio e regiões de valor a partir da loja">
+      ${aneis}${regioes}${pedidos}${motoboys}
+      <circle class="ponto-loja" cx="0" cy="0" r="3"></circle>
+      <text x="4.5" y="1.6" style="font-size:5px;font-weight:850;fill:var(--texto)">${esc(estado.loja.nome)}</text>
+    </svg>`;
+  // Arrastar região para mover (só com loja fechada).
+  $('mapaSvg').querySelectorAll('.regiao-circulo').forEach(circ=>{
+    circ.addEventListener('pointerdown', ev=>{
+      const i = Number(circ.dataset.regiao);
+      regiaoSel = i; renderEditorTabela();
+      $('mapaSvg').querySelectorAll('.regiao-circulo').forEach(c=>c.classList.toggle('sel', Number(c.dataset.regiao)===i));
+      if(estado.loja.aberta) return;
+      ev.preventDefault();
+      const svg = $('mapaSvg').querySelector('svg');
+      const mover = e2=>{
+        const r = svg.getBoundingClientRect();
+        const vx = ((e2.clientX-r.left)/r.width)*200-100;
+        const vy = ((e2.clientY-r.top)/r.height)*200-100;
+        const pos = desprojKm(vx/escalaMapa, vy/escalaMapa);
+        rascunho.regioes[i].lat = Math.round(pos.lat*1e6)/1e6;
+        rascunho.regioes[i].lng = Math.round(pos.lng*1e6)/1e6;
+        rascunhoSujo = true;
+        desenharMapaSvg();
+      };
+      const soltar = ()=>{ window.removeEventListener('pointermove',mover); window.removeEventListener('pointerup',soltar); };
+      window.addEventListener('pointermove',mover);
+      window.addEventListener('pointerup',soltar);
+    });
+  });
 }
+function renderEditorTabela(){
+  garantirRascunho();
+  const travado = estado.loja.aberta;
+  const dis = travado ? 'disabled' : '';
+  const faixas = rascunho.faixas.map((f,i)=>`
+    <div class="editor-linha">
+      <span class="titulo" id="faixaTitulo-${i}">Faixa de raio ${i+1}: até <b>${f.ateKm} km</b></span>
+      <span class="campos">
+        <label class="campo-num">Raio até
+          <input id="faixaRaioNum-${i}" type="number" min="0.1" max="200" step="0.1" inputmode="decimal"
+            value="${f.ateKm}" ${dis} oninput="editarFaixa(${i},'ateKm',this.value,this)"
+            aria-label="Raio da faixa ${i+1} em km, digitável"> km</label>
+        <label class="campo-num">R$
+          <input id="faixaValor-${i}" type="number" min="0" step="0.01" inputmode="decimal"
+            value="${f.valor}" ${dis} oninput="editarFaixa(${i},'valor',this.value,this)"
+            aria-label="Valor da faixa ${i+1}"></label>
+        <button class="perigo mini" ${dis} onclick="removerFaixa(${i})">Remover</button>
+      </span>
+      <input id="faixaRaioRange-${i}" type="range" min="0.5" max="30" step="0.5" value="${f.ateKm}" ${dis}
+        oninput="editarFaixa(${i},'ateKm',this.value,this)" aria-label="Raio da faixa ${i+1} em km">
+    </div>`).join('');
+  const regioes = rascunho.regioes.map((r,i)=>`
+    <div class="editor-linha ${i===regiaoSel?'sel':''}">
+      <span class="titulo">Região</span>
+      <span class="campos">
+        <input id="regiaoNome-${i}" type="text" value="${esc(r.nome)}" ${dis} style="width:140px"
+          oninput="editarRegiao(${i},'nome',this.value,this)" aria-label="Nome da região">
+        <label class="campo-num">Raio
+          <input id="regiaoRaioNum-${i}" type="number" min="0.1" max="100" step="0.1" inputmode="decimal"
+            value="${r.raioKm}" ${dis} oninput="editarRegiao(${i},'raioKm',this.value,this)"
+            aria-label="Raio da região em km, digitável"> km</label>
+        <label class="campo-num">R$
+          <input id="regiaoValor-${i}" type="number" min="0" step="0.01" inputmode="decimal"
+            value="${r.valor}" ${dis} oninput="editarRegiao(${i},'valor',this.value,this)"
+            aria-label="Valor da região"></label>
+        <button class="perigo mini" ${dis} onclick="removerRegiao(${i})">Remover</button>
+      </span>
+      <label style="grid-column:1/-1" class="muted">Raio da região: <b id="regiaoRaioTexto-${i}">${r.raioKm} km</b> (digite, use o slider ou arraste o círculo no mapa para mover o centro)</label>
+      <input id="regiaoRaioRange-${i}" type="range" min="0.3" max="10" step="0.1" value="${r.raioKm}" ${dis}
+        oninput="editarRegiao(${i},'raioKm',this.value,this)" aria-label="Raio da região em km">
+    </div>`).join('');
+  $('editorTabela').innerHTML =
+    `<h3>Faixas de raio</h3>${faixas || '<p class="muted">Nenhuma faixa. Adicione uma abaixo.</p>'}
+     <h3>Regiões nomeadas</h3>${regioes || '<p class="muted">Nenhuma região. Adicione uma abaixo.</p>'}`;
+}
+// Sincroniza slider <-> campo digitável e títulos SEM reconstruir o editor
+// (reconstruir fecharia o teclado / interromperia o arrastar do slider).
+function sincronizarEditorTabela(){
+  rascunho.faixas.forEach((f,i)=>{
+    const titulo = $('faixaTitulo-'+i);
+    if(titulo) titulo.innerHTML = `Faixa de raio ${i+1}: até <b>${f.ateKm} km</b>`;
+    [['faixaRaioNum-',f.ateKm],['faixaRaioRange-',f.ateKm],['faixaValor-',f.valor]].forEach(([pre,v])=>{
+      const el = $(pre+i);
+      if(el && document.activeElement!==el) el.value = v;
+    });
+  });
+  rascunho.regioes.forEach((r,i)=>{
+    const texto = $('regiaoRaioTexto-'+i);
+    if(texto) texto.textContent = r.raioKm+' km';
+    [['regiaoNome-',r.nome],['regiaoRaioNum-',r.raioKm],
+     ['regiaoRaioRange-',r.raioKm],['regiaoValor-',r.valor]].forEach(([pre,v])=>{
+      const el = $(pre+i);
+      if(el && document.activeElement!==el) el.value = v;
+    });
+  });
+}
+function numeroEditorValido(campo, numero, origem){
+  const valido = Number.isFinite(numero) &&
+    (campo==='valor' ? numero>=0 : numero>0);
+  if(origem){
+    origem.classList.toggle('invalido', !valido);
+    origem.setAttribute('aria-invalid', valido ? 'false' : 'true');
+  }
+  return valido;
+}
+function editarFaixa(i,campo,valor,origem){
+  const numero = parseNumero(valor);
+  if(!numeroEditorValido(campo, numero, origem)) return;
+  rascunho.faixas[i][campo] = numero; rascunhoSujo = true;
+  desenharMapaSvg(); sincronizarEditorTabela();
+}
+function editarRegiao(i,campo,valor,origem){
+  if(campo!=='nome'){
+    const numero = parseNumero(valor);
+    if(!numeroEditorValido(campo, numero, origem)) return;
+    rascunho.regioes[i][campo] = numero;
+  } else {
+    rascunho.regioes[i][campo] = valor;
+  }
+  rascunhoSujo = true; regiaoSel = i;
+  desenharMapaSvg(); sincronizarEditorTabela();
+}
+function adicionarFaixa(){
+  if(estado.loja.aberta) return toast('Feche a loja para editar a tabela.',true);
+  garantirRascunho();
+  const maior = Math.max(0,...rascunho.faixas.map(f=>f.ateKm));
+  rascunho.faixas.push({ateKm:maior+3, valor:10}); rascunhoSujo = true;
+  desenharMapaSvg(); renderEditorTabela();
+}
+function removerFaixa(i){
+  rascunho.faixas.splice(i,1); rascunhoSujo = true;
+  desenharMapaSvg(); renderEditorTabela();
+}
+function adicionarRegiao(){
+  if(estado.loja.aberta) return toast('Feche a loja para editar a tabela.',true);
+  garantirRascunho();
+  rascunho.regioes.push({nome:'Nova região', lat:estado.loja.lat+0.02, lng:estado.loja.lng+0.02, raioKm:2, valor:12});
+  regiaoSel = rascunho.regioes.length-1; rascunhoSujo = true;
+  desenharMapaSvg(); renderEditorTabela();
+}
+function removerRegiao(i){
+  rascunho.regioes.splice(i,1); regiaoSel = -1; rascunhoSujo = true;
+  desenharMapaSvg(); renderEditorTabela();
+}
+
 async function recarregar(){ estado = await api('/api/estado'); render(); }
 async function alternarLoja(){ await api('/api/loja/aberta','POST',{aberta:!estado.loja.aberta}); recarregar(); }
-async function pedidoSimulado(){ await api('/api/pedidos/simulado','POST',{}); recarregar(); }
+async function pedidoSimulado(){ await api('/api/pedidos/simulado','POST',{}); recarregar(); toast('Pedido de teste lançado na fila.'); }
 async function lancarManual(){
-  await api('/api/pedidos','POST',{codigo:$('npCodigo').value,cliente:$('npCliente').value,itensResumo:$('npItens').value,
-    endereco:$('npEndereco').value,bairro:$('npBairro').value,lat:Number($('npLat').value),lng:Number($('npLng').value),
-    pagamento:$('npPagamento').value,valorPedido:Number($('npValor').value||0),temBebida:$('npBebida').checked});
-  recarregar();
+  try{
+    await api('/api/pedidos','POST',{codigo:$('npCodigo').value,cliente:$('npCliente').value,itensResumo:$('npItens').value,
+      endereco:$('npEndereco').value,bairro:$('npBairro').value,lat:Number($('npLat').value),lng:Number($('npLng').value),
+      pagamento:$('npPagamento').value,valorPedido:Number($('npValor').value||0),temBebida:$('npBebida').checked});
+    $('novoPedido').style.display='none'; recarregar(); toast('Pedido lançado na fila.');
+  }catch(e){ toast(e.message,true); }
 }
 async function editarPedido(id){
-  await api(`/api/pedidos/${id}/editar`,'POST',{observacaoLoja:$('obs-'+id).value,temBebida:$('beb-'+id).checked});
-  recarregar();
+  try{
+    await api(`/api/pedidos/${id}/editar`,'POST',{observacaoLoja:$('obs-'+id).value,temBebida:$('beb-'+id).checked});
+    recarregar(); toast('Pedido atualizado.');
+  }catch(e){ toast(e.message,true); }
 }
-async function acaoPedido(id,acao){ try{ await api(`/api/pedidos/${id}/${acao}`,'POST',{}); recarregar(); }catch(e){ alert(e.message); } }
+async function acaoPedido(id,acao){ try{ await api(`/api/pedidos/${id}/${acao}`,'POST',{}); recarregar(); }catch(e){ toast(e.message,true); } }
+async function decidirPagamentoCancelamento(id){
+  const marcada = document.querySelector(`input[name="opcao-cancel-${id}"]:checked`);
+  const opcao = marcada ? marcada.value : decisaoCancelamentoSel[id];
+  if(!opcao){ toast('Escolha integral, parcial (metade) ou nenhum pagamento.', true); return; }
+  try{
+    await api(`/api/pedidos/${id}/decidir-pagamento-cancelamento`,'POST',{opcao});
+    delete decisaoCancelamentoSel[id];
+    toast('Decisão registrada: ' + ROTULO_DECISAO[opcao] + ' da rota cancelada.');
+    recarregar();
+  }catch(e){ toast(e.message,true); }
+}
 async function aprovarLoc(id,aprovar){ await api(`/api/pedidos/${id}/aprovar-localizacao`,'POST',{aprovar}); recarregar(); }
 async function despachar(){
-  const ids = [...document.querySelectorAll('.selPedido:checked')].map(c=>c.value);
+  const ids = [...selecionados];
+  if(!ids.length){ toast('Marque pelo menos um pedido para despachar.',true); return; }
   try{
-    const d = await api('/api/despachar','POST',{pedidoIds:ids,motoboyId:$('motoboyDespacho').value});
-    $('avisoDespacho').textContent = d.ifoodAvisado ? 'iFood avisado do despacho.' : 'Despachado no sistema (iFood desligado no protótipo — com sandbox, o aviso é automático).';
-    recarregar();
-  }catch(e){ alert(e.message); }
+    const d = await api('/api/despachar','POST',{pedidoIds:ids,motoboyId:motoboyDespachoSel || $('motoboyDespacho').value});
+    $('avisoDespacho').textContent = d.ifoodAvisado ? 'Despachado — iFood avisado de que saiu para entrega.' : 'Despachado no sistema (iFood desligado no protótipo — com o sandbox, o aviso é automático).';
+    selecionados.clear(); motoboyDespachoSel = ''; atualizarContagemSelecao();
+    recarregar(); toast(ids.length===1?'Pedido despachado.':ids.length+' pedidos despachados.');
+  }catch(e){ toast(e.message,true); }
 }
 async function ativar(id,ativo){ await api(`/api/motoboys/${id}/ativo`,'POST',{ativo}); recarregar(); }
+async function salvarDiaria(id){
+  const campo = $('diaria-'+id);
+  const valor = parseNumero(campo.value);
+  if(!Number.isFinite(valor) || valor<0){ toast('Digite uma diária válida (zero ou maior).',true); campo.focus(); return; }
+  try{
+    await api(`/api/motoboys/${id}/diaria`,'POST',{diaria:valor});
+    recarregar(); toast('Diária atualizada — vale para os próximos lançamentos.');
+  }catch(e){ toast(e.message,true); }
+}
 async function cadastrarMotoboy(){
-  await api('/api/motoboys','POST',{nome:$('mbNome').value,telefone:$('mbTelefone').value,placa:$('mbPlaca').value,
-    cpf:$('mbCpf').value,diaria:Number($('mbDiaria').value||80)});
-  recarregar();
+  try{
+    await api('/api/motoboys','POST',{nome:$('mbNome').value,telefone:$('mbTelefone').value,placa:$('mbPlaca').value,
+      cpf:$('mbCpf').value,diaria:parseNumero($('mbDiaria').value||80)});
+    recarregar(); toast('Motoboy cadastrado.');
+  }catch(e){ toast(e.message,true); }
 }
 async function solicitarFinanceiro(){
-  await api('/api/financeiro/solicitar','POST',{motoboyId:$('finMotoboy').value,tipo:$('finTipo').value,valor:Number($('finValor').value)});
-  recarregar();
+  try{
+    await api('/api/financeiro/solicitar','POST',{motoboyId:$('finMotoboy').value,tipo:$('finTipo').value,valor:parseNumero($('finValor').value)});
+    $('finValor').value=''; recarregar(); toast('Solicitação enviada — o motoboy confirma no app.');
+  }catch(e){ toast(e.message,true); }
 }
 async function enviarChat(){
+  if(!$('chatTexto').value.trim()) return;
   await api('/api/chat','POST',{motoboyId:$('chatMotoboy').value,texto:$('chatTexto').value});
   $('chatTexto').value=''; recarregar();
 }
 async function salvarTabela(){
-  try{ await api('/api/tabela','POST',JSON.parse($('tabelaJson').value)); recarregar(); }
-  catch(e){ alert(e.message); }
+  if(estado.loja.aberta){ toast('Feche a loja para alterar a tabela de valores.',true); return; }
+  if(document.querySelector('#editorTabela input.invalido')){
+    toast('Confira os campos destacados: raio maior que zero e valor zero ou maior.',true); return;
+  }
+  try{
+    const corpo = {faixas:[...rascunho.faixas].sort((a,b)=>a.ateKm-b.ateKm), regioes:rascunho.regioes};
+    await api('/api/tabela','POST',corpo);
+    rascunhoSujo = false; rascunho = null;
+    recarregar(); toast('Nova versão da tabela salva.');
+  }catch(e){ toast(e.message,true); }
 }
 async function reiniciar(){
   if(!confirm('Apagar tudo e voltar à demonstração?')) return;
   await api('/api/reiniciar','POST',{}); sair();
 }
 if(token) carregar();
-setInterval(()=>{ if(token && estado) recarregar().catch(()=>{}); }, 8000);
+setInterval(()=>{
+  if(!token || !estado) return;
+  if(campoEmEdicao()){ refreshPendente = true; return; }
+  recarregar().catch(()=>{});
+}, 8000);
 </script>
 </body>
 </html>

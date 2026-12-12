@@ -2,68 +2,431 @@
 <html lang="pt-BR">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Motoboy — Controle de Entregas</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>RotaCerta — Minhas entregas</title>
 <style>
-  body{font-family:system-ui,sans-serif;margin:0;background:#f4f6f8;color:#17202a}
-  header{background:#0d3b3e;color:#fff;padding:12px 16px}
-  header h1{font-size:17px;margin:0}
-  main{padding:12px;max-width:560px;margin:auto}
-  section{background:#fff;border-radius:10px;padding:14px;margin-bottom:12px;box-shadow:0 1px 4px #0002}
-  .pedido{border:1px solid #dde3e8;border-radius:8px;padding:12px;margin:8px 0}
-  .pedido.cancelado{border:2px solid #c0392b;background:#fdf0ef}
-  .codigo{font-size:24px;font-weight:800}
-  .tag{display:inline-block;padding:2px 8px;border-radius:20px;font-size:12px;font-weight:700;margin-right:4px}
-  .dinheiro{background:#fde68a}.maquininha{background:#bfdbfe}.online{background:#d1fae5}.bebida{background:#fbcfe8}
-  button{background:#0d7a6f;color:#fff;border:0;border-radius:8px;padding:10px 14px;cursor:pointer;font-size:15px;margin:2px}
-  button.sec{background:#e5e7eb;color:#111} button.rota{background:#2563eb}
-  input{padding:10px;border:1px solid #cbd5e1;border-radius:8px;margin:2px;font-size:16px}
-  .muted{color:#64748b;font-size:13px}
-  .alerta{background:#c0392b;color:#fff;border-radius:8px;padding:12px;font-weight:700}
+  /* ===== RotaCerta · design system "asfalto e sinalização" ===== */
+  :root{
+    --tinta:#0e1b18; --papel:#eef2ef; --cartao:#ffffff;
+    --linha:#d8e0da; --texto:#14211d; --suave:#5c6f68;
+    --rota:#0b7a5c; --rota-escuro:#075c45; --rota-claro:#e2f2ec;
+    --sinal:#f2a900; --sinal-fundo:#fdf0d3; --sinal-texto:#6b4a00;
+    --alerta:#c93a2a; --alerta-fundo:#fdecea;
+    --maquininha:#2456c8; --maquininha-fundo:#e4ebfc;
+    --bebida:#a62b6e; --bebida-fundo:#fbe7f1;
+    --raio:18px; --raio-p:11px;
+    --sombra:0 1px 2px rgba(14,27,24,.06),0 10px 26px -14px rgba(14,27,24,.22);
+    --fonte:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;
+    --mono:ui-monospace,"SF Mono","Roboto Mono",Consolas,monospace;
+  }
+  @media (prefers-color-scheme:dark){
+    :root{--papel:#0b1512;--cartao:#13211d;--linha:#24382f;--texto:#e8f0ec;--suave:#93a89e;
+      --rota-claro:#12352a;--sinal-fundo:#3a2d08;--sinal-texto:#ffd97a;
+      --alerta-fundo:#3a1712;--maquininha-fundo:#16294f;--bebida-fundo:#3a1226;
+      --sombra:0 1px 2px rgba(0,0,0,.4),0 10px 26px -14px rgba(0,0,0,.65)}
+  }
+  *{box-sizing:border-box}
+  html{-webkit-text-size-adjust:100%}
+  body{font-family:var(--fonte);margin:0;background:var(--papel);color:var(--texto);
+       font-size:15.5px;line-height:1.45}
+  button{font-family:inherit;cursor:pointer}
+  :focus-visible{outline:3px solid var(--sinal);outline-offset:2px;border-radius:6px}
+  @media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+
+  header.topo{background:var(--tinta);color:#eef6f2;padding:calc(14px + env(safe-area-inset-top,0px)) calc(18px + env(safe-area-inset-right,0px)) 14px calc(18px + env(safe-area-inset-left,0px));
+    position:sticky;top:0;z-index:30;box-shadow:0 6px 20px -10px rgba(14,27,24,.55)}
+  .marca{display:flex;align-items:center;gap:11px}
+  .marca .nome{font-size:20px;font-weight:850;letter-spacing:-.02em;line-height:1}
+  .marca .nome em{font-style:normal;color:var(--sinal)}
+  .marca .sub{font-size:11px;color:#9db8ad;letter-spacing:.05em;margin-top:3px}
+  #quem{font-size:13px;color:#c9ddd3;margin-top:9px}
+  #quem b{color:#fff}
+
+  main{padding:16px 14px 30px;max-width:600px;margin:0 auto;padding-bottom:calc(28px + env(safe-area-inset-bottom,0px))}
+  #app{display:none}
+  section.bloco{background:var(--cartao);border:1px solid var(--linha);border-radius:20px;
+    padding:18px 16px;box-shadow:var(--sombra);margin-bottom:14px;min-width:0}
+  section.bloco>h2{margin:0 0 12px;font-size:18px;letter-spacing:-.02em;
+    display:flex;align-items:center;gap:9px}
+  section.bloco>h2 svg{color:var(--rota);flex:none}
+  section.bloco h3{margin:18px 0 8px;font-size:14.5px}
+  .muted{color:var(--suave);font-size:13px}
+
+  /* ---- login ---- */
+  #login{max-width:400px;margin:calc(9vh + env(safe-area-inset-top,0px)) auto calc(24px + env(safe-area-inset-bottom,0px));background:var(--cartao);padding:30px 26px;
+    border-radius:20px;box-shadow:var(--sombra);border:1px solid var(--linha)}
+  #login h2{margin:14px 0 4px;font-size:24px;letter-spacing:-.02em}
+  #login .muted{margin:0 0 18px}
+  #login input{width:100%;margin:0 0 10px}
+  #login button{width:100%;padding:14px;font-size:16px}
+  #loginErro{color:var(--alerta);font-weight:600;min-height:1.2em;margin:10px 0 0}
+
+  /* ---- saldo em destaque ---- */
+  .saldo-heroi{background:var(--tinta);color:#eef6f2;border-radius:20px;padding:20px;
+    margin-bottom:14px;box-shadow:var(--sombra);position:relative;overflow:hidden}
+  .saldo-heroi .rot{font-size:12.5px;font-weight:700;letter-spacing:.05em;color:#9db8ad;
+    text-transform:uppercase}
+  .saldo-heroi .valor{font-size:42px;font-weight:850;letter-spacing:-.03em;line-height:1.05;
+    margin-top:4px;font-variant-numeric:tabular-nums}
+  .saldo-heroi .valor.neg{color:#ff9d8f}
+  .saldo-heroi .meta{font-size:13.5px;color:#c9ddd3;margin-top:5px}
+  .saldo-heroi svg.rota-fundo{position:absolute;right:-14px;bottom:-18px;opacity:.16}
+
+  /* ---- alerta de devolução ---- */
+  .alerta{display:flex;gap:11px;align-items:flex-start;background:var(--alerta);color:#fff;
+    border-radius:16px;padding:15px 16px;font-weight:750;font-size:15px;margin-bottom:14px;
+    box-shadow:0 12px 28px -12px rgba(201,58,42,.65)}
+  .alerta svg{flex:none;margin-top:1px}
+  .alerta small{display:block;font-weight:600;opacity:.9;margin-top:2px}
+
+  /* ---- card de entrega: trilho de rota ---- */
+  .pedido{position:relative;border:1.5px solid var(--linha);border-radius:var(--raio);
+    padding:17px 16px 16px 24px;margin:12px 0;background:var(--cartao)}
+  .pedido::before{content:"";position:absolute;left:10px;top:18px;bottom:18px;width:0;
+    border-left:3px dashed var(--rota)}
+  .pedido::after{content:"";position:absolute;left:6px;top:16px;width:11px;height:11px;
+    border-radius:50%;background:var(--cartao);border:3px solid var(--rota)}
+  .pedido.cancelado{border-color:var(--alerta);background:var(--alerta-fundo)}
+  .pedido.cancelado::before{border-color:var(--alerta)}
+  .pedido.cancelado::after{border-color:var(--alerta)}
+  .pedido .cab{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+  .codigo{font-size:31px;font-weight:850;letter-spacing:-.03em;line-height:1;
+    font-variant-numeric:tabular-nums}
+  .status{margin-left:auto;font-size:11.5px;font-weight:800;letter-spacing:.05em;
+    text-transform:uppercase;padding:4px 10px;border-radius:999px;
+    background:var(--maquininha-fundo);color:var(--maquininha);white-space:nowrap}
+  .status.devolucao{background:var(--alerta);color:#fff}
+  .cliente{font-weight:800;font-size:17px;margin-top:9px}
+  .detalhes{color:var(--suave);font-size:14px;margin-top:3px}
+  .detalhes b{color:var(--texto)}
+  .obs{background:var(--papel);border-radius:var(--raio-p);padding:10px 13px;
+    font-size:14px;margin-top:10px}
+  .obs b{font-weight:750}
+
+  /* ---- lista compacta: detalhes só do pedido selecionado ---- */
+  .pedido.compacto{padding-top:13px;padding-bottom:13px}
+  .pedido.aberto{border-color:var(--rota);box-shadow:0 14px 30px -16px rgba(11,122,92,.55)}
+  .pedido.cancelado.aberto{border-color:var(--alerta)}
+  button.resumo-pedido{display:block;width:100%;background:transparent;border:0;color:inherit;
+    padding:0;text-align:left;font:inherit}
+  .resumo-pedido .cab{align-items:flex-start}
+  .resumo-meta{display:block;color:var(--suave);font-size:14px;margin-top:5px}
+  .resumo-meta b{color:var(--texto)}
+  .mini-faixas{display:flex;gap:6px;flex-wrap:wrap;margin-top:9px}
+  .mini-faixa{display:inline-flex;align-items:center;gap:5px;border-radius:999px;
+    padding:4px 9px;font-size:11.5px;font-weight:850;letter-spacing:.03em}
+  .mini-faixa svg{width:15px;height:15px}
+  .mini-faixa.dinheiro{background:var(--sinal);color:#2b1d00}
+  .mini-faixa.maquininha{background:var(--maquininha);color:#fff}
+  .mini-faixa.online{background:var(--rota-claro);color:var(--rota-escuro)}
+  @media (prefers-color-scheme:dark){.mini-faixa.online{color:#7fd8bb}}
+  .mini-faixa.bebida{background:var(--bebida);color:#fff}
+  .mini-faixa.cancelado{background:var(--alerta);color:#fff}
+  .mini-faixa.aguardando{background:var(--sinal);color:#2b1d00}
+  /* pagamento da rota cancelada aguardando definição da loja */
+  .aviso-aguardando{display:flex;gap:10px;align-items:flex-start;
+    background:var(--sinal-fundo);color:var(--sinal-texto);
+    border:1.5px dashed var(--sinal);border-radius:12px;
+    padding:12px 14px;font-weight:700;font-size:14px;margin-top:12px}
+  .aviso-aguardando svg{flex:none;margin-top:1px}
+  .aviso-aguardando small{display:block;font-weight:600;margin-top:2px}
+  .aviso-decidido{display:flex;gap:10px;align-items:flex-start;
+    background:var(--rota-claro);color:var(--rota-escuro);border-radius:12px;
+    padding:12px 14px;font-weight:700;font-size:14px;margin-top:12px}
+  @media (prefers-color-scheme:dark){.aviso-decidido{color:#7fd8bb}}
+  .aviso-decidido svg{flex:none;margin-top:1px}
+  .abrir-indicador{display:flex;align-items:center;gap:6px;color:var(--rota);
+    font-size:13px;font-weight:800;margin-top:10px}
+  .pedido.cancelado .abrir-indicador{color:var(--alerta)}
+  .abrir-indicador svg{transition:transform .18s}
+  .pedido.aberto .abrir-indicador svg{transform:rotate(180deg)}
+  .detalhes-pedido{margin-top:4px}
+  .ordem.compacta{margin-top:10px}
+  .ordem.compacta button{padding:8px 10px;font-size:13px}
+
+  /* ---- faixas de sinalização ---- */
+  .faixas{display:grid;gap:7px;margin-top:12px}
+  .faixa{display:flex;align-items:center;gap:10px;border-radius:12px;padding:11px 14px;
+    font-weight:850;font-size:15.5px}
+  .faixa svg{flex:none}
+  .faixa small{font-weight:650;opacity:.85}
+  .faixa.dinheiro{background:var(--sinal);color:#2b1d00}
+  .faixa.maquininha{background:var(--maquininha);color:#fff}
+  .faixa.online{background:var(--rota-claro);color:var(--rota-escuro)}
+  @media (prefers-color-scheme:dark){.faixa.online{color:#7fd8bb}}
+  .faixa.bebida{background:var(--bebida);color:#fff}
+
+  /* ---- ações grandes (uso na rua) ---- */
+  .rotas{margin-top:14px}
+  button.rota{width:100%;background:var(--tinta);color:#fff;border:0;border-radius:14px;
+    padding:16px 12px;font-weight:850;font-size:16.5px;display:flex;align-items:center;
+    justify-content:center;gap:9px;transition:filter .15s,transform .1s}
+  button.rota:hover{filter:brightness(1.35)}
+  button.rota:active{transform:scale(.98)}
+  .confirmar{margin-top:14px;border-top:1px dashed var(--linha);padding-top:14px}
+  .confirmar label{display:block;font-weight:750;font-size:13.5px;margin-bottom:7px}
+  .confirmar .campos{display:grid;gap:9px}
+  input{font-family:inherit;font-size:17px;color:var(--texto);background:var(--cartao);
+    border:1.5px solid var(--linha);border-radius:13px;padding:13px 14px;width:100%;
+    transition:border-color .15s}
+  input:focus{border-color:var(--rota);outline:none;box-shadow:0 0 0 3px var(--rota-claro)}
+  input.codigo-cliente{font-family:var(--mono);font-size:21px;font-weight:800;
+    letter-spacing:.18em;text-align:center}
+  button.primario{background:var(--rota);color:#fff;border:0;border-radius:14px;
+    padding:16px;font-weight:850;font-size:16.5px;width:100%;
+    transition:background .15s,transform .1s}
+  button.primario:hover{background:var(--rota-escuro)}
+  button.primario:active{transform:scale(.985)}
+  button.sec{background:transparent;color:var(--texto);border:1.5px solid var(--linha);
+    border-radius:12px;padding:11px 15px;font-weight:700;font-size:14px}
+  button.sec:hover{border-color:var(--rota);background:var(--rota-claro)}
+  button.sec:disabled{opacity:.4;cursor:default}
+  .ordem{display:flex;gap:8px;margin-top:12px}
+  .ordem button{flex:1}
+  .loc-errada{width:100%;margin-top:9px}
+  .devolver-btn{background:var(--alerta)}
+  .devolver-btn:hover{background:#a82e20}
+
+  /* ---- solicitação financeira pendente ---- */
+  .solicitacao{border:2px solid var(--sinal);background:var(--sinal-fundo);
+    border-radius:var(--raio);padding:16px;margin:12px 0}
+  .solicitacao .titulo{font-weight:850;font-size:17px;color:var(--sinal-texto)}
+  .solicitacao .acoes{display:grid;grid-template-columns:1.4fr 1fr;gap:9px;margin-top:12px}
+  .solicitacao .acoes button{padding:14px;border-radius:13px;font-weight:800;font-size:15px}
+  .solicitacao .aceitar{background:var(--rota);color:#fff;border:0}
+  .solicitacao .recusar{background:transparent;color:var(--sinal-texto);
+    border:1.5px solid var(--sinal)}
+
+  /* ---- faturamento ---- */
+  .lancamentos{display:grid;gap:6px;font-size:13.5px}
+  .lanc{display:flex;gap:8px;align-items:baseline;padding:7px 0;
+    border-bottom:1px dashed var(--linha)}
+  .lanc:last-child{border-bottom:0}
+  .lanc .quando{color:var(--suave);font-size:12px;white-space:nowrap;
+    font-variant-numeric:tabular-nums}
+  .lanc .desc-l{flex:1;min-width:0}
+  .lanc .valor{font-weight:800;font-variant-numeric:tabular-nums;white-space:nowrap}
+  .lanc .valor.pos{color:var(--rota)} .lanc .valor.neg{color:var(--alerta)}
+  .chips{display:flex;gap:7px;flex-wrap:wrap;margin-top:8px}
+  .chip{background:var(--rota-claro);color:var(--rota-escuro);font-weight:750;font-size:13px;
+    padding:6px 12px;border-radius:999px;font-variant-numeric:tabular-nums}
+  @media (prefers-color-scheme:dark){.chip{color:#7fd8bb}}
+  .chip.regiao{background:var(--sinal-fundo);color:var(--sinal-texto)}
+
+  /* ---- chat ---- */
+  #chat{max-height:260px;overflow:auto;display:flex;flex-direction:column;gap:7px;
+    padding:4px 2px;margin-bottom:11px}
+  .msg{max-width:84%;padding:10px 14px;border-radius:17px;font-size:14.5px;line-height:1.4;
+    overflow-wrap:anywhere}
+  .msg .hora{display:block;font-size:11px;opacity:.65;margin-top:3px}
+  .msg.eu{align-self:flex-end;background:var(--rota);color:#fff;border-bottom-right-radius:5px}
+  .msg.loja{align-self:flex-start;background:var(--papel);border:1px solid var(--linha);
+    border-bottom-left-radius:5px}
+  .chat-form{display:flex;gap:8px}
+  .chat-form input{flex:1;min-width:0;font-size:15.5px;padding:12px 14px}
+  .chat-form button{background:var(--rota);color:#fff;border:0;border-radius:13px;
+    padding:12px 20px;font-weight:800;font-size:15px}
+
+  .vazio{text-align:center;padding:32px 18px;color:var(--suave)}
+  .vazio svg{color:var(--linha);margin-bottom:8px}
+  .vazio b{display:block;color:var(--texto);font-size:16.5px;margin-bottom:3px}
+  .vazio p{margin:0;font-size:13.5px}
+  .gps-linha{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:4px}
+  .sair{width:100%;margin-top:4px}
+
+  #toast{position:fixed;left:50%;bottom:calc(24px + env(safe-area-inset-bottom,0px));transform:translate(-50%,16px);z-index:60;
+    background:var(--tinta);color:#eef6f2;font-weight:700;font-size:14.5px;
+    padding:13px 20px;border-radius:13px;box-shadow:0 16px 38px -12px rgba(14,27,24,.65);
+    opacity:0;pointer-events:none;transition:opacity .2s,transform .2s;max-width:min(92vw,480px);
+    text-align:center}
+  #toast.mostra{opacity:1;transform:translate(-50%,0)}
+  #toast.erro{background:var(--alerta);color:#fff}
+
+  /* ---- abas do motoboy ---- */
+  nav.abas{display:flex;gap:8px;margin:0 0 14px}
+  nav.abas button{flex:1;border:1.5px solid var(--linha);background:var(--cartao);
+    color:var(--suave);border-radius:999px;padding:13px 10px;font-weight:850;font-size:15px;
+    display:inline-flex;align-items:center;justify-content:center;gap:7px}
+  nav.abas button.ativa{background:var(--tinta);border-color:var(--tinta);color:#eef6f2}
+  nav.abas button.ativa svg{color:var(--sinal)}
+  nav.abas .badge{background:var(--sinal);color:#2b1d00;border-radius:999px;min-width:22px;
+    height:22px;display:inline-flex;align-items:center;justify-content:center;
+    font-size:12.5px;font-weight:850;padding:0 6px}
+  section.bloco[data-aba]{display:none}
+  section.bloco[data-aba].ativa{display:block}
 </style>
 </head>
 <body>
-<header><h1>🛵 Minhas entregas</h1><span id="quem" class="muted" style="color:#cfe8e4"></span></header>
+<header class="topo">
+  <div class="marca">
+    <svg width="36" height="36" viewBox="0 0 48 48" fill="none" aria-hidden="true">
+      <path d="M10 38 C10 24 38 26 38 12" stroke="#f2a900" stroke-width="3.4"
+        stroke-linecap="round" stroke-dasharray="1 7"/>
+      <circle cx="10" cy="38" r="5" fill="#0e1b18" stroke="#eef6f2" stroke-width="3"/>
+      <path d="M38 4c4.4 0 8 3.5 8 7.9 0 5.6-8 12.1-8 12.1S30 17.5 30 11.9C30 7.5 33.6 4 38 4Z" fill="#0b7a5c"/>
+      <circle cx="38" cy="12" r="3.2" fill="#fff"/>
+    </svg>
+    <div>
+      <div class="nome">Rota<em>Certa</em></div>
+      <div class="sub">MINHAS ENTREGAS</div>
+    </div>
+  </div>
+  <div id="quem"></div>
+</header>
 
-<div id="login" style="max-width:380px;margin:40px auto;background:#fff;padding:20px;border-radius:10px">
+<div id="login">
+  <div class="marca" style="color:var(--texto)">
+    <svg width="42" height="42" viewBox="0 0 48 48" fill="none" aria-hidden="true">
+      <path d="M10 38 C10 24 38 26 38 12" stroke="#f2a900" stroke-width="3.4"
+        stroke-linecap="round" stroke-dasharray="1 7"/>
+      <circle cx="10" cy="38" r="5" fill="#fff" stroke="#0e1b18" stroke-width="3"/>
+      <path d="M38 4c4.4 0 8 3.5 8 7.9 0 5.6-8 12.1-8 12.1S30 17.5 30 11.9C30 7.5 33.6 4 38 4Z" fill="#0b7a5c"/>
+      <circle cx="38" cy="12" r="3.2" fill="#fff"/>
+    </svg>
+    <div><div class="nome">Rota<em>Certa</em></div>
+    <div class="sub" style="color:var(--suave)">ÁREA DO MOTOBOY</div></div>
+  </div>
   <h2>Entrar</h2>
   <p class="muted">Demonstração: telefone 61999990001 / senha 1234<br>(Carlos; Rafael é …0002, Diego é …0003)</p>
-  <input id="loginUsuario" placeholder="telefone" style="width:92%"><br>
-  <input id="loginSenha" type="password" placeholder="senha" style="width:92%"><br><br>
-  <button onclick="entrar()">Entrar</button>
-  <p id="loginErro" style="color:#c0392b"></p>
+  <input id="loginUsuario" placeholder="telefone" autocomplete="username" inputmode="tel">
+  <input id="loginSenha" type="password" placeholder="senha" autocomplete="current-password"
+    onkeydown="if(event.key==='Enter')entrar()">
+  <button class="primario" onclick="entrar()">Entrar</button>
+  <p id="loginErro"></p>
 </div>
 
-<main id="app" style="display:none">
-  <section>
-    <div id="alertas"></div>
-    <h2>Entregas</h2>
-    <button class="sec" onclick="enviarGps()">📍 Enviar minha localização</button>
-    <span class="muted" id="gpsAviso"></span>
+<main id="app">
+  <div id="alertas"></div>
+
+  <div class="saldo-heroi">
+    <svg class="rota-fundo" width="150" height="150" viewBox="0 0 48 48" fill="none" aria-hidden="true">
+      <path d="M8 40 C8 22 40 26 40 10" stroke="#f2a900" stroke-width="2.6"
+        stroke-linecap="round" stroke-dasharray="1 6"/>
+      <circle cx="8" cy="40" r="4" fill="none" stroke="#eef6f2" stroke-width="2.6"/>
+    </svg>
+    <div class="rot">Meu saldo a receber</div>
+    <div class="valor" id="saldoValor">–</div>
+    <div class="meta" id="saldoMeta"></div>
+  </div>
+
+  <nav class="abas" role="tablist" aria-label="Seções">
+    <button role="tab" data-aba-btn="entregas" class="ativa" onclick="trocarAba('entregas')">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21s7-6.1 7-11a7 7 0 1 0-14 0c0 4.9 7 11 7 11Z"/><circle cx="12" cy="10" r="2.8"/></svg>
+      Entregas <span class="badge" id="badgeEntregas" hidden>0</span></button>
+    <button role="tab" data-aba-btn="faturamento" onclick="trocarAba('faturamento')">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><rect x="3" y="6" width="18" height="13" rx="2.5"/><path d="M3 10h18"/></svg>
+      Faturamento</button>
+    <button role="tab" data-aba-btn="chat" onclick="trocarAba('chat')">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a8 8 0 0 1-8 8H4l2.3-2.9A8 8 0 1 1 21 12Z"/></svg>
+      Chat</button>
+  </nav>
+
+  <section class="bloco ativa" data-aba="entregas">
+    <h2><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21s7-6.1 7-11a7 7 0 1 0-14 0c0 4.9 7 11 7 11Z"/><circle cx="12" cy="10" r="2.8"/></svg>Entregas</h2>
+    <div class="gps-linha">
+      <button class="sec" onclick="enviarGps()">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" style="vertical-align:-3px"><circle cx="12" cy="12" r="3"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3"/></svg>
+        Enviar minha localização</button>
+      <span class="muted" id="gpsAviso"></span>
+    </div>
     <div id="pedidos"></div>
   </section>
 
-  <section>
-    <h2>Chat com a loja</h2>
-    <div id="chat" style="max-height:220px;overflow:auto"></div>
-    <input id="chatTexto" placeholder="mensagem" style="width:68%">
-    <button onclick="enviarChat()">Enviar</button>
+  <section class="bloco" data-aba="chat">
+    <h2><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a8 8 0 0 1-8 8H4l2.3-2.9A8 8 0 1 1 21 12Z"/></svg>Chat com a loja</h2>
+    <div id="chat"></div>
+    <div class="chat-form">
+      <input id="chatTexto" placeholder="mensagem para a loja"
+        onkeydown="if(event.key==='Enter')enviarChat()">
+      <button onclick="enviarChat()">Enviar</button>
+    </div>
   </section>
 
-  <section>
-    <h2>Meu faturamento</h2>
+  <section class="bloco" data-aba="faturamento">
+    <h2><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><rect x="3" y="6" width="18" height="13" rx="2.5"/><path d="M3 10h18"/></svg>Meu faturamento</h2>
     <div id="faturamento"></div>
     <h3>Valores por região</h3>
-    <div id="tabela" class="muted"></div>
+    <div id="tabela"></div>
   </section>
-  <button class="sec" onclick="sair()">Sair</button>
+  <button class="sec sair" onclick="sair()">Sair</button>
 </main>
+<div id="toast" role="status"></div>
 
 <script>
 let token = localStorage.getItem('tokenMotoboy') || '';
-let dados = null;
+let dados = null, toastTimer = null, abaAtual = 'entregas';
+// Um pedido aberto por vez: a lista fica compacta e os detalhes/ações só
+// aparecem no pedido selecionado pelo motoboy. O estado vive fora do DOM,
+// portanto sobrevive ao refresh automático e à troca de abas.
+let pedidoAbertoId = null;
+function alternarPedido(id){
+  pedidoAbertoId = pedidoAbertoId === id ? null : id;
+  render();
+}
+function trocarAba(nome){
+  abaAtual = nome;
+  document.querySelectorAll('[data-aba]').forEach(el=>el.classList.toggle('ativa', el.dataset.aba===nome));
+  document.querySelectorAll('[data-aba-btn]').forEach(el=>{
+    el.classList.toggle('ativa', el.dataset.abaBtn===nome);
+    el.setAttribute('aria-selected', el.dataset.abaBtn===nome ? 'true' : 'false');
+  });
+  window.scrollTo({top:0});
+}
+// O refresh automático não pode apagar código/valor/chat sendo digitados
+// nem fechar o teclado: o polling pausa enquanto um campo está em edição e,
+// em qualquer re-render, foco + cursor são restaurados no campo equivalente.
+let refreshPendente = false;
+function campoEmEdicao(){
+  const el = document.activeElement;
+  if(!el || !/^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName)) return null;
+  if(el.type==='checkbox' || el.type==='range' || el.type==='button') return null;
+  return el;
+}
+function capturarFoco(){
+  const el = campoEmEdicao();
+  if(!el || !el.id) return null;
+  let inicio=null, fim=null;
+  try{ inicio=el.selectionStart; fim=el.selectionEnd; }catch(e){}
+  return {id:el.id, inicio, fim};
+}
+function restaurarFoco(foco){
+  if(!foco) return;
+  const el = document.getElementById(foco.id);
+  if(!el) return;
+  el.focus({preventScroll:true});
+  try{
+    if(foco.inicio!==null && foco.inicio!==undefined)
+      el.setSelectionRange(Math.min(foco.inicio, el.value.length),
+                           Math.min(foco.fim ?? foco.inicio, el.value.length));
+  }catch(e){}
+}
+document.addEventListener('focusout', ()=>{
+  setTimeout(()=>{
+    if(refreshPendente && !campoEmEdicao() && token && dados){
+      refreshPendente = false;
+      recarregar().catch(()=>{});
+    }
+  }, 60);
+});
+function capturarCampos(){
+  const mapa = {};
+  document.querySelectorAll('#app input[id]').forEach(el=>{ mapa[el.id] = el.value; });
+  return mapa;
+}
+function restaurarCampos(mapa){
+  Object.entries(mapa).forEach(([id,v])=>{
+    const el = document.getElementById(id);
+    if(el && v && el.value !== v) el.value = v;
+  });
+}
 const $ = id => document.getElementById(id);
 const brl = v => Number(v||0).toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+function toast(msg, erro){
+  const t = $('toast'); t.textContent = msg;
+  t.className = 'mostra' + (erro ? ' erro' : '');
+  clearTimeout(toastTimer); toastTimer = setTimeout(()=>{ t.className=''; }, 4200);
+}
 async function api(caminho, metodo='GET', corpo){
   const r = await fetch(caminho,{method:metodo,headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},body:corpo?JSON.stringify(corpo):undefined});
   const d = await r.json().catch(()=>({}));
@@ -83,51 +446,160 @@ async function carregar(){
   catch(e){ if(token) $('loginErro').textContent = e.message; }
 }
 async function recarregar(){ dados = await api('/api/meu'); render(); }
-const tagPagamento = p => p.pagamento==='dinheiro'
-  ? `<span class="tag dinheiro">💵 DINHEIRO${p.trocoPara?` troco p/ ${brl(p.trocoPara)}`:''}</span>`
-  : p.pagamento==='maquininha' ? '<span class="tag maquininha">💳 LEVAR MAQUININHA</span>'
-  : '<span class="tag online">✅ já pago online</span>';
+const ICO = {
+  dinheiro:'<svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"><rect x="2.5" y="6" width="19" height="12" rx="2"/><circle cx="12" cy="12" r="3"/></svg>',
+  maquininha:'<svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"><rect x="6" y="2.5" width="12" height="19" rx="2.5"/><path d="M6 7h12M9.5 17.5h.01M12 17.5h.01M14.5 17.5h.01"/></svg>',
+  online:'<svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m4.5 12.5 5 5 10-11"/></svg>',
+  bebida:'<svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h12l-1.6 18h-8.8L6 3Z"/><path d="M6.7 9h10.6M13 3l2.2-1.2"/></svg>',
+  alerta:'<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 3 2.5 20h19L12 3Z"/><path d="M12 10v4.5M12 17.5h.01"/></svg>',
+  navegar:'<svg width="19" height="19" viewBox="0 0 24 24" fill="currentColor"><path d="M21.7 11.3 13.4 3a2 2 0 0 0-2.8 0L2.3 11.3a2 2 0 0 0 0 2.8l8.3 8.3a2 2 0 0 0 2.8 0l8.3-8.3a2 2 0 0 0 0-2.8ZM14.5 15.5 11 12l-2 4.5L12.5 8l-1 7.5Z" transform="rotate(45 12 12)"/></svg>',
+  rotaVazia:'<svg width="64" height="64" viewBox="0 0 48 48" fill="none"><path d="M10 38 C10 24 38 26 38 12" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-dasharray="1 7"/><circle cx="10" cy="38" r="5" fill="none" stroke="currentColor" stroke-width="3"/><path d="M38 4c4.4 0 8 3.5 8 7.9 0 5.6-8 12.1-8 12.1S30 17.5 30 11.9C30 7.5 33.6 4 38 4Z" fill="none" stroke="currentColor" stroke-width="3"/></svg>'
+};
+const faixaPagamento = p => p.pagamento==='dinheiro'
+  ? `<div class="faixa dinheiro">${ICO.dinheiro} DINHEIRO NA ENTREGA${p.trocoPara?` <small>· troco para ${brl(p.trocoPara)}</small>`:''}</div>`
+  : p.pagamento==='maquininha' ? `<div class="faixa maquininha">${ICO.maquininha} LEVAR MAQUININHA</div>`
+  : `<div class="faixa online">${ICO.online} Já pago online</div>`;
+const faixaBebida = `<div class="faixa bebida">${ICO.bebida} TEM BEBIDA <small>· cuidado no transporte</small></div>`;
 function render(){
-  $('quem').textContent = `${dados.eu.nome} · ${dados.loja.nome} · status ${dados.eu.status}`;
+  const campos = capturarCampos();
+  const foco = capturarFoco();
+  const badge = $('badgeEntregas');
+  if(badge){ badge.hidden = dados.pedidos.length===0; badge.textContent = dados.pedidos.length; }
+  $('quem').innerHTML = `<b>${esc(dados.eu.nome)}</b> · ${esc(dados.loja.nome)} · status ${esc(dados.eu.status)}`;
+  const entregas = dados.lancamentos.filter(l=>l.tipo==='taxa_entrega').length;
+  $('saldoValor').textContent = brl(dados.saldo);
+  $('saldoValor').className = 'valor' + (dados.saldo<0?' neg':'');
+  $('saldoMeta').textContent = dados.saldo<0
+    ? 'Saldo negativo (vale) — as próximas rotas abatem esse valor.'
+    : `${entregas} ${entregas===1?'entrega concluída':'entregas concluídas'} · diária + taxas`;
   const devolucoes = dados.pedidos.filter(p=>p.status==='devolucao_pendente');
-  $('alertas').innerHTML = devolucoes.length
-    ? `<div class="alerta">⚠️ ${devolucoes.length} pedido(s) cancelado(s): devolver na loja. Não impede novas rotas.</div>` : '';
-  $('pedidos').innerHTML = dados.pedidos.map((p,i)=>`
-    <div class="pedido ${p.status==='devolucao_pendente'?'cancelado':''}">
-      <span class="codigo">#${p.codigo}</span> <b>${p.status==='devolucao_pendente'?'CANCELADO — DEVOLVER':'em rota'}</b><br>
-      ${tagPagamento(p)} ${p.temBebida?'<span class="tag bebida">🥤 TEM BEBIDA</span>':''}<br>
-      <b>${p.cliente}</b><br>
-      <span class="muted">${p.itensResumo}<br>${p.endereco} (${p.bairro}) · rota ${brl(p.valorRota)}</span><br>
-      ${p.observacaoCliente?`Obs. cliente: ${p.observacaoCliente}<br>`:''}
-      ${p.observacaoLoja?`Obs. loja: ${p.observacaoLoja}<br>`:''}
+  const aguardandoDecisao = dados.pedidos.filter(p=>p.pagamentoRotaCancelada?.status==='pendente');
+  $('alertas').innerHTML = (devolucoes.length
+    ? `<div class="alerta">${ICO.alerta}<div>${devolucoes.length} ${devolucoes.length===1?'pedido cancelado':'pedidos cancelados'}: devolver na loja.
+       <small>Não impede novas rotas — devolva quando passar pela loja e peça o código de devolução.</small></div></div>` : '')
+    + (aguardandoDecisao.length
+    ? `<div class="aviso-aguardando" role="alert">${ICO.alerta}<div>Pagamento de ${aguardandoDecisao.length===1?'rota cancelada':'rotas canceladas'} aguardando definição da loja.
+       <small>A loja ainda vai escolher integral, metade ou nenhum — esse valor ainda não entrou no seu saldo.</small></div></div>` : '');
+  const despachados = dados.pedidos.filter(p=>p.status==='despachado');
+  // Se o pedido aberto foi concluído/removido, fecha sem deixar tela quebrada.
+  if(pedidoAbertoId && !dados.pedidos.some(p=>p.id===pedidoAbertoId)) pedidoAbertoId = null;
+  const miniPagamento = p => p.pagamento==='dinheiro'
+    ? `<span class="mini-faixa dinheiro">${ICO.dinheiro} DINHEIRO</span>`
+    : p.pagamento==='maquininha'
+      ? `<span class="mini-faixa maquininha">${ICO.maquininha} MAQUININHA</span>`
+      : `<span class="mini-faixa online">${ICO.online} JÁ PAGO</span>`;
+  $('pedidos').innerHTML = dados.pedidos.map(p=>{
+    const i = despachados.findIndex(x=>x.id===p.id);
+    const aberto = pedidoAbertoId === p.id;
+    const cancelado = ['devolucao_pendente','devolvido'].includes(p.status);
+    const aguardando = p.pagamentoRotaCancelada?.status==='pendente';
+    return `
+    <article class="pedido ${cancelado?'cancelado':''} ${aberto?'aberto':'compacto'}" data-pedido="${p.id}">
+      <button type="button" class="resumo-pedido" aria-expanded="${aberto}"
+        aria-label="${aberto?'Fechar':'Abrir'} detalhes do pedido ${esc(p.codigo)}"
+        onclick="alternarPedido('${p.id}')">
+        <span class="cab">
+          <span class="codigo">#${esc(p.codigo)}</span>
+          <span class="status ${cancelado?'devolucao':''}">${p.status==='devolvido'?'Cancelado — devolvido':cancelado?'Cancelado — devolver':'Em rota'}</span>
+        </span>
+        <span class="resumo-meta">${esc(p.bairro)} · Valor da rota <b>${brl(p.valorRota)}</b></span>
+        <span class="mini-faixas">${miniPagamento(p)}${p.temBebida?`<span class="mini-faixa bebida">${ICO.bebida} TEM BEBIDA</span>`:''}${p.status==='devolucao_pendente'?`<span class="mini-faixa cancelado">${ICO.alerta} DEVOLVER NA LOJA</span>`:''}${aguardando?`<span class="mini-faixa aguardando">${ICO.alerta} PAGAMENTO AGUARDANDO A LOJA</span>`:''}</span>
+        <span class="abrir-indicador">${aberto?'Fechar detalhes':'Ver detalhes e ações'}
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m5 9 7 7 7-7"/></svg>
+        </span>
+      </button>
+      ${p.status==='despachado' && despachados.length>1?`<div class="ordem compacta">
+          <button class="sec" onclick="mover('${p.id}',-1)" ${i===0?'disabled':''}>↑ Entregar antes</button>
+          <button class="sec" onclick="mover('${p.id}',1)" ${i===despachados.length-1?'disabled':''}>↓ Entregar depois</button>
+        </div>`:''}
+      ${aberto?`<div class="detalhes-pedido">
+      <div class="faixas">${faixaPagamento(p)}${p.temBebida?faixaBebida:''}</div>
+      <div class="cliente">${esc(p.cliente)}</div>
+      <div class="detalhes">${esc(p.itensResumo)}<br>${esc(p.endereco)} · ${esc(p.bairro)}<br>
+        Valor da rota <b>${brl(p.valorRota)}</b></div>
+      ${p.observacaoCliente?`<div class="obs"><b>Obs. do cliente:</b> ${esc(p.observacaoCliente)}</div>`:''}
+      ${p.observacaoLoja?`<div class="obs"><b>Obs. da loja:</b> ${esc(p.observacaoLoja)}</div>`:''}
       ${p.status==='despachado'?`
-        <button class="sec" onclick="mover('${p.id}',-1)" ${i===0?'disabled':''}>↑ entregar antes</button>
-        <button class="sec" onclick="mover('${p.id}',1)">↓ depois</button><br>
-        <a href="https://waze.com/ul?ll=${p.lat},${p.lng}&navigate=yes" target="_blank"><button class="rota">🧭 Rota no Waze</button></a>
-        <a href="https://www.google.com/maps/dir/?api=1&destination=${p.lat},${p.lng}" target="_blank"><button class="rota">🧭 Google Maps</button></a><br>
-        <input id="cod-${p.id}" placeholder="código do cliente" size="14">
-        ${p.pagamento!=='online'?`<input id="rec-${p.id}" placeholder="valor recebido R$" size="13">`:''}
-        <button onclick="confirmar('${p.id}')">Confirmar entrega</button><br>
-        <button class="sec" onclick="locErrada('${p.id}')">📍 Localização está errada</button>
+        <div class="rotas">
+          <button class="rota" onclick="iniciarRota(${p.lat},${p.lng})">${ICO.navegar} Iniciar rota</button>
+        </div>
+        <div class="confirmar">
+          <label for="cod-${p.id}">Código do cliente (ele informa na entrega)</label>
+          <div class="campos">
+            <input id="cod-${p.id}" class="codigo-cliente" placeholder="····" size="14" inputmode="numeric" autocomplete="off">
+            ${p.pagamento!=='online'?`<input id="rec-${p.id}" placeholder="valor recebido R$" size="13" inputmode="decimal">`:''}
+            <button class="primario" onclick="confirmar('${p.id}')">Confirmar entrega</button>
+          </div>
+        </div>
+        <button class="sec loc-errada" onclick="locErrada('${p.id}')">A localização está errada</button>
       `:`
-        <input id="dev-${p.id}" placeholder="código de devolução da loja" size="20">
-        <button onclick="devolver('${p.id}')">Confirmar devolução na loja</button>
+        ${aguardando?`<div class="aviso-aguardando">${ICO.alerta}<div>Pagamento desta rota cancelada aguardando definição da loja.
+          <small>A loja vai escolher pagamento integral, parcial (metade) ou nenhum. Por enquanto esse valor não entrou no seu saldo.</small></div></div>`:''}
+        ${p.pagamentoRotaCancelada?.status==='decidido'?`<div class="aviso-decidido">${ICO.online}<div>Loja definiu o pagamento desta rota cancelada:
+          <b>${{integral:'integral',parcial:'parcial (metade)',nenhum:'nenhum pagamento'}[p.pagamentoRotaCancelada.opcao]}</b>
+          (${brl(p.pagamentoRotaCancelada.valorPago)}) — já está no seu extrato.</div></div>`:''}
+        ${p.status==='devolucao_pendente'?`<div class="confirmar">
+          <label for="dev-${p.id}">Código de devolução (a loja informa na devolução)</label>
+          <div class="campos">
+            <input id="dev-${p.id}" class="codigo-cliente" placeholder="····" size="20" autocomplete="off">
+            <button class="primario devolver-btn" onclick="devolver('${p.id}')">Confirmar devolução na loja</button>
+          </div>
+        </div>`:''}
       `}
-    </div>`).join('') || '<p class="muted">Nenhuma entrega agora. Aguarde o despacho da loja.</p>';
+      </div>`:''}
+    </article>`;
+  }).join('')
+    || `<div class="vazio">${ICO.rotaVazia}<b>Nenhuma entrega agora</b>
+        <p>Quando a loja despachar um pedido para você, ele aparece aqui com a rota pronta.</p></div>`;
 
   $('chat').innerHTML = dados.mensagens.map(m=>
-    `<p><b>${m.de==='loja'?'Loja':'Você'}:</b> ${m.texto} <span class="muted">${new Date(m.criadoEm).toLocaleTimeString('pt-BR')}</span></p>`).join('');
+    `<div class="msg ${m.de==='loja'?'loja':'eu'}">${esc(m.texto)}<span class="hora">${new Date(m.criadoEm).toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'})}</span></div>`).join('')
+    || '<p class="muted" style="text-align:center">Nenhuma mensagem ainda.</p>';
+  $('chat').scrollTop = $('chat').scrollHeight;
 
-  $('faturamento').innerHTML = `<p>Saldo: <b style="font-size:20px">${brl(dados.saldo)}</b></p>` +
+  $('faturamento').innerHTML =
     dados.solicitacoes.filter(s=>s.status==='pendente').map(s=>`
-      <div class="pedido"><b>${s.tipo==='pagamento'?'Pagamento':'Vale'} de ${brl(s.valor)}</b> aguardando você<br>
-      <button onclick="resolverFin('${s.id}',true)">${s.tipo==='pagamento'?'Confirmar recebimento':'Aceitar vale'}</button>
-      <button class="sec" onclick="resolverFin('${s.id}',false)">Recusar</button></div>`).join('') +
-    `<div class="muted">${dados.lancamentos.slice().reverse().map(l=>
-      `${new Date(l.criadoEm).toLocaleString('pt-BR')} · ${l.descricao} · ${brl(l.valor)}`).join('<br>')||'sem lançamentos'}</div>`;
+      <div class="solicitacao">
+        <div class="titulo">${s.tipo==='pagamento'?'Pagamento':'Vale'} de ${brl(s.valor)} aguardando você</div>
+        <div class="muted" style="color:var(--sinal-texto)">${s.tipo==='pagamento'
+          ? 'A loja informou que pagou esse valor. Confirme só se o dinheiro caiu.'
+          : 'A loja ofereceu esse adiantamento. Ao aceitar, ele entra no seu saldo.'}</div>
+        <div class="acoes">
+          <button class="aceitar" onclick="resolverFin('${s.id}',true)">${s.tipo==='pagamento'?'Confirmar recebimento':'Aceitar vale'}</button>
+          <button class="recusar" onclick="resolverFin('${s.id}',false)">Recusar</button>
+        </div>
+      </div>`).join('') +
+    `<div class="lancamentos">${dados.lancamentos.slice().reverse().map(l=>`
+      <div class="lanc"><span class="quando">${new Date(l.criadoEm).toLocaleString('pt-BR',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})}</span>
+      <span class="desc-l">${esc(l.descricao)}</span>
+      <span class="valor ${l.valor>=0?'pos':'neg'}">${l.valor>=0?'+':'−'} ${brl(Math.abs(l.valor))}</span></div>`).join('')
+      || '<span class="muted">Sem lançamentos ainda. Sua diária e as taxas aparecem aqui.</span>'}</div>`;
 
-  $('tabela').innerHTML = `Versão ${dados.tabela.versao} · faixas: ${dados.tabela.faixas.map(f=>`até ${f.ateKm}km ${brl(f.valor)}`).join(' · ')}` +
-    (dados.tabela.regioes.length?` · regiões: ${dados.tabela.regioes.map(r=>`${r.nome} ${brl(r.valor)}`).join(', ')}`:'');
+  $('tabela').innerHTML = `<span class="muted">Versão ${dados.tabela.versao} da tabela da loja</span>
+    <div class="chips">${dados.tabela.faixas.map(f=>`<span class="chip">até ${f.ateKm} km · ${brl(f.valor)}</span>`).join('')}
+    ${dados.tabela.regioes.map(r=>`<span class="chip regiao">${esc(r.nome)} · ${brl(r.valor)}</span>`).join('')}</div>`;
+  restaurarCampos(campos);
+  restaurarFoco(foco);
+}
+// UM botão "Iniciar rota": intenção GENÉRICA de navegação (geo:) com as
+// coordenadas do cliente. Quem pergunta é o Android — popup do sistema com
+// Waze, Google Maps etc. e as opções "só uma vez" / "sempre". Nada de
+// seletor dentro do app nem botões separados por aplicativo.
+function urlRotaGenerica(lat,lng){
+  const destino = `${Number(lat)},${Number(lng)}`;
+  return `geo:${destino}?q=${destino}`;
+}
+// UM único disparo, sem fallback por timer: o popup de escolha do Android
+// NÃO tira o foco nem esconde a tela do app, então um fallback temporizado
+// disparava o Google Maps sozinho enquanto o motoboy ainda escolhia (bug
+// relatado na v1.4). Se nenhum app de navegação responder, nada abre —
+// nunca abrir mapa web automaticamente por cima da escolha dele.
+let rotaDisparadaEm = 0;
+function iniciarRota(lat,lng){
+  const agora = Date.now();
+  if(agora - rotaDisparadaEm < 2000) return; // clique duplo não dispara 2x
+  rotaDisparadaEm = agora;
+  location.href = urlRotaGenerica(lat,lng);
 }
 async function mover(id,dir){
   const ids = dados.pedidos.filter(p=>p.status==='despachado').map(p=>p.id);
@@ -151,34 +623,43 @@ async function confirmar(id){
     await api(`/api/pedidos/${id}/confirmar-entrega`,'POST',{
       codigoCliente:$('cod-'+id).value, gps,
       valorRecebido: rec && rec.value ? Number(rec.value) : undefined});
-    recarregar();
-  }catch(e){ alert(e.message); }
+    recarregar(); toast('Entrega confirmada. Boa rota!');
+  }catch(e){ toast(e.message,true); }
 }
 async function devolver(id){
-  try{ await api(`/api/pedidos/${id}/confirmar-devolucao`,'POST',{codigo:$('dev-'+id).value}); recarregar(); }
-  catch(e){ alert(e.message); }
+  try{ await api(`/api/pedidos/${id}/confirmar-devolucao`,'POST',{codigo:$('dev-'+id).value});
+    recarregar(); toast('Devolução confirmada.'); }
+  catch(e){ toast(e.message,true); }
 }
 async function locErrada(id){
   const gps = await gpsAtual();
-  if(!gps) return alert('Ative a localização do celular para capturar o ponto correto (ou informe lat/lng à loja pelo chat).');
+  if(!gps) return toast('Ative a localização do celular para capturar o ponto correto (ou informe o endereço certo à loja pelo chat).',true);
   await api(`/api/pedidos/${id}/localizacao-errada`,'POST',gps);
-  alert('Localização correta enviada para aprovação da loja.'); recarregar();
+  toast('Localização correta enviada para aprovação da loja.'); recarregar();
 }
 async function enviarGps(){
   const gps = await gpsAtual();
   if(!gps){ $('gpsAviso').textContent = 'GPS indisponível neste navegador.'; return; }
   await api('/api/meu/localizacao','POST',gps);
-  $('gpsAviso').textContent = 'Localização enviada ' + new Date().toLocaleTimeString('pt-BR');
+  $('gpsAviso').textContent = 'Localização enviada ' + new Date().toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'});
 }
 async function enviarChat(){
+  if(!$('chatTexto').value.trim()) return;
   await api('/api/chat','POST',{texto:$('chatTexto').value});
   $('chatTexto').value=''; recarregar();
 }
 async function resolverFin(id,aceitar){
   await api(`/api/financeiro/${id}/resolver`,'POST',{aceitar}); recarregar();
+  toast(aceitar?'Confirmado. Saldo atualizado.':'Solicitação recusada.');
 }
 if(token) carregar();
-setInterval(()=>{ if(token && dados) recarregar().catch(()=>{}); }, 8000);
+setInterval(()=>{
+  if(!token || !dados) return;
+  // Digitando código/valor/chat: não atualiza agora (o teclado não some);
+  // a atualização pendente roda assim que o campo perde o foco.
+  if(campoEmEdicao()){ refreshPendente = true; return; }
+  recarregar().catch(()=>{});
+}, 8000);
 </script>
 </body>
 </html>

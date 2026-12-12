@@ -46,6 +46,7 @@ Autenticação: `POST /api/login` devolve token; enviar
 | `POST /api/pedidos/:id/editar` | loja | observação/bebida (só antes do despacho) |
 | `POST /api/pedidos/:id/cancelar` | loja | cancela (depois do despacho vira devolução) |
 | `POST /api/pedidos/:id/gerar-codigo-devolucao` | loja | gera código de devolução (só a loja vê) |
+| `POST /api/pedidos/:id/decidir-pagamento-cancelamento` | administrador | decide integral/parcial/nenhum da rota cancelada; só então entra no extrato |
 | `POST /api/pedidos/:id/aprovar-localizacao` | loja | aprova/recusa localização corrigida (+ ajuste) |
 | `POST /api/pedidos/:id/confirmar-entrega` | motoboy | código do cliente + GPS + valor recebido |
 | `POST /api/pedidos/:id/confirmar-devolucao` | motoboy | baixa da devolução com o código da loja |

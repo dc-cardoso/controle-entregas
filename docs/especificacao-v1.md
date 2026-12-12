@@ -73,7 +73,7 @@ Estados do pedido: novo → confirmado → pronto → despachado → entregue / 
 - Cancelamento no iFood (antes ou depois de sair) chega por evento à nossa API: pedido fica **vermelho** no APK do motoboy, com alerta imediato e aviso de devolução; na tela da loja também.
 - A loja gera um **código de devolução aleatório** para o pedido. Ele só sai da tela do motoboy quando ele **retorna à loja, devolve o pedido e digita o código de devolução** (loja confirma o recebimento; foto opcional).
 - Pedido pendente de devolução **não bloqueia** novas rotas; fica visível como registro até a baixa.
-- Regra configurável de pagamento da rota cancelada após o despacho (integral, metade ou não paga), registrada no faturamento com o motivo. Cancelamento antes do despacho só remove da fila.
+- Pagamento da rota cancelada após o despacho **não entra automático** no faturamento: fica pendente até a loja escolher **integral, parcial (metade) ou nenhum pagamento** (ex.: motoboy nem tinha se encaminhado) e confirmar. Só então vira lançamento identificado no extrato (opção, autor, horário; "nenhum" gera lançamento de R$ 0,00 auditável). Decisão imutável; correção só por estorno/ajuste. Cancelamento antes do despacho só remove da fila, sem pagamento nem pendência. (Decisão do Daniel, 12/12/2026, testando a v1.5.)
 
 ## 8. Valores por região
 
@@ -128,7 +128,7 @@ Aba de faturamento dos dois lados: a loja acompanha ganhos e rotas concluídas d
 
 ## 14. Decisões pendentes
 
-1. Rota cancelada depois do despacho: paga integral, metade ou não paga? (padrão sugerido: integral, configurável)
+1. ~~Rota cancelada depois do despacho: paga integral, metade ou não paga?~~ **Resolvido (12/12/2026):** a loja decide caso a caso — integral, parcial (metade) ou nenhum — antes de entrar no faturamento.
 2. Valor por pedido entregue, mesmo levando vários na mesma saída — confirmar.
 3. CPF do motoboy obrigatório ou opcional no cadastro?
 4. Já nasce multi-loja ou primeiro só a primeira loja? (desenho já preparado para multi-loja)
