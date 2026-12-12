@@ -86,7 +86,24 @@
      ignorado com segurança.
    - Em **Configurações → Integração iFood** aparece a sincronização da
      loja: última verificação, último pedido recebido e erro recente em
-     linguagem simples (sem segredos).
+     linguagem simples (sem segredos), com a causa provável quando
+     conhecida (ex.: refresh recusado 401 → reconectar; 403 no polling →
+     token sem permissão para o merchantId; 429 → aguardar; 5xx → iFood
+     instável).
+   - **Diagnóstico da integração** (só administrador, mesma página): log
+     das falhas recentes — autenticação/refresh, polling, detalhes, ack,
+     pronto/despacho/confirmação de entrega e webhook — com data/hora,
+     operação, endpoint, status HTTP e código/mensagem **sanitizados**
+     que o iFood devolveu, tentativa e repetições. Botão **Copiar
+     diagnóstico** gera texto pronto para mandar ao suporte, sem senhas,
+     tokens, códigos de autorização ou dados do cliente (a sanitização
+     remove qualquer um deles mesmo se a API ecoar no erro). Retenção:
+     últimos **200 erros por loja**; erro idêntico repetido em até
+     10 minutos só incrementa o contador de repetições. O painel da
+     plataforma mostra, por loja, um indicador do erro mais recente.
+   - Com a loja conectada (Distribuído), o botão **Testar conexão** vira
+     **Verificar sincronização**: confere token da loja + merchantId
+     entre as autorizadas, sem o erro confuso do teste centralizado.
 7. **Desconectar** (Configurações) apaga os tokens e qualquer vínculo
    pendente. O `merchantId` é **mantido** de propósito, para rotear
    webhooks e reconectar sem redescobrir o ID. Revogar de verdade também
@@ -132,6 +149,25 @@
   que foi processado, detalhes podem dar 404 logo após o `PLACED` e
   pedem nova tentativa):
   https://developer.ifood.com.br/pt-BR/docs/guides/modules/order/workflow
+- Polling de eventos (módulo Events): endpoint oficial
+  `GET https://merchant-api.ifood.com.br/events/v1.0/events:polling`
+  (200 lista / 204 vazio, 30s, header `x-polling-merchants` opcional até
+  500 merchants no token e máx. 100 IDs por header, **403** quando o
+  token não tem permissão para algum merchant do header, com
+  `unauthorizedMerchants` na resposta) e acknowledgment
+  `POST /events/v1.0/events/acknowledgment` com array `[{id}]`:
+  https://developer.ifood.com.br/pt-BR/docs/guides/modules/events/polling-overview.md
+  A página de endpoints do módulo Order ainda documenta os caminhos
+  legados `/order/v1.0/orders:polling` e
+  `/order/v1.0/orders:acknowledgment` (`{acknowledgedEventIds}`):
+  https://developer.ifood.com.br/en-US/docs/food/guides/modules/order/endpoints
+  O código usa o endpoint oficial de Events e só tenta o legado se o
+  oficial responder 404/405, registrando os dois status no diagnóstico
+  se ambos falharem.
+- Refresh do Distribuído confirmado na documentação:
+  `POST /authentication/v1.0/oauth/token` form-urlencoded com
+  `grantType=refresh_token`, `clientId`, `clientSecret` e `refreshToken`
+  (mesma fonte do fluxo distribuído acima).
 - Detalhes do pedido (`displayId`, cliente, `phone.localizer`, itens e
   opções, `payments.prepaid/pending/methods/cash.changeFor`,
   `delivery.observations`, `deliveryAddress` + coordenadas):
@@ -154,7 +190,14 @@
   testada com mock; falta a validação com o pedido de teste real do
   sandbox (formato exato da resposta de polling e dos detalhes na conta
   do Daniel). O código aceita polling como lista direta ou
-  `{ events: [...] }` e 204 sem eventos. Os detalhes não trazem um
+  `{ events: [...] }` e 204 sem eventos. Em 12/12/2026 a loja de teste
+  conectou (merchantId vinculado), mas a sincronização registrou erro
+  genérico sem detalhe — foi o que motivou o log de diagnóstico: na
+  próxima falha, operação/endpoint/status/código/mensagem do iFood
+  ficam gravados e visíveis em Configurações. Causas prováveis
+  tratadas nessa rodada: caminho de polling/ack divergente entre as
+  páginas oficiais (Events × Order — agora oficial com fallback legado
+  só em 404/405) e `Content-Type` enviado em GET sem corpo (removido). Os detalhes não trazem um
   código de confirmação do cliente separado — só o localizador do 0800
   (`customer.phone.localizer`), guardado cifrado e nunca exibido; nada é
   inventado.

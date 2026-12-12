@@ -30,7 +30,14 @@ const estadoFake = () => ({
     merchantId: "merchant-demo-1", webhookUrl: "https://rotacerta-teste.onrender.com/api/ifood/webhook",
     distribuido: { conectado: false, precisaReconectar: false, conectadoEm: null },
     sincronizacao: { ultimaVerificacaoEm: "2026-12-12T20:00:00.000Z",
-      ultimoPedidoEm: "2026-12-12T19:59:00.000Z", ultimoErroEm: null, ultimoErro: null } },
+      ultimoPedidoEm: "2026-12-12T19:59:00.000Z", ultimoErroEm: null, ultimoErro: null },
+    diagnostico: [{ id: "erro-1", lojaId: "l1",
+      criadoEm: "2026-12-12T21:21:07.000Z", atualizadoEm: "2026-12-12T21:21:07.000Z",
+      operacao: "polling_eventos", endpoint: "/events/v1.0/events:polling",
+      metodo: "GET", statusHttp: 403, codigoErro: "FORBIDDEN",
+      mensagemIfood: "Token sem permissão para o merchant.",
+      mensagemSimples: "O iFood negou a consulta de pedidos (403): o token não tem permissão para o merchantId vinculado.",
+      contexto: {}, tentativa: 2, repeticoes: 3 }] },
   pedidos: [pedido("p1", "1001"), pedido("p2", "1002"), pedido("p3", "1003")],
   motoboys: [
     { id: "m1", nome: "Carlos", placa: "ABC1D23", cpf: "***.***.***-01", ativoHoje: true, status: "na_loja", ordemFila: 1, diaria: 80 },
@@ -82,6 +89,8 @@ function abrirPainel(html, chamadas) {
           corpo = { ok: true, conectado: true, merchantId: c.merchantId,
             mensagem: "MerchantId vinculado." };
         }
+        if (caminho === "/api/ifood/verificar-sincronizacao")
+          corpo = { ok: true, mensagem: "Sincronização verificada: o acesso desta loja está válido." };
         if (caminho === "/api/ifood/desconectar")
           corpo = { ok: true, conectado: false, mensagem: "Loja desconectada do iFood." };
         if (caminho === "/api/loja/localizacao") {
@@ -294,6 +303,33 @@ for (const [rotulo, caminho] of [
        dEd.getElementById("cfgStatusSincronizacao").textContent.includes("última verificação") &&
        dEd.getElementById("cfgStatusSincronizacao").textContent.includes("último pedido recebido"),
        "configurações mostram última verificação e último pedido da sincronização");
+    ok(textoCfg.includes("Diagnóstico da integração") &&
+       dEd.getElementById("cfgErrosIfood").textContent.includes("negou a consulta de pedidos (403)") &&
+       dEd.getElementById("cfgErrosIfood").textContent.includes("repetiu 3x") &&
+       dEd.getElementById("cfgErrosIfood").textContent.includes("/events/v1.0/events:polling") &&
+       dEd.getElementById("cfgErrosIfood").textContent.includes("Detalhe técnico"),
+       "diagnóstico lista erro recente em linguagem simples + detalhe técnico");
+    ok(dEd.getElementById("btnTestarConexaoIfood").textContent.includes("Testar conexão"),
+       "antes de conectar, botão é 'Testar conexão'");
+    // Loja conectada: botão vira Verificar sincronização (sem erro confuso)
+    const estadoConectado = estadoFake();
+    estadoConectado.integracaoIfood.distribuido =
+      { conectado: true, precisaReconectar: false, conectadoEm: "2026-12-12T21:21:07.000Z" };
+    wEd.eval(`estado = ${JSON.stringify(estadoConectado)}; render();`);
+    ok(dEd.getElementById("btnTestarConexaoIfood").textContent.includes("Verificar sincronização"),
+       "loja conectada: botão vira 'Verificar sincronização'");
+    await wEd.eval("testarOuVerificarIfood()");
+    await dormir(30);
+    ok(chamadasLoc.some(c => c.caminho === "/api/ifood/verificar-sincronizacao") &&
+       dEd.getElementById("cfgTesteResultado").textContent.includes("Sincronização verificada"),
+       "verificar sincronização chama o endpoint com o token da loja");
+    // Despachante: sem seção de diagnóstico
+    const estadoDesp = estadoFake();
+    estadoDesp.eu = { id: "u2", nome: "Desp", perfil: "despachante" };
+    estadoDesp.integracaoIfood.diagnostico = [];
+    wEd.eval(`estado = ${JSON.stringify(estadoDesp)}; render();`);
+    ok(dEd.getElementById("cfgDiagnosticoIfood").style.display === "none",
+       "despachante não vê a seção de diagnóstico técnico");
     // Fluxo distribuído: conectar loja ao iFood (userCode -> código do portal)
     ok(textoCfg.includes("Conectar loja ao iFood") && textoCfg.includes("Distribuído") &&
        textoCfg.includes("Centralizado") && textoCfg.includes("Portal do Parceiro"),
@@ -676,6 +712,8 @@ ok(mainTs.includes("env(safe-area-inset-top"), "barra de troca de papel respeita
     lojas: [
       { id: "l1", nome: "Sushi Demo", ativa: true, criadaEm: "2026-12-01T00:00:00Z",
         totalMotoboys: 2, ifoodMerchantId: "merchant-1",
+        ifoodErroRecente: { em: "2026-12-12T21:21:07.000Z", operacao: "polling_eventos",
+          statusHttp: 403, mensagemSimples: "O iFood negou a consulta de pedidos (403)." },
         administradores: [{ id: "a1", nome: "Ana", login: "ana@sushi.com", ativo: true, senhaTemporaria: false }] },
       { id: "l2", nome: "Pizza Pausada", ativa: false, criadaEm: "2026-11-01T00:00:00Z",
         desativadaEm: "2026-12-10T00:00:00Z", desativadaPor: "Daniel",
@@ -715,6 +753,9 @@ ok(mainTs.includes("env(safe-area-inset-top"), "barra de troca de papel respeita
      && dP.getElementById("listaLojas").textContent.includes("merchant-1")
      && dP.getElementById("listaLojas").textContent.includes("senha temporária pendente"),
      "sessão restaurada pelo cookie e lojas listadas com status/iFood/admins");
+  ok(dP.getElementById("listaLojas").textContent.includes("Erro iFood recente") &&
+     dP.getElementById("listaLojas").textContent.includes("HTTP 403"),
+     "plataforma mostra indicador de erro iFood recente por loja");
   ok(dP.getElementById("descCadastro").textContent.includes("Cadastro público fechado"),
      "aviso de cadastro público fechado");
   dP.getElementById("buscaLoja").value = "pizza";

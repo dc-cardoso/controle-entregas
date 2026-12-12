@@ -31,6 +31,7 @@ import {
   type EventoIfood,
 } from "./cliente.js";
 import { tokenDaLoja, tokenParaLoja } from "./conexao.js";
+import { mensagemSimplesErroIfood, registrarErroIfood } from "./diagnostico.js";
 
 export const INTERVALO_POLLING_MS = 30_000; // mínimo oficial recomendado
 
@@ -99,15 +100,7 @@ export function normalizarEventoIfood(bruto: unknown): EventoNormalizado | null 
 }
 
 export function mensagemErroIfood(e: unknown): string {
-  if (e instanceof ErroIfood) {
-    if (e.status === 429)
-      return "O iFood pediu para aguardar (limite de requisições). Nova tentativa automática em instantes.";
-    if (e.status === 401 || e.status === 403)
-      return "O iFood recusou a autenticação. Confira as credenciais no Render e se esta loja está conectada ao iFood.";
-    if (e.status === 404)
-      return "Pedido ainda não disponível para consulta no iFood. Nova tentativa automática.";
-  }
-  return "Não foi possível consultar o iFood agora. Nova tentativa automática.";
+  return mensagemSimplesErroIfood(e);
 }
 
 // ------------------------------------------------------- mapeamento
@@ -461,6 +454,10 @@ export async function processarEventoIfood(
       .catch(() => {});
     return resultado;
   } catch (e) {
+    await registrarErroIfood(pool, e, {
+      lojaId: loja.id,
+      contexto: { origem: opcoes.origem, evento: evento.codigo },
+    });
     await db
       .registrarSincronizacaoIfood(pool, loja.id, { erro: mensagemErroIfood(e) })
       .catch(() => {});
@@ -528,7 +525,7 @@ export function criarSincronizadorIfood(
   const devido = (chave: string, agoraMs: number, forcar: boolean): boolean =>
     forcar || (tentativas.get(chave)?.proximaEm ?? 0) <= agoraMs;
 
-  function registrarFalha(chave: string, agoraMs: number, e: unknown): void {
+  function registrarFalha(chave: string, agoraMs: number, e: unknown): number {
     const anterior = tentativas.get(chave)?.falhas ?? 0;
     const falhas = anterior + 1;
     let espera = Math.min(15 * 60_000, intervaloMs * 2 ** Math.min(falhas, 5));
@@ -538,6 +535,7 @@ export function criarSincronizadorIfood(
       espera = Math.max(espera, e.retryAfterMs);
     }
     tentativas.set(chave, { falhas, proximaEm: agoraMs + espera });
+    return falhas;
   }
 
   async function processarLote(
@@ -576,6 +574,10 @@ export function criarSincronizadorIfood(
         resumo.confirmadosLeitura += ackIds.length;
       } catch (e) {
         // Ack falhou: eventos voltam e a idempotência segura a repetição.
+        await registrarErroIfood(pool, e, {
+          lojaId: lojaForcada?.id ?? null,
+          contexto: { eventos: ackIds.length },
+        });
         falhas += 1;
         resumo.falhas += 1;
         primeiroErro ??= e;
@@ -631,7 +633,8 @@ export function criarSincronizadorIfood(
           else tentativas.delete(chave);
         } catch (e) {
           resumo.falhas += 1;
-          registrarFalha(chave, agoraMs, e);
+          const tentativa = registrarFalha(chave, agoraMs, e);
+          await registrarErroIfood(pool, e, { lojaId: loja.id, tentativa });
           await db
             .registrarSincronizacaoIfood(pool, loja.id, { erro: mensagemErroIfood(e) })
             .catch(() => {});
@@ -666,8 +669,24 @@ export function criarSincronizadorIfood(
           else tentativas.delete("centralizado");
         } catch (e) {
           resumo.falhas += 1;
-          registrarFalha("centralizado", agoraMs, e);
+          const tentativa = registrarFalha("centralizado", agoraMs, e);
           for (const loja of centralizadas) {
+            // Mesmo erro para cada loja centralizada: cada uma vê o seu
+            // diagnóstico (o objeto é clonado no registro via flag por
+            // chamada — por isso registramos um ErroIfood novo por loja
+            // quando aplicável).
+            const erroLoja =
+              e instanceof ErroIfood
+                ? Object.assign(
+                    new ErroIfood(e.etapa, e.status, e.retryAfterMs, e.diagnostico()),
+                    {},
+                  )
+                : e;
+            await registrarErroIfood(pool, erroLoja, {
+              lojaId: loja.id,
+              tentativa,
+              contexto: { modo: "centralizado" },
+            });
             await db
               .registrarSincronizacaoIfood(pool, loja.id, { erro: mensagemErroIfood(e) })
               .catch(() => {});

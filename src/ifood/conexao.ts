@@ -19,6 +19,7 @@ import {
   renovarTokenLojaIfood,
   type EventoIfood,
 } from "./cliente.js";
+import { registrarErroIfood } from "./diagnostico.js";
 
 interface CacheLoja {
   accessToken: string;
@@ -42,6 +43,8 @@ async function renovar(pool: db.PoolMinimo, lojaId: string, refreshToken: string
   try {
     tokens = await renovarTokenLojaIfood(refreshToken);
   } catch (e) {
+    // Diagnóstico: status/código/mensagem sanitizados da renovação.
+    await registrarErroIfood(pool, e, { lojaId });
     // Refresh recusado (revogado/expirado): a loja precisa autorizar de
     // novo. Marca a falha para a tela pedir reconexão, sem apagar o
     // merchantId nem os dados da loja.

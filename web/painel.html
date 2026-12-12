@@ -80,6 +80,16 @@
   .selo-vinculado{background:var(--rota-claro);color:var(--rota-escuro);border-radius:999px;
     padding:2px 9px;font-size:11.5px;font-weight:800}
   .fluxo-conectar{border:1.5px dashed var(--linha);border-radius:12px;padding:14px;margin:12px 0;background:var(--cartao)}
+  .diagnostico-ifood{display:grid;gap:8px;margin:10px 0}
+  .erro-integracao{border:1.5px solid var(--linha);border-left:4px solid var(--alerta);
+    border-radius:12px;padding:10px 12px;background:var(--cartao)}
+  .erro-integracao .quando{color:var(--suave);font-size:12.5px}
+  .erro-integracao .simples{font-weight:700;margin:2px 0}
+  .erro-integracao details{margin-top:6px}
+  .erro-integracao summary{cursor:pointer;color:var(--suave);font-size:13px;font-weight:700}
+  .erro-integracao pre{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--papel);
+    border:1px dashed var(--linha);border-radius:10px;padding:10px;font-size:12.5px;
+    font-family:var(--mono);margin:8px 0 0}
   .codigo-vinculo{font-family:var(--mono);font-size:26px;font-weight:800;letter-spacing:.12em;text-align:center;margin:8px 0}
   .manter-conectado{display:flex;gap:9px;align-items:flex-start;font-size:13.5px;line-height:1.35;margin:4px 0 14px;cursor:pointer}
   #login .manter-conectado input{width:auto;margin:2px 0 0;flex:none}
@@ -656,10 +666,20 @@
       <button class="btn cfg-admin" onclick="salvarConfiguracoes()">Salvar</button>
     </div>
     <div class="acoes-local" style="margin-top:10px">
-      <button type="button" class="sec cfg-admin" onclick="testarConexaoIfood()">Testar conexão com o iFood</button>
+      <button type="button" class="sec cfg-admin" id="btnTestarConexaoIfood" onclick="testarOuVerificarIfood()">Testar conexão com o iFood</button>
     </div>
     <p id="cfgTesteResultado" class="muted" role="status"></p>
     <div id="cfgLojasAutorizadas" class="lojas-autorizadas"></div>
+    <div id="cfgDiagnosticoIfood" class="cfg-admin">
+      <h4 style="margin:16px 0 4px">Diagnóstico da integração</h4>
+      <p class="muted dica-local">Erros recentes da conexão com o iFood, em linguagem
+        simples, com o detalhe técnico que o iFood devolveu (sem senhas nem tokens).
+        Se algo travar, copie e mande para o suporte.</p>
+      <div class="acoes-local" style="margin-top:6px">
+        <button type="button" class="sec" onclick="copiarDiagnosticoIfood()">Copiar diagnóstico</button>
+      </div>
+      <div id="cfgErrosIfood" class="diagnostico-ifood"></div>
+    </div>
     <h3>Como ligar o iFood (passo a passo)</h3>
     <ol class="passos-ifood">
       <li>No <b>Portal do Desenvolvedor do iFood</b>, abra <b>Meus Apps</b>, entre no
@@ -690,11 +710,11 @@
         aplicativo do iFood com o usuário de teste, usando o endereço de teste
         <b>Ramal Bujari, 100</b>.</li>
     </ol>
-    <p class="muted"><b>E o botão “Testar conexão”?</b> Ele testa o modo
-      <b>Centralizado</b> (só a credencial do aplicativo, sem autorização da loja) e
-      lista as lojas autorizadas para preencher o merchantId com <b>Usar este ID</b>.
-      Com aplicativo Distribuído ele pode ser recusado — nesse caso, o caminho certo
-      é o <b>Conectar loja ao iFood</b> acima.</p>
+    <p class="muted"><b>E o botão “Testar conexão”?</b> Antes de conectar, ele testa o modo
+      <b>Centralizado</b> (só a credencial do aplicativo) e lista as lojas autorizadas
+      para preencher o merchantId com <b>Usar este ID</b>. Depois que esta loja conecta
+      pelo fluxo Distribuído, o botão vira <b>“Verificar sincronização”</b> e confere o
+      acesso com o token da própria loja — sem o erro confuso do teste centralizado.</p>
     <p class="muted"><b>Por que a senha do iFood não fica aqui dentro do app?</b>
       Porque segredo guardado na tela pode vazar para qualquer pessoa com acesso ao painel.
       No Render, só quem tem a conta do servidor vê — e o RotaCerta usa sem nunca mostrar.
@@ -1616,6 +1636,10 @@ function renderConfiguracoes(){
   const btnConectar = $('btnConectarIfood');
   if(btnConectar) btnConectar.textContent = dist.conectado
     ? 'Reconectar loja ao iFood' : 'Conectar loja ao iFood';
+  const btnTestar = $('btnTestarConexaoIfood');
+  if(btnTestar) btnTestar.textContent = (dist.conectado || dist.precisaReconectar)
+    ? 'Verificar sincronização' : 'Testar conexão com o iFood';
+  renderDiagnosticoIfood(integ.diagnostico || [], ehAdmin);
   const sinc = integ.sincronizacao || {};
   const stSinc = $('cfgStatusSincronizacao');
   if(stSinc){
@@ -1681,6 +1705,92 @@ function mostrarLojasAutorizadas(lojas){
     linha.appendChild(botao);
     caixa.appendChild(linha);
   });
+}
+
+const ROTULO_OPERACAO_IFOOD = {
+  autenticacao_centralizada:'Autenticação do aplicativo',
+  conectar_iniciar:'Gerar código de vínculo',
+  conectar_concluir:'Concluir autorização da loja',
+  refresh_token:'Renovação do acesso da loja',
+  listar_lojas:'Listar lojas autorizadas',
+  polling_eventos:'Consulta de pedidos novos (polling)',
+  acknowledgment:'Confirmação de leitura de eventos',
+  detalhes_pedido:'Consulta dos detalhes do pedido',
+  ready_to_pickup:'Aviso de pedido pronto',
+  dispatch:'Aviso de despacho',
+  verify_delivery_code:'Confirmação de entrega',
+  webhook:'Webhook',
+  processar_evento:'Processamento do evento',
+};
+function textoDiagnosticoIfood(erros){
+  return (erros || []).map(e => [
+    new Date(e.atualizadoEm).toLocaleString('pt-BR'),
+    ROTULO_OPERACAO_IFOOD[e.operacao] || e.operacao,
+    e.mensagemSimples,
+    'Detalhe: ' + [e.metodo, e.endpoint].filter(Boolean).join(' ')
+      + (e.statusHttp ? ' · HTTP ' + e.statusHttp : '')
+      + (e.codigoErro ? ' · código ' + e.codigoErro : '')
+      + (e.mensagemIfood ? ' · iFood: ' + e.mensagemIfood : '')
+      + (e.tentativa ? ' · tentativa ' + e.tentativa : '')
+      + (e.repeticoes > 1 ? ' · repetiu ' + e.repeticoes + 'x' : ''),
+  ].join('\n')).join('\n\n');
+}
+function renderDiagnosticoIfood(erros, ehAdmin){
+  const caixa = $('cfgErrosIfood');
+  const secao = $('cfgDiagnosticoIfood');
+  if(secao) secao.style.display = ehAdmin ? '' : 'none';
+  if(!caixa) return;
+  caixa.innerHTML = '';
+  if(!ehAdmin) return;
+  if(!erros.length){
+    const p = document.createElement('p');
+    p.className = 'muted';
+    p.textContent = 'Nenhum erro registrado. A integração está saudável.';
+    caixa.appendChild(p);
+    return;
+  }
+  erros.forEach(e => {
+    const cartao = document.createElement('div');
+    cartao.className = 'erro-integracao';
+    const quando = document.createElement('div');
+    quando.className = 'quando';
+    quando.textContent = new Date(e.atualizadoEm).toLocaleString('pt-BR')
+      + ' · ' + (ROTULO_OPERACAO_IFOOD[e.operacao] || e.operacao)
+      + (e.repeticoes > 1 ? ' · repetiu ' + e.repeticoes + 'x' : '');
+    const simples = document.createElement('div');
+    simples.className = 'simples';
+    simples.textContent = e.mensagemSimples;
+    const detalhes = document.createElement('details');
+    const resumo = document.createElement('summary');
+    resumo.textContent = 'Detalhe técnico (para o suporte)';
+    const pre = document.createElement('pre');
+    pre.textContent = textoDiagnosticoIfood([e]);
+    detalhes.appendChild(resumo); detalhes.appendChild(pre);
+    cartao.appendChild(quando); cartao.appendChild(simples); cartao.appendChild(detalhes);
+    caixa.appendChild(cartao);
+  });
+}
+async function copiarDiagnosticoIfood(){
+  const erros = (estado && estado.integracaoIfood && estado.integracaoIfood.diagnostico) || [];
+  const texto = erros.length ? textoDiagnosticoIfood(erros)
+    : 'Nenhum erro registrado na integração iFood.';
+  try{ await navigator.clipboard.writeText(texto); toast('Diagnóstico copiado (sem senhas nem tokens).'); }
+  catch(e){ toast('Não consegui copiar automaticamente.', true); }
+}
+async function testarOuVerificarIfood(){
+  const dist = (estado && estado.integracaoIfood && estado.integracaoIfood.distribuido) || {};
+  if(dist.conectado || dist.precisaReconectar) return verificarSincronizacaoIfood();
+  return testarConexaoIfood();
+}
+async function verificarSincronizacaoIfood(){
+  const el = $('cfgTesteResultado');
+  if(el) el.textContent = 'Verificando sincronização…';
+  try{
+    const d = await api('/api/ifood/verificar-sincronizacao','POST',{});
+    if(el) el.textContent = (d.ok ? '✓ ' : '✗ ') + d.mensagem;
+    toast(d.mensagem, !d.ok);
+    recarregar();
+  }catch(e){ if(el) el.textContent = '✗ ' + e.message; toast(e.message,true); }
 }
 async function testarConexaoIfood(){
   const el = $('cfgTesteResultado');

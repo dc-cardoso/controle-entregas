@@ -179,6 +179,14 @@ faturamento ou conversas das lojas.
   marca a conexão como "precisa reconectar" sem apagar dados.
 - Webhook exige **assinatura HMAC-SHA256** válida; sem segredo configurado,
   o endpoint fica desligado.
+- **Log de diagnóstico da integração** (`ifood_erros_integracao`, últimos
+  200 erros por loja): operação, endpoint, status HTTP e código/mensagem
+  do iFood **sanitizados na captura** — só campos conhecidos de erro são
+  lidos do corpo, e qualquer token/segredo/código/e-mail/CPF/telefone que
+  a API ecoe é removido antes de gravar. Visível só ao administrador da
+  loja (Configurações → Diagnóstico, com copiar para o suporte) e como
+  indicador resumido no painel da plataforma; despachante não vê detalhe
+  técnico.
 - O localizador (código que confirma a entrega no iFood) é cifrado no
   banco, usado só pelo servidor no `verifyDeliveryCode` e nunca exposto.
 - Nada de automação do site de confirmação nem raspagem do Gestor de

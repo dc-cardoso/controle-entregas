@@ -99,6 +99,9 @@ bloqueia o uso até a troca (`trocarSenhaObrigatoria`).
 | `POST /api/admin/exportar` | admin | exporta os dados da própria loja (confirma senha; sem segredos) |
 | `POST /api/admin/expurgo` | admin | retenção LGPD sob demanda |
 | `POST /api/ifood/webhook` | iFood | eventos com assinatura HMAC obrigatória, processados pelo mesmo caminho idempotente do polling de 30s |
+| `POST /api/ifood/testar-conexao` | admin | teste centralizado (credencial do aplicativo) + lojas autorizadas |
+| `POST /api/ifood/verificar-sincronizacao` | admin | loja conectada (Distribuído): confere token da loja + merchantId autorizado |
+| `POST /api/ifood/conectar/iniciar` · `concluir` · `escolher-loja` · `desconectar` | admin | autorização distribuída por loja (userCode → authorizationCode) |
 | `POST /api/reiniciar` | admin demo | volta ao seed (só `SEED_DEMO=1`) |
 
 ## Regras resumidas

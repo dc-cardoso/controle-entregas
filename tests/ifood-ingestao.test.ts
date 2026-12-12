@@ -116,7 +116,7 @@ function mockIfood() {
         return Response.json({ accessToken: "access-dist-ing", expiresIn: 21600 });
       return new Response("auth recusada", { status: 401 });
     }
-    if (url.includes("/order/v1.0/orders:polling")) {
+    if (url.includes("/events/v1.0/events:polling")) {
       pollingChamadas.push({
         auth,
         merchants: String(init?.headers?.["x-polling-merchants"] ?? ""),
@@ -129,8 +129,8 @@ function mockIfood() {
       if (auth === "Bearer access-dist-ing") return Response.json(filaDistribuida);
       return new Response("sem token", { status: 401 });
     }
-    if (url.includes("/order/v1.0/orders:acknowledgment")) {
-      acks.push({ auth, ids: JSON.parse(corpo).acknowledgedEventIds });
+    if (url.includes("/events/v1.0/events/acknowledgment")) {
+      acks.push({ auth, ids: (JSON.parse(corpo) as { id: string }[]).map((e) => e.id) });
       return new Response(null, { status: 202 });
     }
     const m = url.match(/\/order\/v1\.0\/orders\/([^/]+)$/);

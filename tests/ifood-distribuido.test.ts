@@ -99,7 +99,7 @@ function mockIfood() {
         ]);
       return Response.json([]);
     }
-    if (url.includes("/order/v1.0/orders:polling")) return Response.json([]);
+    if (url.includes("/events/v1.0/events:polling")) return Response.json([]);
     if (url.includes("/dispatch")) return new Response(null, { status: 202 });
     return new Response("não mockado", { status: 404 });
   }) as typeof fetch;
@@ -247,7 +247,7 @@ test("chamadas da loja usam o token dela; refresh renova e gira; outra loja usa 
   const renovacao = chamadasIfood.find((c) => c.corpo.includes("grantType=refresh_token"));
   assert.ok(renovacao, "renovou com refresh_token");
   assert.ok(renovacao!.corpo.includes("refreshToken=refresh-loja-a-1"));
-  const polling = chamadasIfood.find((c) => c.url.includes("orders:polling"));
+  const polling = chamadasIfood.find((c) => c.url.includes("events:polling"));
   assert.equal(polling?.auth, "Bearer access-loja-a-2");
   const guardado = await db.buscarConexaoIfood(pool, lojaA.lojaId);
   assert.equal(guardado?.refreshToken, "refresh-loja-a-2", "refresh girado guardado");

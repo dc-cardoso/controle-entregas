@@ -394,6 +394,7 @@ function renderLojas(){
           <span class="selo ${l.ativa?'ativa':'inativa'}">${l.ativa?'Ativa':'Desativada'}</span>
           <div class="muted">desde ${dataBR(l.criadaEm)} · ${l.totalMotoboys} motoboy(s) ·
             iFood: ${l.ifoodMerchantId ? 'merchantId ' + esc(l.ifoodMerchantId) : 'sem merchantId vinculado'}${estado.ifoodLigado?'':' (integração desligada no servidor)'}
+            ${l.ifoodErroRecente ? '<br><span style="color:var(--alerta)"><b>Erro iFood recente</b> (' + esc(new Date(l.ifoodErroRecente.em).toLocaleString('pt-BR')) + (l.ifoodErroRecente.statusHttp ? ' · HTTP ' + l.ifoodErroRecente.statusHttp : '') + '): ' + esc(l.ifoodErroRecente.mensagemSimples) + '</span>' : ''}
             ${l.ativa?'':'<br>Desativada em ' + dataBR(l.desativadaEm) + (l.desativadaPor ? ' por ' + esc(l.desativadaPor) : '') + ' — ninguém da loja entra; dados preservados.'}
           </div>
         </div>

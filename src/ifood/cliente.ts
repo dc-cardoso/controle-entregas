@@ -37,15 +37,130 @@ let tokenCache: {
   clientSecret: string;
 } | null = null;
 
-// Erro tipado para o "Testar conexão" explicar o problema sem vazar detalhes
-// internos nem valores de credenciais/token.
+export type OperacaoIfood =
+  | "autenticacao_centralizada"
+  | "conectar_iniciar"
+  | "conectar_concluir"
+  | "refresh_token"
+  | "listar_lojas"
+  | "polling_eventos"
+  | "acknowledgment"
+  | "detalhes_pedido"
+  | "ready_to_pickup"
+  | "dispatch"
+  | "verify_delivery_code"
+  | "webhook"
+  | "processar_evento";
+
+// Detalhe técnico SANITIZADO de uma falha (diagnóstico): operação, endpoint,
+// status e código/mensagem que o iFood devolveu — nunca token, segredo,
+// código de autorização, verifier ou dado pessoal do cliente.
+export interface DiagnosticoErroIfood {
+  operacao: OperacaoIfood;
+  endpoint: string | null;
+  metodo: string | null;
+  statusHttp: number | null;
+  codigoErro: string | null;
+  mensagemIfood: string | null;
+  contexto: Record<string, string | number | boolean>;
+}
+
+// Remove qualquer coisa que pareça segredo/token/dado pessoal de um texto
+// vindo da API antes de guardar ou mostrar. Defesa em profundidade: mesmo
+// que o iFood ecoe um valor sensível na mensagem de erro, ele não vaza.
+export function sanitizarTextoErroIfood(texto: unknown, max = 300): string | null {
+  if (typeof texto !== "string" && typeof texto !== "number") return null;
+  let t = String(texto).replace(/\s+/g, " ").trim();
+  if (!t) return null;
+  t = t
+    .replace(/Bearer\s+[A-Za-z0-9._~+/=-]+/gi, "Bearer [removido]")
+    .replace(/eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/g, "[token removido]")
+    .replace(
+      /(client_?secret|client_?id|access_?token|refresh_?token|authorization_?code(_?verifier)?|verifier|senha|password|secret|token)\s*[:=]\s*[^\s,;\"']+/gi,
+      "$1=[removido]",
+    )
+    .replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, "[e-mail removido]")
+    .replace(/\b\d{3}\.\d{3}\.\d{3}-\d{2}\b/g, "[cpf removido]")
+    .replace(/\b\d{11,14}\b/g, "[numero removido]")
+    .replace(/\b[A-Za-z0-9_-]{40,}\b/g, "[valor removido]");
+  return t.slice(0, max);
+}
+
+function extrairDetalheErroIfood(corpoTexto: string): {
+  codigoErro: string | null;
+  mensagemIfood: string | null;
+  contexto: Record<string, string | number | boolean>;
+} {
+  const contexto: Record<string, string | number | boolean> = {};
+  let dados: Record<string, unknown> | null = null;
+  try {
+    const parsed = JSON.parse(corpoTexto) as unknown;
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed))
+      dados = parsed as Record<string, unknown>;
+  } catch { /* corpo não-JSON: usa o texto sanitizado abaixo */ }
+  if (!dados) {
+    return { codigoErro: null, mensagemIfood: sanitizarTextoErroIfood(corpoTexto), contexto };
+  }
+  // Só campos conhecidos de erro; o resto do corpo é descartado inteiro
+  // (pode conter dado do cliente/endereço em erros de detalhes do pedido).
+  const primeiroTexto = (campos: string[]): string | null => {
+    for (const campo of campos) {
+      const v = dados[campo];
+      if (typeof v === "string" && v.trim()) return sanitizarTextoErroIfood(v, 120);
+      if (typeof v === "number") return String(v);
+    }
+    return null;
+  };
+  const codigoErro = primeiroTexto(["code", "errorCode", "error_code", "error", "status"]);
+  const mensagemIfood = sanitizarTextoErroIfood(
+    ["message", "error_description", "errorDescription", "description", "title", "detail"]
+      .map((c) => (typeof dados[c] === "string" ? dados[c] : ""))
+      .find((v) => v.trim()) ?? "",
+  );
+  const naoAutorizados = dados.unauthorizedMerchants;
+  if (Array.isArray(naoAutorizados))
+    contexto.merchantsNaoAutorizados = naoAutorizados.length;
+  return { codigoErro, mensagemIfood, contexto };
+}
+
+// Erro tipado para explicar o problema sem vazar detalhes internos nem
+// valores de credenciais/token. Carrega o diagnóstico sanitizado para o
+// log de erros da integração (src/ifood/diagnostico.ts).
 export class ErroIfood extends Error {
+  operacao: OperacaoIfood;
+  endpoint: string | null;
+  metodo: string | null;
+  codigoErro: string | null;
+  mensagemIfood: string | null;
+  contexto: Record<string, string | number | boolean>;
+  // Evita gravar o mesmo erro duas vezes quando ele sobe por várias camadas
+  // (ex.: refresh -> polling). Quem registra marca aqui.
+  registradoDiagnostico = false;
   constructor(
     readonly etapa: "autenticacao" | "api",
     readonly status?: number,
     readonly retryAfterMs?: number,
+    diagnostico: Partial<DiagnosticoErroIfood> = {},
   ) {
     super(`iFood ${etapa}${status ? ` HTTP ${status}` : ""}`);
+    this.operacao = diagnostico.operacao ??
+      (etapa === "autenticacao" ? "autenticacao_centralizada" : "polling_eventos");
+    this.endpoint = diagnostico.endpoint ?? null;
+    this.metodo = diagnostico.metodo ?? null;
+    this.codigoErro = diagnostico.codigoErro ?? null;
+    this.mensagemIfood = diagnostico.mensagemIfood ?? null;
+    this.contexto = diagnostico.contexto ?? {};
+  }
+  diagnostico(): DiagnosticoErroIfood {
+    return {
+      operacao: this.operacao,
+      endpoint: this.endpoint,
+      metodo: this.metodo,
+      statusHttp: this.status ?? null,
+      codigoErro: this.codigoErro,
+      mensagemIfood: this.mensagemIfood,
+      contexto: this.contexto,
+    };
   }
 }
 
@@ -70,33 +185,59 @@ export interface TokensIfood {
 
 function credenciais(): { clientId: string; clientSecret: string } {
   if (!ifoodLigado())
-    throw new ErroIfood("autenticacao");
+    throw new ErroIfood("autenticacao", undefined, undefined, {
+      codigoErro: "credenciais_ausentes",
+      mensagemIfood: "IFOOD_CLIENT_ID/IFOOD_CLIENT_SECRET não estão no servidor.",
+    });
   return {
     clientId: process.env.IFOOD_CLIENT_ID!,
     clientSecret: process.env.IFOOD_CLIENT_SECRET!,
   };
 }
 
-async function postFormulario(caminho: string, campos: Record<string, string>): Promise<unknown> {
+async function postFormulario(
+  caminho: string,
+  campos: Record<string, string>,
+  operacao: OperacaoIfood,
+): Promise<unknown> {
   let resp: Response;
   try {
     resp = await fetch(`${BASE}${caminho}`, {
       method: "POST",
       signal: AbortSignal.timeout(10_000),
-      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      headers: {
+        "Content-Type": "application/x-www-form-urlencoded",
+        Accept: "application/json",
+      },
       body: new URLSearchParams(campos),
     });
-  } catch {
-    throw new ErroIfood("autenticacao");
+  } catch (e) {
+    throw new ErroIfood("autenticacao", undefined, undefined, {
+      operacao, endpoint: caminho, metodo: "POST",
+      codigoErro: e instanceof Error && e.name === "TimeoutError" ? "timeout" : "rede",
+      mensagemIfood: "Sem resposta do iFood (rede/timeout).",
+    });
   }
-  if (!resp.ok) throw new ErroIfood("autenticacao", resp.status, retryAfterMs(resp));
+  if (!resp.ok) {
+    const detalhe = extrairDetalheErroIfood(await resp.text().catch(() => ""));
+    throw new ErroIfood("autenticacao", resp.status, retryAfterMs(resp), {
+      operacao, endpoint: caminho, metodo: "POST", ...detalhe,
+    });
+  }
   return resp.json().catch(() => null);
 }
 
-function interpretarTokens(dados: unknown): TokensIfood {
+function interpretarTokens(dados: unknown, operacao: OperacaoIfood): TokensIfood {
   const d = (dados ?? {}) as Record<string, unknown>;
   const accessToken = typeof d.accessToken === "string" ? d.accessToken : "";
-  if (!accessToken) throw new ErroIfood("autenticacao");
+  if (!accessToken)
+    throw new ErroIfood("autenticacao", undefined, undefined, {
+      operacao,
+      endpoint: "/authentication/v1.0/oauth/token",
+      metodo: "POST",
+      codigoErro: "resposta_sem_access_token",
+      mensagemIfood: "O iFood respondeu sem accessToken.",
+    });
   const refresh =
     typeof d.refreshToken === "string" && d.refreshToken
       ? d.refreshToken
@@ -125,7 +266,8 @@ export async function obterToken(): Promise<string> {
       grantType: "client_credentials",
       clientId,
       clientSecret,
-    }),
+    }, "autenticacao_centralizada"),
+    "autenticacao_centralizada",
   );
   tokenCache = {
     valor: tokens.accessToken,
@@ -157,11 +299,18 @@ export async function solicitarCodigoVinculoIfood(): Promise<CodigoVinculoIfood>
   const { clientId } = credenciais();
   const dados = (await postFormulario("/authentication/v1.0/oauth/userCode", {
     clientId,
-  })) as Record<string, unknown> | null;
+  }, "conectar_iniciar")) as Record<string, unknown> | null;
   const userCode = typeof dados?.userCode === "string" ? dados.userCode : "";
   const verifier =
     typeof dados?.authorizationCodeVerifier === "string" ? dados.authorizationCodeVerifier : "";
-  if (!userCode || !verifier) throw new ErroIfood("autenticacao");
+  if (!userCode || !verifier)
+    throw new ErroIfood("autenticacao", undefined, undefined, {
+      operacao: "conectar_iniciar",
+      endpoint: "/authentication/v1.0/oauth/userCode",
+      metodo: "POST",
+      codigoErro: "resposta_incompleta_user_code",
+      mensagemIfood: "O iFood respondeu sem userCode/verifier.",
+    });
   const verificationUrl =
     typeof dados?.verificationUrl === "string" && dados.verificationUrl
       ? dados.verificationUrl
@@ -191,7 +340,8 @@ export async function trocarCodigoAutorizacaoIfood(
       clientSecret,
       authorizationCode,
       authorizationCodeVerifier,
-    }),
+    }, "conectar_concluir"),
+    "conectar_concluir",
   );
 }
 
@@ -203,16 +353,18 @@ export async function renovarTokenLojaIfood(refreshToken: string): Promise<Token
       clientId,
       clientSecret,
       refreshToken,
-    }),
+    }, "refresh_token"),
+    "refresh_token",
   );
 }
 
 async function chamar(
   caminho: string,
   metodo: "GET" | "POST",
-  corpo?: unknown,
-  tokenDaLoja?: string,
-  headersExtras?: Record<string, string>,
+  corpo: unknown,
+  tokenDaLoja: string | undefined,
+  headersExtras: Record<string, string> | undefined,
+  operacao: OperacaoIfood,
 ) {
   const token = tokenDaLoja ?? (await obterToken());
   let resp: Response;
@@ -222,15 +374,26 @@ async function chamar(
       signal: AbortSignal.timeout(10_000),
       headers: {
         Authorization: `Bearer ${token}`,
-        "Content-Type": "application/json",
+        Accept: "application/json",
+        // GET sem corpo não leva Content-Type (alguns gateways recusam).
+        ...(corpo === undefined ? {} : { "Content-Type": "application/json" }),
         ...headersExtras,
       },
       body: corpo === undefined ? undefined : JSON.stringify(corpo),
     });
-  } catch {
-    throw new ErroIfood("api");
+  } catch (e) {
+    throw new ErroIfood("api", undefined, undefined, {
+      operacao, endpoint: caminho, metodo,
+      codigoErro: e instanceof Error && e.name === "TimeoutError" ? "timeout" : "rede",
+      mensagemIfood: "Sem resposta do iFood (rede/timeout).",
+    });
   }
-  if (!resp.ok) throw new ErroIfood("api", resp.status, retryAfterMs(resp));
+  if (!resp.ok) {
+    const detalhe = extrairDetalheErroIfood(await resp.text().catch(() => ""));
+    throw new ErroIfood("api", resp.status, retryAfterMs(resp), {
+      operacao, endpoint: caminho, metodo, ...detalhe,
+    });
+  }
   return resp.status === 202 || resp.status === 204 ? null : resp.json();
 }
 
@@ -247,22 +410,46 @@ export interface EventoIfood {
 }
 
 // Polling de eventos (intervalo oficial recomendado: 30s; 204 = nenhum
-// evento). Com token que alcança várias lojas, o filtro
-// x-polling-merchants limita a resposta às lojas pedidas (máx. 100 IDs).
-// A resposta oficial já foi documentada como lista direta e como
-// { events: [...] }; aceitamos as duas formas.
+// evento). Endpoint oficial atual do módulo Events:
+// GET /events/v1.0/events:polling, com filtro x-polling-merchants
+// (opcional até 500 merchants no token; máx. 100 IDs por header; 403 se o
+// token não tiver permissão para algum merchant do header).
+// A página de endpoints do módulo Order ainda documenta o caminho legado
+// /order/v1.0/orders:polling — se o oficial responder 404/405 (conta/app
+// ainda no caminho antigo), tentamos o legado uma vez e registramos os
+// dois status no diagnóstico se ambos falharem. Fontes em
+// docs/ifood-sandbox.md.
 export async function buscarEventos(
   tokenDaLoja?: string,
   merchantIds?: string[],
 ): Promise<EventoIfood[]> {
   const filtro = (merchantIds ?? []).filter(Boolean).slice(0, 100);
-  const dados = await chamar(
-    "/order/v1.0/orders:polling",
-    "GET",
-    undefined,
-    tokenDaLoja,
-    filtro.length ? { "x-polling-merchants": filtro.join(",") } : undefined,
-  );
+  const headers = filtro.length
+    ? { "x-polling-merchants": filtro.join(",") }
+    : undefined;
+  let dados: unknown;
+  try {
+    dados = await chamar(
+      "/events/v1.0/events:polling", "GET", undefined, tokenDaLoja, headers,
+      "polling_eventos",
+    );
+  } catch (e) {
+    if (!(e instanceof ErroIfood) || (e.status !== 404 && e.status !== 405)) throw e;
+    try {
+      dados = await chamar(
+        "/order/v1.0/orders:polling", "GET", undefined, tokenDaLoja, headers,
+        "polling_eventos",
+      );
+    } catch (e2) {
+      if (e2 instanceof ErroIfood)
+        e2.contexto = {
+          ...e2.contexto,
+          endpointOficialStatus: e.status ?? 0,
+          fallbackLegado: "/order/v1.0/orders:polling",
+        };
+      throw e2;
+    }
+  }
   const lista = Array.isArray(dados)
     ? dados
     : Array.isArray((dados as { events?: unknown })?.events)
@@ -276,26 +463,54 @@ export async function buscarEventos(
   );
 }
 
-export const confirmarLeituraEventos = (ids: string[], tokenDaLoja?: string) =>
-  chamar("/order/v1.0/orders:acknowledgment", "POST", { acknowledgedEventIds: ids }, tokenDaLoja);
+// Acknowledgment oficial: POST /events/v1.0/events/acknowledgment com
+// array [{id}] (a API usa só o id). Fallback legado em 404/405:
+// /order/v1.0/orders:acknowledgment com {acknowledgedEventIds}.
+export async function confirmarLeituraEventos(
+  ids: string[],
+  tokenDaLoja?: string,
+): Promise<unknown> {
+  try {
+    return await chamar(
+      "/events/v1.0/events/acknowledgment", "POST",
+      ids.map((id) => ({ id })), tokenDaLoja, undefined, "acknowledgment",
+    );
+  } catch (e) {
+    if (!(e instanceof ErroIfood) || (e.status !== 404 && e.status !== 405)) throw e;
+    try {
+      return await chamar(
+        "/order/v1.0/orders:acknowledgment", "POST",
+        { acknowledgedEventIds: ids }, tokenDaLoja, undefined, "acknowledgment",
+      );
+    } catch (e2) {
+      if (e2 instanceof ErroIfood)
+        e2.contexto = {
+          ...e2.contexto,
+          endpointOficialStatus: e.status ?? 0,
+          fallbackLegado: "/order/v1.0/orders:acknowledgment",
+        };
+      throw e2;
+    }
+  }
+}
 
 // Detalhes completos: itens, cliente, endereço escrito + coordenadas,
 // pagamento e localizador (phone.localizer). Disponíveis por 7 dias.
 export const detalhesPedido = (orderId: string, tokenDaLoja?: string) =>
-  chamar(`/order/v1.0/orders/${encodeURIComponent(orderId)}`, "GET", undefined, tokenDaLoja);
+  chamar(`/order/v1.0/orders/${encodeURIComponent(orderId)}`, "GET", undefined, tokenDaLoja, undefined, "detalhes_pedido");
 
 // Marcar pronto (antes do despacho, fluxo de entrega própria).
 export const marcarProntoIfood = (orderId: string, tokenDaLoja?: string) =>
-  chamar(`/order/v1.0/orders/${encodeURIComponent(orderId)}/readyToPickup`, "POST", {}, tokenDaLoja);
+  chamar(`/order/v1.0/orders/${encodeURIComponent(orderId)}/readyToPickup`, "POST", {}, tokenDaLoja, undefined, "ready_to_pickup");
 
 // Despachar entrega própria: avisa o iFood (e o cliente) que saiu para entrega.
 export const despacharIfood = (orderId: string, tokenDaLoja?: string) =>
-  chamar(`/order/v1.0/orders/${encodeURIComponent(orderId)}/dispatch`, "POST", { deliveredBy: "MERCHANT" }, tokenDaLoja);
+  chamar(`/order/v1.0/orders/${encodeURIComponent(orderId)}/dispatch`, "POST", { deliveredBy: "MERCHANT" }, tokenDaLoja, undefined, "dispatch");
 
 // Confirmar entrega oficialmente: código = localizador do pedido.
 // O código do cliente digitado no app do motoboy fica como prova interna.
 export const confirmarEntregaIfood = (orderId: string, localizador: string, tokenDaLoja?: string) =>
-  chamar(`/order/v1.0/orders/${encodeURIComponent(orderId)}/verifyDeliveryCode`, "POST", { code: localizador }, tokenDaLoja);
+  chamar(`/order/v1.0/orders/${encodeURIComponent(orderId)}/verifyDeliveryCode`, "POST", { code: localizador }, tokenDaLoja, undefined, "verify_delivery_code");
 
 export interface LojaAutorizadaIfood {
   id: string;
@@ -308,7 +523,7 @@ export interface LojaAutorizadaIfood {
 export async function listarLojasAutorizadasIfood(
   tokenDaLoja?: string,
 ): Promise<LojaAutorizadaIfood[]> {
-  const dados = await chamar("/merchant/v1.0/merchants", "GET", undefined, tokenDaLoja);
+  const dados = await chamar("/merchant/v1.0/merchants", "GET", undefined, tokenDaLoja, undefined, "listar_lojas");
   const lista = Array.isArray(dados)
     ? dados
     : Array.isArray((dados as { merchants?: unknown })?.merchants)
@@ -338,6 +553,7 @@ export async function testarConexaoIfood(): Promise<{
   ok: boolean;
   mensagem: string;
   lojasAutorizadas: LojaAutorizadaIfood[];
+  diagnostico?: DiagnosticoErroIfood;
 }> {
   if (!ifoodLigado()) {
     return {
@@ -357,6 +573,7 @@ export async function testarConexaoIfood(): Promise<{
       ligado: true,
       ok: false,
       lojasAutorizadas: [],
+      diagnostico: e instanceof ErroIfood ? e.diagnostico() : undefined,
       mensagem: recusada
         ? "O iFood recusou as credenciais neste teste. Confira se o " +
           "client_id e o client_secret foram colados corretamente no " +
@@ -376,6 +593,7 @@ export async function testarConexaoIfood(): Promise<{
       ligado: true,
       ok: false,
       lojasAutorizadas: [],
+      diagnostico: e instanceof ErroIfood ? e.diagnostico() : undefined,
       mensagem: semPermissao
         ? "Autenticou no iFood, mas o aplicativo não conseguiu listar as " +
           "lojas autorizadas. Confira se o app de teste é do tipo " +

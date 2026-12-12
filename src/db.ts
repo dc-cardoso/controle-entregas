@@ -329,6 +329,35 @@ CREATE TABLE IF NOT EXISTS ifood_sincronizacoes (
 );
 `,
   },
+  {
+    // Log de diagnóstico da integração iFood: cada falha relevante com
+    // operação, endpoint, status HTTP e código/mensagem SANITIZADOS que o
+    // iFood devolveu. Nunca token, segredo, código de autorização, verifier
+    // ou dado pessoal do cliente. Retenção: últimos 200 por loja (expurgo
+    // na gravação); erro idêntico repetido em até 10 min só incrementa
+    // "repeticoes" para o polling não inundar a tabela.
+    versao: 6,
+    sql: `
+CREATE TABLE IF NOT EXISTS ifood_erros_integracao (
+  id TEXT PRIMARY KEY,
+  loja_id TEXT REFERENCES lojas(id),
+  criado_em TEXT NOT NULL,
+  atualizado_em TEXT NOT NULL,
+  operacao TEXT NOT NULL,
+  endpoint TEXT,
+  metodo TEXT,
+  status_http INTEGER,
+  codigo_erro TEXT,
+  mensagem_ifood TEXT,
+  mensagem_simples TEXT NOT NULL,
+  contexto TEXT NOT NULL DEFAULT '{}',
+  tentativa INTEGER,
+  repeticoes INTEGER NOT NULL DEFAULT 1
+);
+CREATE INDEX IF NOT EXISTS idx_ifood_erros_loja
+  ON ifood_erros_integracao(loja_id, atualizado_em);
+`,
+  },
 ];
 
 export async function migrar(pool: Consultavel): Promise<void> {
@@ -1002,6 +1031,153 @@ export async function registrarSincronizacaoIfood(
       dados.erro !== undefined,
     ],
   );
+}
+
+// ------------------------------------------- log de diagnóstico iFood
+export interface ErroIntegracaoIfood {
+  id: string;
+  lojaId: string | null;
+  criadoEm: string;
+  atualizadoEm: string;
+  operacao: string;
+  endpoint: string | null;
+  metodo: string | null;
+  statusHttp: number | null;
+  codigoErro: string | null;
+  mensagemIfood: string | null;
+  mensagemSimples: string;
+  contexto: Record<string, string | number | boolean>;
+  tentativa: number | null;
+  repeticoes: number;
+}
+
+export const RETENCAO_ERROS_IFOOD_POR_LOJA = 200;
+const JANELA_COALESCENCIA_ERRO_MS = 10 * 60_000;
+
+function mapearErroIntegracao(r: any): ErroIntegracaoIfood {
+  let contexto: Record<string, string | number | boolean> = {};
+  try {
+    const bruto = typeof r.contexto === "string" ? JSON.parse(r.contexto) : r.contexto;
+    if (bruto && typeof bruto === "object" && !Array.isArray(bruto)) contexto = bruto;
+  } catch { /* contexto ilegível vira {} */ }
+  return {
+    id: r.id,
+    lojaId: r.loja_id ?? null,
+    criadoEm: r.criado_em,
+    atualizadoEm: r.atualizado_em,
+    operacao: r.operacao,
+    endpoint: r.endpoint ?? null,
+    metodo: r.metodo ?? null,
+    statusHttp: r.status_http === null || r.status_http === undefined ? null : Number(r.status_http),
+    codigoErro: r.codigo_erro ?? null,
+    mensagemIfood: r.mensagem_ifood ?? null,
+    mensagemSimples: r.mensagem_simples,
+    contexto,
+    tentativa: r.tentativa === null || r.tentativa === undefined ? null : Number(r.tentativa),
+    repeticoes: Number(r.repeticoes ?? 1),
+  };
+}
+
+// Grava uma falha da integração. Erro idêntico (mesma loja, operação,
+// status e código) repetido em até 10 min não cria linha nova: incrementa
+// repeticoes e atualiza o horário — o polling de 30s não inunda o log.
+// Depois da gravação, expurga além dos últimos 200 daquela loja.
+export async function registrarErroIntegracaoIfood(
+  pool: Consultavel,
+  dados: {
+    lojaId: string | null;
+    operacao: string;
+    endpoint?: string | null;
+    metodo?: string | null;
+    statusHttp?: number | null;
+    codigoErro?: string | null;
+    mensagemIfood?: string | null;
+    mensagemSimples: string;
+    contexto?: Record<string, string | number | boolean>;
+    tentativa?: number | null;
+  },
+): Promise<ErroIntegracaoIfood> {
+  const em = agora();
+  const desde = new Date(Date.now() - JANELA_COALESCENCIA_ERRO_MS).toISOString();
+  const igualOuNulo = (coluna: string, posicao: number) =>
+    `(${coluna} = $${posicao} OR (${coluna} IS NULL AND $${posicao} IS NULL))`;
+  const { rows: recentes } = await pool.query(
+    `SELECT * FROM ifood_erros_integracao
+      WHERE ${igualOuNulo("loja_id", 1)} AND operacao = $2
+        AND ${igualOuNulo("status_http", 3)}
+        AND ${igualOuNulo("codigo_erro", 4)}
+        AND atualizado_em >= $5
+      ORDER BY atualizado_em DESC LIMIT 1`,
+    [dados.lojaId, dados.operacao, dados.statusHttp ?? null, dados.codigoErro ?? null, desde],
+  );
+  if (recentes.length) {
+    const { rows } = await pool.query(
+      `UPDATE ifood_erros_integracao
+          SET atualizado_em = $2, repeticoes = repeticoes + 1,
+              mensagem_ifood = COALESCE($3, mensagem_ifood),
+              mensagem_simples = $4, tentativa = COALESCE($5, tentativa)
+        WHERE id = $1 RETURNING *`,
+      [
+        recentes[0].id, em,
+        dados.mensagemIfood?.slice(0, 300) ?? null,
+        dados.mensagemSimples.slice(0, 300),
+        dados.tentativa ?? null,
+      ],
+    );
+    return mapearErroIntegracao(rows[0]);
+  }
+  const id = novoId();
+  const { rows } = await pool.query(
+    `INSERT INTO ifood_erros_integracao
+       (id, loja_id, criado_em, atualizado_em, operacao, endpoint, metodo,
+        status_http, codigo_erro, mensagem_ifood, mensagem_simples,
+        contexto, tentativa, repeticoes)
+     VALUES ($1,$2,$3,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,1)
+     RETURNING *`,
+    [
+      id, dados.lojaId, em, dados.operacao,
+      dados.endpoint?.slice(0, 200) ?? null,
+      dados.metodo?.slice(0, 10) ?? null,
+      dados.statusHttp ?? null,
+      dados.codigoErro?.slice(0, 120) ?? null,
+      dados.mensagemIfood?.slice(0, 300) ?? null,
+      dados.mensagemSimples.slice(0, 300),
+      JSON.stringify(dados.contexto ?? {}).slice(0, 1000),
+      dados.tentativa ?? null,
+    ],
+  );
+  // Expurgo: mantém só os últimos N da loja (ou do grupo sem loja).
+  // Só roda quando passou do limite, para não varrer a tabela à toa.
+  const { rows: contagem } = await pool.query(
+    `SELECT COUNT(*) AS n FROM ifood_erros_integracao
+      WHERE (loja_id = $1 OR (loja_id IS NULL AND $1 IS NULL))`,
+    [dados.lojaId],
+  ).catch(() => ({ rows: [{ n: 0 }] }));
+  if (Number(contagem[0]?.n ?? 0) > RETENCAO_ERROS_IFOOD_POR_LOJA) await pool.query(
+    `DELETE FROM ifood_erros_integracao
+      WHERE (loja_id = $1 OR (loja_id IS NULL AND $1 IS NULL))
+        AND id NOT IN (
+          SELECT id FROM ifood_erros_integracao
+           WHERE (loja_id = $1 OR (loja_id IS NULL AND $1 IS NULL))
+           ORDER BY atualizado_em DESC, criado_em DESC
+           LIMIT $2
+        )`,
+    [dados.lojaId, RETENCAO_ERROS_IFOOD_POR_LOJA],
+  ).catch(() => undefined);
+  return mapearErroIntegracao(rows[0]);
+}
+
+export async function listarErrosIntegracaoIfood(
+  pool: Consultavel,
+  lojaId: string,
+  limite = 20,
+): Promise<ErroIntegracaoIfood[]> {
+  const { rows } = await pool.query(
+    `SELECT * FROM ifood_erros_integracao WHERE loja_id = $1
+      ORDER BY atualizado_em DESC, criado_em DESC LIMIT $2`,
+    [lojaId, Math.max(1, Math.min(100, limite))],
+  );
+  return rows.map(mapearErroIntegracao);
 }
 
 // ------------------------------------------------- política de sessões
@@ -1745,6 +1921,10 @@ export interface LojaPlataforma {
   lat: number;
   lng: number;
   ifoodMerchantId: string | null;
+  // Último erro da integração iFood (diagnóstico resumido, sem segredos).
+  ifoodErroRecente: {
+    em: string; operacao: string; statusHttp: number | null; mensagemSimples: string;
+  } | null;
   totalMotoboys: number;
   administradores: {
     id: string; nome: string; login: string; ativo: boolean; senhaTemporaria: boolean;
@@ -1763,6 +1943,27 @@ export async function listarLojasPlataforma(pool: Consultavel): Promise<LojaPlat
     await pool.query("SELECT loja_id, COUNT(*) AS total FROM motoboys GROUP BY loja_id")
   ).rows;
   const totalPorLoja = new Map(motoboys.map((m) => [m.loja_id, Number(m.total)]));
+  // Erro mais recente de cada loja (indicador no painel da plataforma).
+  const errosRecentes = new Map<string, LojaPlataforma["ifoodErroRecente"]>();
+  try {
+    const { rows: erros } = await pool.query(
+      `SELECT loja_id, atualizado_em, operacao, status_http, mensagem_simples
+         FROM ifood_erros_integracao
+        WHERE loja_id IS NOT NULL
+        ORDER BY atualizado_em DESC, criado_em DESC
+        LIMIT 500`,
+    );
+    for (const e of erros) {
+      if (errosRecentes.has(e.loja_id)) continue; // já é o mais recente dela
+      errosRecentes.set(e.loja_id, {
+        em: e.atualizado_em,
+        operacao: e.operacao,
+        statusHttp: e.status_http === null || e.status_http === undefined
+          ? null : Number(e.status_http),
+        mensagemSimples: e.mensagem_simples,
+      });
+    }
+  } catch { /* tabela ainda não migrada em algum teste antigo: sem indicador */ }
   return lojas.map((l) => ({
     id: l.id,
     nome: l.nome,
@@ -1773,6 +1974,7 @@ export async function listarLojasPlataforma(pool: Consultavel): Promise<LojaPlat
     lat: l.lat,
     lng: l.lng,
     ifoodMerchantId: l.ifood_merchant_id ?? null,
+    ifoodErroRecente: errosRecentes.get(l.id) ?? null,
     totalMotoboys: totalPorLoja.get(l.id) ?? 0,
     administradores: admins
       .filter((a) => a.loja_id === l.id)
