@@ -1,0 +1,16 @@
+# PostgreSQL local para desenvolvimento (sem nuvem).
+# Uso: docker compose up -d  →  DATABASE_URL=postgres://rotacerta:rotacerta-dev@localhost:5432/rotacerta
+# A senha abaixo é só do ambiente local de desenvolvimento.
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: rotacerta
+      POSTGRES_PASSWORD: rotacerta-dev
+      POSTGRES_DB: rotacerta
+    ports:
+      - "5432:5432"
+    volumes:
+      - rotacerta-pg:/var/lib/postgresql/data
+volumes:
+  rotacerta-pg:

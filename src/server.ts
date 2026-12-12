@@ -1,360 +1,1052 @@
 // Servidor da nossa API + arquivos web (painel da loja e visão do motoboy).
-// Sem framework: usa só o módulo http do Node, para o protótipo ser fácil de
-// ler e rodar em qualquer lugar. Rotas documentadas em docs/arquitetura.md.
+//
+// Multi-loja com PostgreSQL (src/db.ts) e segurança em camadas:
+//  - senha com scrypt + política + bloqueio de login após falhas;
+//  - sessão longa com renovação silenciosa: expira só após 30 dias sem uso
+//    ("manter conectado", padrão) ou 12h sem uso; token opaco com hash no
+//    banco gira 1x/dia sem pedir senha, com detecção de reuso do anterior;
+//    cookie httpOnly+SameSite p/ web, Bearer no APK, revogação imediata;
+//  - autorização por perfil conferida em TODAS as rotas, no servidor;
+//  - isolamento por loja: só se carrega o estado da loja do usuário;
+//  - headers de segurança, CORS por lista de origens, limite de payload,
+//    validação de toda entrada, rate limiting, CSRF p/ cookie;
+//  - logs e auditoria sem dados sensíveis; localizador/CPF/códigos nunca
+//    vão para a tela (CPF só mascarado).
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { readFileSync, existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { carregarBanco, reiniciarBanco, salvarBanco } from "./banco.js";
 import * as dom from "./dominio.js";
+import * as db from "./db.js";
+import { bancoSeed, LOJA_DEMO_ID } from "./banco.js";
 import { ifoodLigado } from "./ifood/cliente.js";
 import { pedidoSimulado } from "./ifood/simulador.js";
-import type { Usuario } from "./tipos.js";
-import { agora, hashSenha, mascararCpf, novoId } from "./util.js";
+import type { Banco, Usuario } from "./tipos.js";
+import { agora, mascararCpf, novoId } from "./util.js";
+import {
+  ErroValidacao,
+  HASH_DUMMY,
+  Limitador,
+  assinaturaValida,
+  corpoObjeto,
+  hashSenha,
+  listaIdsValida,
+  novoTokenSessao,
+  numeroValido,
+  opcaoValida,
+  senhaAceitavel,
+  textoValido,
+  verificarSenha,
+} from "./seguranca.js";
 
-const PORTA = Number(process.env.PORT ?? 3333);
 const pastaWeb = join(dirname(fileURLToPath(import.meta.url)), "..", "web");
+const PRODUCAO = process.env.NODE_ENV === "production";
+const LIMITE_CORPO = 64 * 1024; // 64 KB — pedido/chat são pequenos
 
-// Sessões em memória (protótipo). Token opaco devolvido no login.
-const sessoes = new Map<string, string>(); // token -> usuarioId
+// Em produção, segredos fracos/ausentes impedem a subida (falhar fechado).
+export function conferirAmbienteProducao(): void {
+  if (!PRODUCAO) return;
+  const faltas: string[] = [];
+  if (!process.env.DATABASE_URL) faltas.push("DATABASE_URL");
+  if (!process.env.SESSION_SECRET || process.env.SESSION_SECRET.length < 32)
+    faltas.push("SESSION_SECRET (mín. 32 caracteres)");
+  if (!process.env.DATA_ENCRYPTION_KEY) faltas.push("DATA_ENCRYPTION_KEY (32 bytes base64)");
+  if (process.env.SEED_DEMO === "1") faltas.push("SEED_DEMO deve ficar desligado em produção");
+  if (faltas.length) throw new Error(`Ambiente de produção incompleto: ${faltas.join(", ")}`);
+}
+
+const origensPermitidas = (): string[] =>
+  (process.env.CORS_ORIGENS ?? "capacitor://localhost,http://localhost,https://localhost")
+    .split(",")
+    .map((o) => o.trim())
+    .filter(Boolean);
+
+function ipDaRequisicao(req: IncomingMessage): string {
+  if (process.env.TRUST_PROXY === "1") {
+    const xff = req.headers["x-forwarded-for"];
+    if (typeof xff === "string" && xff) return xff.split(",")[0].trim();
+  }
+  return req.socket.remoteAddress ?? "desconhecido";
+}
+
+function aplicarHeadersSeguranca(req: IncomingMessage, res: ServerResponse): void {
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  res.setHeader("X-Frame-Options", "DENY");
+  res.setHeader("Referrer-Policy", "no-referrer");
+  res.setHeader("Permissions-Policy", "geolocation=(self), camera=(), microphone=()");
+  res.setHeader(
+    "Content-Security-Policy",
+    "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; " +
+      "img-src 'self' data: https:; connect-src 'self' https: capacitor:; font-src 'self'; " +
+      "frame-ancestors 'none'; base-uri 'self'; form-action 'self'",
+  );
+  if (PRODUCAO || req.headers["x-forwarded-proto"] === "https") {
+    res.setHeader("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
+  }
+  // CORS restrito: só origens da lista (APK Capacitor + painel). Sem "*".
+  const origem = req.headers.origin;
+  if (origem && origensPermitidas().includes(origem)) {
+    res.setHeader("Access-Control-Allow-Origin", origem);
+    res.setHeader("Access-Control-Allow-Credentials", "true");
+    res.setHeader("Vary", "Origin");
+  }
+  res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization, X-RotaCerta");
+  // O APK lê daqui o token girado silenciosamente (rotação diária).
+  res.setHeader(
+    "Access-Control-Expose-Headers",
+    "X-RotaCerta-Novo-Token, X-RotaCerta-Sessao-Expira",
+  );
+  res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
+  res.setHeader("Access-Control-Max-Age", "600");
+}
 
 function responder(res: ServerResponse, status: number, corpo: unknown) {
-  res.writeHead(status, { "Content-Type": "application/json; charset=utf-8" });
+  res.writeHead(status, {
+    "Content-Type": "application/json; charset=utf-8",
+    "Cache-Control": "no-store",
+  });
   res.end(JSON.stringify(corpo));
 }
 
-async function lerCorpo(req: IncomingMessage): Promise<Record<string, any>> {
-  const partes: Buffer[] = [];
-  for await (const p of req) partes.push(p as Buffer);
-  if (partes.length === 0) return {};
-  try {
-    return JSON.parse(Buffer.concat(partes).toString("utf8"));
-  } catch {
-    return {};
+class ErroHttp extends Error {
+  constructor(
+    public status: number,
+    mensagem: string,
+  ) {
+    super(mensagem);
   }
 }
 
-function usuarioDaRequisicao(req: IncomingMessage): Usuario | null {
-  const token = (req.headers.authorization ?? "").replace("Bearer ", "");
-  const id = sessoes.get(token);
-  return carregarBanco().usuarios.find((u) => u.id === id) ?? null;
+async function lerCorpoBruto(req: IncomingMessage): Promise<Buffer> {
+  const partes: Buffer[] = [];
+  let total = 0;
+  for await (const p of req) {
+    total += (p as Buffer).length;
+    if (total > LIMITE_CORPO) throw new ErroHttp(413, "Requisição grande demais");
+    partes.push(p as Buffer);
+  }
+  return Buffer.concat(partes);
 }
 
-// Visões seguras: nunca expor senhaHash; CPF sempre mascarado; código de
-// devolução só aparece para a loja (nunca para o motoboy).
-const motoboyPublico = (m: ReturnType<typeof carregarBanco>["motoboys"][number]) => ({
-  ...m,
-  cpf: mascararCpf(m.cpf),
-});
-const pedidoParaLoja = (p: ReturnType<typeof carregarBanco>["pedidos"][number]) => p;
-const pedidoParaMotoboy = (p: ReturnType<typeof carregarBanco>["pedidos"][number]) => {
-  const { codigoDevolucao: _oculto, localizador: _loc, ...resto } = p;
+async function lerCorpo(req: IncomingMessage): Promise<Record<string, unknown>> {
+  const bruto = await lerCorpoBruto(req);
+  if (bruto.length === 0) return {};
+  const tipo = String(req.headers["content-type"] ?? "");
+  if (!tipo.includes("application/json")) throw new ErroHttp(415, "Envie JSON");
+  try {
+    return corpoObjeto(JSON.parse(bruto.toString("utf8")));
+  } catch (e) {
+    if (e instanceof ErroValidacao) throw e;
+    throw new ErroValidacao("JSON inválido");
+  }
+}
+
+function tokenDaRequisicao(req: IncomingMessage): { token: string; viaCookie: boolean } {
+  const auth = req.headers.authorization ?? "";
+  if (auth.startsWith("Bearer ") && auth.length > 7) {
+    return { token: auth.slice(7).trim(), viaCookie: false };
+  }
+  const cookie = req.headers.cookie ?? "";
+  const m = cookie.match(/(?:^|;\s*)rotacerta_sessao=([^;]+)/);
+  return { token: m ? decodeURIComponent(m[1]) : "", viaCookie: true };
+}
+
+// Visões seguras: nunca expor senhaHash, localizador, código do cliente nem
+// CPF completo; código de devolução só para a loja.
+const motoboyPublico = (m: Banco["motoboys"][number]) => ({ ...m, cpf: mascararCpf(m.cpf) });
+const pedidoParaLoja = (p: Banco["pedidos"][number]) => {
+  const { localizador: _l, codigoClienteDigitado: _c, ...resto } = p;
   return resto;
 };
-
-const servidor = createServer(async (req, res) => {
-  const url = new URL(req.url ?? "/", `http://localhost:${PORTA}`);
-  const caminho = url.pathname;
-  const metodo = req.method ?? "GET";
-  const b = carregarBanco();
-
-  // CORS: o APK de teste pode apontar para esta API hospedada (origem
-  // capacitor://localhost). Sem cookies — autenticação é por token Bearer.
-  res.setHeader("Access-Control-Allow-Origin", "*");
-  res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization");
-  res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
-  if (metodo === "OPTIONS") {
-    res.writeHead(204);
-    return res.end();
-  }
-
-  try {
-    // ---- arquivos web ----
-    if (metodo === "GET" && (caminho === "/" || caminho === "/painel")) {
-      res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
-      return res.end(readFileSync(join(pastaWeb, "painel.html")));
-    }
-    if (metodo === "GET" && caminho === "/motoboy") {
-      res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
-      return res.end(readFileSync(join(pastaWeb, "motoboy.html")));
-    }
-    if (metodo === "GET" && caminho === "/api/saude") {
-      return responder(res, 200, { ok: true, ifoodLigado: ifoodLigado(), em: agora() });
-    }
-
-    // ---- login ----
-    if (metodo === "POST" && caminho === "/api/login") {
-      const { login, senha } = await lerCorpo(req);
-      const u = b.usuarios.find(
-        (x) => x.login === String(login) && x.senhaHash === hashSenha(String(senha)),
-      );
-      if (!u) return responder(res, 401, { erro: "Login ou senha incorretos" });
-      const token = novoId();
-      sessoes.set(token, u.id);
-      return responder(res, 200, {
-        token,
-        usuario: { id: u.id, nome: u.nome, perfil: u.perfil, motoboyId: u.motoboyId },
-      });
-    }
-
-    const usuario = usuarioDaRequisicao(req);
-    if (!usuario) return responder(res, 401, { erro: "Faça login" });
-    const ehLoja = usuario.perfil !== "motoboy";
-    const corpo = metodo === "POST" ? await lerCorpo(req) : {};
-    const salvar = () => salvarBanco();
-
-    // ---- estado geral (painel) ----
-    if (metodo === "GET" && caminho === "/api/estado") {
-      if (!ehLoja) return responder(res, 403, { erro: "Sem acesso" });
-      return responder(res, 200, {
-        loja: b.loja,
-        motoboys: b.motoboys.map(motoboyPublico),
-        pedidos: b.pedidos.map(pedidoParaLoja),
-        tabela: b.tabelas[b.tabelas.length - 1],
-        lancamentos: b.lancamentos,
-        solicitacoes: b.solicitacoes,
-        mensagens: b.mensagens,
-        ifoodLigado: ifoodLigado(),
-      });
-    }
-
-    // ---- loja aberta/fechada e tabela de valores ----
-    if (metodo === "POST" && caminho === "/api/loja/aberta") {
-      if (usuario.perfil !== "administrador") return responder(res, 403, { erro: "Só administrador" });
-      b.loja.aberta = Boolean(corpo.aberta);
-      salvar();
-      return responder(res, 200, { loja: b.loja });
-    }
-    if (metodo === "POST" && caminho === "/api/tabela") {
-      if (usuario.perfil !== "administrador") return responder(res, 403, { erro: "Só administrador" });
-      const tabela = dom.atualizarTabela(b, corpo.faixas ?? [], corpo.regioes ?? []);
-      salvar();
-      return responder(res, 200, { tabela });
-    }
-
-    // ---- motoboys ----
-    if (metodo === "POST" && caminho === "/api/motoboys") {
-      if (usuario.perfil !== "administrador") return responder(res, 403, { erro: "Só administrador" });
-      const m = {
-        id: novoId(),
-        nome: String(corpo.nome),
-        telefone: String(corpo.telefone),
-        placa: String(corpo.placa ?? ""),
-        cpf: String(corpo.cpf ?? ""),
-        ativoHoje: false,
-        status: "offline" as const,
-        ordemFila: b.motoboys.length + 1,
-        diaria: Number(corpo.diaria ?? 80),
-      };
-      b.motoboys.push(m);
-      b.usuarios.push({
-        id: novoId(),
-        nome: m.nome,
-        login: m.telefone,
-        senhaHash: hashSenha(String(corpo.senha ?? "1234")),
-        perfil: "motoboy",
-        motoboyId: m.id,
-      });
-      salvar();
-      return responder(res, 201, { motoboy: motoboyPublico(m) });
-    }
-    const rotaAtivo = caminho.match(/^\/api\/motoboys\/([^/]+)\/ativo$/);
-    if (metodo === "POST" && rotaAtivo) {
-      if (!ehLoja) return responder(res, 403, { erro: "Sem acesso" });
-      const m = dom.definirAtivoHoje(b, rotaAtivo[1], Boolean(corpo.ativo), usuario.nome);
-      salvar();
-      return responder(res, 200, { motoboy: motoboyPublico(m) });
-    }
-
-    const rotaDiaria = caminho.match(/^\/api\/motoboys\/([^/]+)\/diaria$/);
-    if (metodo === "POST" && rotaDiaria) {
-      if (usuario.perfil !== "administrador") return responder(res, 403, { erro: "Só administrador" });
-      const m = dom.alterarDiariaMotoboy(b, rotaDiaria[1], Number(corpo.diaria), usuario.nome);
-      salvar();
-      return responder(res, 200, { motoboy: motoboyPublico(m) });
-    }
-
-    // ---- pedidos ----
-    if (metodo === "POST" && caminho === "/api/pedidos") {
-      if (!ehLoja) return responder(res, 403, { erro: "Sem acesso" });
-      const p = dom.criarPedido(b, corpo as dom.NovoPedido);
-      salvar();
-      return responder(res, 201, { pedido: pedidoParaLoja(p) });
-    }
-    if (metodo === "POST" && caminho === "/api/pedidos/simulado") {
-      if (!ehLoja) return responder(res, 403, { erro: "Sem acesso" });
-      const p = dom.criarPedido(b, pedidoSimulado());
-      salvar();
-      return responder(res, 201, { pedido: pedidoParaLoja(p) });
-    }
-    if (metodo === "POST" && caminho === "/api/despachar") {
-      if (!ehLoja) return responder(res, 403, { erro: "Sem acesso" });
-      const despachados = dom.despachar(b, corpo.pedidoIds ?? [], String(corpo.motoboyId));
-      // Com sandbox ligado: readyToPickup + dispatch oficiais por pedido.
-      // Desligado (padrão): só registro interno, documentado em docs/ifood-sandbox.md.
-      salvar();
-      return responder(res, 200, { pedidos: despachados.map(pedidoParaLoja), ifoodAvisado: ifoodLigado() });
-    }
-    const rotaPedido = caminho.match(/^\/api\/pedidos\/([^/]+)\/([a-z-]+)$/);
-    if (metodo === "POST" && rotaPedido) {
-      const [, id, acao] = rotaPedido;
-      if (acao === "pronto" && ehLoja) {
-        const p = dom.marcarPronto(b, id);
-        salvar();
-        return responder(res, 200, { pedido: pedidoParaLoja(p) });
-      }
-      if (acao === "editar" && ehLoja) {
-        const p = dom.editarAntesDoDespacho(b, id, corpo, usuario.nome);
-        salvar();
-        return responder(res, 200, { pedido: pedidoParaLoja(p) });
-      }
-      if (acao === "cancelar" && ehLoja) {
-        const p = dom.cancelarPedido(b, id, usuario.nome);
-        salvar();
-        return responder(res, 200, { pedido: pedidoParaLoja(p) });
-      }
-      if (acao === "decidir-pagamento-cancelamento") {
-        // Decisão financeira da loja: só administrador (despachante não
-        // altera valores). O valor só entra no extrato após esta escolha.
-        if (usuario.perfil !== "administrador") {
-          return responder(res, 403, { erro: "Só administrador decide o pagamento da rota cancelada" });
-        }
-        const p = dom.decidirPagamentoRotaCancelada(b, id, corpo.opcao, usuario.nome);
-        salvar();
-        return responder(res, 200, { pedido: pedidoParaLoja(p) });
-      }
-      if (acao === "gerar-codigo-devolucao" && ehLoja) {
-        const p = dom.gerarCodigoDevolucao(b, id);
-        salvar();
-        return responder(res, 200, { pedido: pedidoParaLoja(p) });
-      }
-      if (acao === "aprovar-localizacao" && ehLoja) {
-        const p = dom.aprovarLocalizacaoErrada(b, id, Boolean(corpo.aprovar), usuario.nome);
-        salvar();
-        return responder(res, 200, { pedido: pedidoParaLoja(p) });
-      }
-      // Ações do motoboy (só os pedidos dele — regra conferida no domínio)
-      if (usuario.perfil === "motoboy" && usuario.motoboyId) {
-        if (acao === "confirmar-entrega") {
-          const p = dom.confirmarEntrega(
-            b, id, usuario.motoboyId, String(corpo.codigoCliente ?? ""),
-            corpo.gps, corpo.valorRecebido === undefined ? undefined : Number(corpo.valorRecebido),
-          );
-          salvar();
-          return responder(res, 200, { pedido: pedidoParaMotoboy(p) });
-        }
-        if (acao === "confirmar-devolucao") {
-          const p = dom.confirmarDevolucao(b, id, usuario.motoboyId, String(corpo.codigo ?? ""));
-          salvar();
-          return responder(res, 200, { pedido: pedidoParaMotoboy(p) });
-        }
-        if (acao === "localizacao-errada") {
-          const p = dom.relatarLocalizacaoErrada(
-            b, id, usuario.motoboyId, Number(corpo.lat), Number(corpo.lng),
-          );
-          salvar();
-          return responder(res, 200, { pedido: pedidoParaMotoboy(p) });
-        }
-      }
-      return responder(res, 403, { erro: "Ação não permitida para este perfil" });
-    }
-
-    // ---- visão do motoboy ----
-    if (metodo === "GET" && caminho === "/api/meu") {
-      if (usuario.perfil !== "motoboy" || !usuario.motoboyId) {
-        return responder(res, 403, { erro: "Só motoboy" });
-      }
-      const id = usuario.motoboyId;
-      return responder(res, 200, {
-        loja: { nome: b.loja.nome, lat: b.loja.lat, lng: b.loja.lng },
-        eu: motoboyPublico(b.motoboys.find((m) => m.id === id)!),
-        pedidos: b.pedidos
-          .filter(
-            (p) =>
-              p.motoboyId === id &&
-              (["despachado", "devolucao_pendente"].includes(p.status) ||
-                // já devolveu, mas a loja ainda não decidiu o pagamento da rota
-                p.pagamentoRotaCancelada?.status === "pendente"),
-          )
-          .sort((a, c) => (a.ordemEntrega ?? 99) - (c.ordemEntrega ?? 99))
-          .map(pedidoParaMotoboy),
-        tabela: b.tabelas[b.tabelas.length - 1],
-        lancamentos: b.lancamentos.filter((l) => l.motoboyId === id),
-        saldo: dom.saldoMotoboy(b, id),
-        solicitacoes: b.solicitacoes.filter((s) => s.motoboyId === id),
-        mensagens: b.mensagens.filter((m) => m.motoboyId === id),
-      });
-    }
-    if (metodo === "POST" && caminho === "/api/meu/reordenar") {
-      if (!usuario.motoboyId) return responder(res, 403, { erro: "Só motoboy" });
-      dom.reordenarEntregas(b, usuario.motoboyId, corpo.pedidoIds ?? []);
-      salvar();
-      return responder(res, 200, { ok: true });
-    }
-    if (metodo === "POST" && caminho === "/api/meu/localizacao") {
-      if (!usuario.motoboyId) return responder(res, 403, { erro: "Só motoboy" });
-      const m = b.motoboys.find((x) => x.id === usuario.motoboyId)!;
-      m.localizacao = { lat: Number(corpo.lat), lng: Number(corpo.lng), em: agora() };
-      salvar();
-      return responder(res, 200, { ok: true });
-    }
-
-    // ---- chat ----
-    if (metodo === "POST" && caminho === "/api/chat") {
-      const motoboyId = ehLoja ? String(corpo.motoboyId) : usuario.motoboyId!;
-      const msg = {
-        id: novoId(),
-        motoboyId,
-        de: ehLoja ? ("loja" as const) : ("motoboy" as const),
-        autorNome: usuario.nome,
-        texto: String(corpo.texto ?? "").slice(0, 500),
-        criadoEm: agora(),
-      };
-      if (!msg.texto.trim()) return responder(res, 400, { erro: "Mensagem vazia" });
-      b.mensagens.push(msg);
-      salvar();
-      return responder(res, 201, { mensagem: msg });
-    }
-
-    // ---- faturamento: pagamento e vale ----
-    if (metodo === "POST" && caminho === "/api/financeiro/solicitar") {
-      if (usuario.perfil !== "administrador") return responder(res, 403, { erro: "Só administrador" });
-      const s = dom.solicitarFinanceiro(b, String(corpo.motoboyId), corpo.tipo, Number(corpo.valor));
-      salvar();
-      return responder(res, 201, { solicitacao: s });
-    }
-    const rotaFin = caminho.match(/^\/api\/financeiro\/([^/]+)\/resolver$/);
-    if (metodo === "POST" && rotaFin) {
-      if (!usuario.motoboyId) return responder(res, 403, { erro: "Só o motoboy confirma/aceita" });
-      const s = dom.resolverFinanceiro(b, rotaFin[1], usuario.motoboyId, Boolean(corpo.aceitar), usuario.nome);
-      salvar();
-      return responder(res, 200, { solicitacao: s, saldo: dom.saldoMotoboy(b, usuario.motoboyId) });
-    }
-
-    // ---- recomeçar demonstração ----
-    if (metodo === "POST" && caminho === "/api/reiniciar") {
-      if (usuario.perfil !== "administrador") return responder(res, 403, { erro: "Só administrador" });
-      reiniciarBanco();
-      sessoes.clear();
-      return responder(res, 200, { ok: true, aviso: "Banco reiniciado para o seed de demonstração; faça login de novo" });
-    }
-
-    return responder(res, 404, { erro: "Rota não encontrada" });
-  } catch (e) {
-    if (e instanceof dom.ErroDominio) return responder(res, 400, { erro: e.message });
-    console.error(e);
-    return responder(res, 500, { erro: "Erro interno" });
-  }
+const pedidoParaMotoboy = (p: Banco["pedidos"][number]) => {
+  const { localizador: _l, codigoClienteDigitado: _c, codigoDevolucao: _d, ...resto } = p;
+  return resto;
+};
+const usuarioPublico = (u: Usuario) => ({
+  id: u.id,
+  nome: u.nome,
+  login: u.login,
+  perfil: u.perfil,
+  motoboyId: u.motoboyId,
+  lojaId: u.lojaId,
+  ativo: u.ativo !== false,
 });
 
-if (process.env.SEM_SERVIDOR !== "1") {
-  servidor.listen(PORTA, () => {
-    console.log(`Controle de Entregas (protótipo) em http://localhost:${PORTA}`);
-    console.log(`  Painel da loja:  http://localhost:${PORTA}/painel`);
-    console.log(`  Visão motoboy:   http://localhost:${PORTA}/motoboy`);
-    console.log(`  Integração iFood: ${ifoodLigado() ? "LIGADA" : "desligada (modo manual/simulador)"}`);
+// Cookie da sessão web. Com "manter conectado", Max-Age de 30 dias (renovado
+// a cada rotação/uso); sem, cookie só da sessão do navegador — fechou, saiu.
+function definirCookieSessao(
+  req: IncomingMessage,
+  res: ServerResponse,
+  token: string,
+  manterConectado: boolean,
+): void {
+  const seguro = PRODUCAO || req.headers["x-forwarded-proto"] === "https";
+  res.setHeader(
+    "Set-Cookie",
+    `rotacerta_sessao=${encodeURIComponent(token)}; HttpOnly; SameSite=Strict; Path=/` +
+      (manterConectado ? `; Max-Age=${30 * 24 * 3600}` : "") +
+      (seguro ? "; Secure" : ""),
+  );
+}
+const limparCookieSessao = (res: ServerResponse): void => {
+  res.setHeader(
+    "Set-Cookie",
+    "rotacerta_sessao=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0",
+  );
+};
+
+export interface OpcoesServidor {
+  pool: db.PoolMinimo;
+}
+
+export function criarServidor({ pool }: OpcoesServidor) {
+  const limiteGeral = new Limitador(300, 60_000); // 300 req/min por IP
+  const limiteLogin = new Limitador(20, 15 * 60_000);
+  const limiteCadastro = new Limitador(5, 60 * 60_000);
+
+  const servidor = createServer(async (req, res) => {
+    const url = new URL(req.url ?? "/", "http://localhost");
+    const caminho = url.pathname;
+    const metodo = req.method ?? "GET";
+    const ip = ipDaRequisicao(req);
+    aplicarHeadersSeguranca(req, res);
+    if (metodo === "OPTIONS") {
+      res.writeHead(204);
+      return res.end();
+    }
+    if (!limiteGeral.permitir(ip))
+      return responder(res, 429, { erro: "Muitas requisições, tente em instantes" });
+
+    try {
+      // ---- arquivos web ----
+      if (metodo === "GET" && (caminho === "/" || caminho === "/painel")) {
+        res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+        return res.end(readFileSync(join(pastaWeb, "painel.html")));
+      }
+      if (metodo === "GET" && caminho === "/motoboy") {
+        res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+        return res.end(readFileSync(join(pastaWeb, "motoboy.html")));
+      }
+      if (metodo === "GET" && caminho === "/api/saude") {
+        await pool.query("SELECT 1");
+        return responder(res, 200, { ok: true, ifoodLigado: ifoodLigado(), em: agora() });
+      }
+
+      // ---- webhook iFood (assinatura HMAC; sem segredo = desligado) ----
+      if (metodo === "POST" && caminho === "/api/ifood/webhook") {
+        const segredo = process.env.IFOOD_WEBHOOK_SECRET ?? "";
+        if (!segredo) return responder(res, 503, { erro: "Webhook não configurado" });
+        const bruto = await lerCorpoBruto(req);
+        const assinatura = String(req.headers["x-ifood-signature"] ?? "");
+        if (!assinaturaValida(bruto, assinatura, segredo)) {
+          return responder(res, 401, { erro: "Assinatura inválida" });
+        }
+        let evento: Record<string, unknown> = {};
+        try {
+          evento = corpoObjeto(JSON.parse(bruto.toString("utf8")));
+        } catch {
+          throw new ErroValidacao("JSON inválido");
+        }
+        // Auditoria mínima, sem dados do cliente. O processamento do evento
+        // (buscar detalhes etc.) entra com o sandbox ligado.
+        await db.auditar(pool, null, null, "ifood.webhook", {
+          code: typeof evento.code === "string" ? evento.code.slice(0, 40) : null,
+          orderId: typeof evento.orderId === "string" ? evento.orderId.slice(0, 64) : null,
+        });
+        return responder(res, 202, { ok: true });
+      }
+
+      // ---- cadastro de loja nova (loja + administrador) ----
+      if (metodo === "POST" && caminho === "/api/lojas/cadastro") {
+        if (process.env.PERMITIR_CADASTRO_LOJAS === "0") {
+          return responder(res, 403, { erro: "Cadastro de lojas fechado" });
+        }
+        if (!limiteCadastro.permitir(ip)) return responder(res, 429, { erro: "Muitas tentativas" });
+        const corpo = await lerCorpo(req);
+        const senhaErro = senhaAceitavel(corpo.senhaAdmin);
+        if (senhaErro) throw new ErroValidacao(senhaErro);
+        const email = textoValido(corpo.emailAdmin, "e-mail do administrador", { max: 160 }).toLowerCase();
+        if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) throw new ErroValidacao("E-mail inválido");
+        if (await db.buscarUsuarioPorLogin(pool, email)) {
+          return responder(res, 409, { erro: "Já existe conta com este e-mail" });
+        }
+        const { lojaId, admin } = await db.criarLoja(pool, {
+          nomeLoja: textoValido(corpo.nomeLoja, "nome da loja", { max: 120 }),
+          nomeAdmin: textoValido(corpo.nomeAdmin, "nome do administrador", { max: 120 }),
+          emailAdmin: email,
+          senhaAdmin: String(corpo.senhaAdmin),
+          lat: numeroValido(corpo.lat, "latitude da loja", { min: -90, max: 90 }),
+          lng: numeroValido(corpo.lng, "longitude da loja", { min: -180, max: 180 }),
+          ifoodMerchantId:
+            corpo.ifoodMerchantId === undefined
+              ? undefined
+              : textoValido(corpo.ifoodMerchantId, "merchantId iFood", { max: 80, obrigatorio: false }) || undefined,
+        });
+        return responder(res, 201, { lojaId, usuario: usuarioPublico(admin) });
+      }
+
+      // ---- login ----
+      if (metodo === "POST" && caminho === "/api/login") {
+        if (!limiteLogin.permitir(ip)) return responder(res, 429, { erro: "Muitas tentativas de login" });
+        const corpo = await lerCorpo(req);
+        const login = textoValido(corpo.login, "login", { max: 160 }).toLowerCase();
+        const senha = typeof corpo.senha === "string" ? corpo.senha : "";
+        if (await db.loginBloqueado(pool, login, ip)) {
+          return responder(res, 429, {
+            erro: "Login temporariamente bloqueado por tentativas. Tente em 15 minutos.",
+          });
+        }
+        const u = await db.buscarUsuarioPorLogin(pool, login);
+        // Verifica mesmo sem usuário (tempo constante) e não revela se existe
+        // nem se a conta está desativada.
+        const ok =
+          verificarSenha(senha, u?.senhaHash ?? HASH_DUMMY) && Boolean(u) && u!.ativo !== false;
+        if (!ok || !u) {
+          await db.registrarFalhaLogin(pool, login, ip);
+          await db.auditar(pool, u?.lojaId ?? null, null, "login.falha", {});
+          return responder(res, 401, { erro: "Login ou senha incorretos" });
+        }
+        await db.limparFalhasLogin(pool, login, ip);
+        // "Manter conectado" é o padrão (APK sempre; painel vem marcado):
+        // só expira após 30 dias SEM uso. Desmarcar = 12h sem uso e cookie
+        // só da sessão do navegador (computador compartilhado).
+        const manterConectado = corpo.manterConectado !== false;
+        const token = novoTokenSessao();
+        const sessao = await db.criarSessao(pool, token, u, {
+          manterConectado,
+          aparelhoId:
+            typeof corpo.aparelhoId === "string" ? corpo.aparelhoId.slice(0, 128) : undefined,
+          aparelhoNome:
+            typeof corpo.aparelhoNome === "string" ? corpo.aparelhoNome.slice(0, 80) : undefined,
+        });
+        await db.auditar(pool, u.lojaId, u.id, "login.sucesso", {
+          perfil: u.perfil,
+          manterConectado,
+        });
+        definirCookieSessao(req, res, token, manterConectado);
+        // Token também no corpo para o APK (Bearer). A web usa o cookie.
+        return responder(res, 200, {
+          token,
+          expiraEm: sessao.expiraEm,
+          sessao: {
+            manterConectado,
+            expiraEm: sessao.expiraEm,
+            expiraAposInatividade: manterConectado ? "30 dias" : "12 horas",
+          },
+          usuario: usuarioPublico(u),
+        });
+      }
+
+      // ---- daqui em diante exige sessão válida ----
+      // autenticarSessao já renova em silêncio: desliza a expiração por
+      // inatividade e gira o token 1x/dia. O token novo vai no cookie (web)
+      // ou no header X-RotaCerta-Novo-Token (APK) — ninguém reloga no uso
+      // normal, só após 30 dias sem usar (ou 12h sem "manter conectado").
+      const { token, viaCookie } = tokenDaRequisicao(req);
+      const sessao = await db.autenticarSessao(pool, token);
+      if (!sessao) return responder(res, 401, { erro: "Faça login" });
+      const usuario = sessao.usuario;
+      const tokenAtual = sessao.novoToken ?? token;
+      if (sessao.novoToken) {
+        if (viaCookie) definirCookieSessao(req, res, sessao.novoToken, sessao.manterConectado);
+        else res.setHeader("X-RotaCerta-Novo-Token", sessao.novoToken);
+      }
+      res.setHeader("X-RotaCerta-Sessao-Expira", sessao.expiraEm);
+      // CSRF: requisição mutante autenticada por cookie exige header próprio
+      // (site malicioso não consegue mandar header customizado sem CORS).
+      if (viaCookie && metodo === "POST" && req.headers["x-rotacerta"] !== "1") {
+        return responder(res, 403, { erro: "Requisição recusada (CSRF)" });
+      }
+      const ehLoja = usuario.perfil !== "motoboy";
+      const ehAdmin = usuario.perfil === "administrador";
+      const corpo = metodo === "POST" ? await lerCorpo(req) : {};
+      const lojaId = usuario.lojaId;
+      const naLoja = <T,>(fn: (b: Banco, tx: db.Consultavel) => Promise<T> | T, gravar = true) =>
+        db.comLoja(pool, lojaId, fn, { gravar });
+
+      if (metodo === "POST" && caminho === "/api/logout") {
+        await db.revogarSessaoPorToken(pool, tokenAtual, "logout");
+        limparCookieSessao(res);
+        return responder(res, 200, { ok: true });
+      }
+
+      // Sair de todos os aparelhos: revoga TODAS as sessões do usuário,
+      // inclusive esta (celular perdido/roubado, troca de aparelho etc.).
+      if (metodo === "POST" && caminho === "/api/logout/todos") {
+        const revogadas = await db.revogarSessoesDoUsuario(pool, usuario.id, {
+          motivo: "logout_todos_aparelhos",
+        });
+        await db.auditar(pool, lojaId, usuario.id, "sessao.logout_todos", { revogadas });
+        limparCookieSessao(res);
+        return responder(res, 200, { ok: true, revogadas });
+      }
+
+      if (metodo === "POST" && caminho === "/api/minha-senha") {
+        const senhaErro = senhaAceitavel(corpo.novaSenha);
+        if (senhaErro) throw new ErroValidacao(senhaErro);
+        if (!verificarSenha(String(corpo.senhaAtual ?? ""), usuario.senhaHash)) {
+          return responder(res, 401, { erro: "Senha atual incorreta" });
+        }
+        await naLoja(async (b, tx) => {
+          const eu = b.usuarios.find((x) => x.id === usuario.id)!;
+          eu.senhaHash = hashSenha(String(corpo.novaSenha));
+          await db.auditar(tx, lojaId, usuario.id, "usuario.senha_alterada", {});
+        });
+        // Trocar a senha derruba as outras sessões na hora e gira o token
+        // desta sem janela de graça (o antigo morre imediatamente), sem
+        // obrigar quem acabou de provar a senha a relogar.
+        await db.revogarSessoesDoUsuario(pool, usuario.id, {
+          excetoFamiliaId: sessao.familiaId,
+          motivo: "troca_senha",
+        });
+        const renovada = await db.autenticarSessao(pool, tokenAtual, Date.now(), {
+          forcarRotacaoSemGraca: true,
+        });
+        if (renovada?.novoToken) {
+          if (viaCookie) definirCookieSessao(req, res, renovada.novoToken, renovada.manterConectado);
+          else res.setHeader("X-RotaCerta-Novo-Token", renovada.novoToken);
+        }
+        return responder(res, 200, {
+          ok: true,
+          token: renovada?.novoToken,
+          expiraEm: renovada?.expiraEm,
+        });
+      }
+
+      // ---- estado geral (painel) ----
+      if (metodo === "GET" && caminho === "/api/estado") {
+        if (!ehLoja) return responder(res, 403, { erro: "Sem acesso" });
+        const estado = await naLoja((b) => {
+          db.garantirDiarias(b);
+          return {
+            eu: usuarioPublico(usuario),
+            loja: b.loja,
+            motoboys: b.motoboys.map(motoboyPublico),
+            pedidos: b.pedidos.map(pedidoParaLoja),
+            tabela: b.tabelas[b.tabelas.length - 1],
+            lancamentos: b.lancamentos,
+            solicitacoes: b.solicitacoes,
+            mensagens: b.mensagens,
+            usuarios: ehAdmin ? b.usuarios.map(usuarioPublico) : [],
+            ifoodLigado: ifoodLigado(),
+          };
+        });
+        return responder(res, 200, estado);
+      }
+
+      // ---- loja aberta/fechada, tabela, usuários da loja ----
+      if (metodo === "POST" && caminho === "/api/loja/aberta") {
+        if (!ehAdmin) return responder(res, 403, { erro: "Só administrador" });
+        const loja = await naLoja(async (b, tx) => {
+          b.loja.aberta = corpo.aberta === true;
+          await db.auditar(tx, lojaId, usuario.id, b.loja.aberta ? "loja.abriu" : "loja.fechou", {});
+          return b.loja;
+        });
+        return responder(res, 200, { loja });
+      }
+      if (metodo === "POST" && caminho === "/api/tabela") {
+        if (!ehAdmin) return responder(res, 403, { erro: "Só administrador" });
+        if (
+          !Array.isArray(corpo.faixas) || corpo.faixas.length > 20 ||
+          !Array.isArray(corpo.regioes) || corpo.regioes.length > 50
+        ) {
+          throw new ErroValidacao("Tabela inválida");
+        }
+        const tabela = await naLoja(async (b, tx) => {
+          const t = dom.atualizarTabela(b, corpo.faixas as never, corpo.regioes as never);
+          await db.auditar(tx, lojaId, usuario.id, "tabela.alterada", { versao: t.versao });
+          return t;
+        });
+        return responder(res, 200, { tabela });
+      }
+      if (metodo === "POST" && caminho === "/api/usuarios") {
+        if (!ehAdmin) return responder(res, 403, { erro: "Só administrador" });
+        const senhaErro = senhaAceitavel(corpo.senha);
+        if (senhaErro) throw new ErroValidacao(senhaErro);
+        const perfil = opcaoValida(corpo.perfil, "perfil", ["administrador", "despachante"] as const);
+        const login = textoValido(corpo.login, "login", { max: 160 }).toLowerCase();
+        if (await db.buscarUsuarioPorLogin(pool, login)) {
+          return responder(res, 409, { erro: "Já existe conta com este login" });
+        }
+        const novo = await naLoja(async (b, tx) => {
+          const u: Usuario = {
+            id: novoId(),
+            lojaId,
+            nome: textoValido(corpo.nome, "nome", { max: 120 }),
+            login,
+            senhaHash: hashSenha(String(corpo.senha)),
+            perfil,
+            ativo: true,
+          };
+          b.usuarios.push(u);
+          await db.auditar(tx, lojaId, usuario.id, "usuario.criado", { perfil });
+          return usuarioPublico(u);
+        });
+        return responder(res, 201, { usuario: novo });
+      }
+
+      // ---- sessões e contas (administrador) ----
+      // Ações raras e sensíveis (desativar conta, exportar dados) pedem a
+      // senha do administrador de novo — confirmação pontual, sem atrapalhar
+      // o fluxo diário (despachar, decidir pagamento, tabela não pedem).
+      const confirmarSenhaAdmin = () => {
+        if (!verificarSenha(String(corpo.senhaConfirmacao ?? ""), usuario.senhaHash)) {
+          throw new ErroHttp(401, "Confirme sua senha para continuar");
+        }
+      };
+      if (metodo === "GET" && caminho === "/api/usuarios") {
+        if (!ehAdmin) return responder(res, 403, { erro: "Só administrador" });
+        const [usuarios, sessoes] = await Promise.all([
+          naLoja((b) => b.usuarios.map(usuarioPublico), false),
+          db.listarSessoesDaLoja(pool, lojaId),
+        ]);
+        return responder(res, 200, {
+          usuarios: usuarios.map((u) => ({
+            ...u,
+            sessoesAtivas: sessoes.filter((s) => s.usuarioId === u.id).length,
+            ultimoUsoEm:
+              sessoes.find((s) => s.usuarioId === u.id)?.ultimoUsoEm ?? null,
+          })),
+          sessoes,
+        });
+      }
+      const rotaUsuarioAdmin = caminho.match(
+        /^\/api\/usuarios\/([^/]+)\/(desativar|reativar|sessoes\/encerrar)$/,
+      );
+      if (metodo === "POST" && rotaUsuarioAdmin) {
+        if (!ehAdmin) return responder(res, 403, { erro: "Só administrador" });
+        const [, alvoId, acao] = rotaUsuarioAdmin;
+        if (acao === "desativar") confirmarSenhaAdmin();
+        const resultado = await naLoja(async (b, tx) => {
+          const alvo = b.usuarios.find((x) => x.id === alvoId);
+          if (!alvo) throw new dom.ErroDominio("Usuário não encontrado");
+          if (acao === "desativar") {
+            if (alvo.id === usuario.id) {
+              throw new dom.ErroDominio("Você não pode desativar a própria conta");
+            }
+            if (
+              alvo.perfil === "administrador" &&
+              b.usuarios.filter((x) => x.perfil === "administrador" && x.ativo !== false)
+                .length <= 1
+            ) {
+              throw new dom.ErroDominio("A loja precisa de ao menos um administrador ativo");
+            }
+            alvo.ativo = false;
+            alvo.desativadoEm = agora();
+            alvo.desativadoPor = usuario.nome;
+            const m = alvo.motoboyId
+              ? b.motoboys.find((x) => x.id === alvo.motoboyId)
+              : undefined;
+            if (m) {
+              m.desativado = true;
+              m.desativadoEm = alvo.desativadoEm;
+              m.desativadoPor = usuario.nome;
+              m.ativoHoje = false;
+              m.status = "offline";
+            }
+            const revogadas = await db.revogarSessoesDoUsuario(tx, alvo.id, {
+              motivo: "usuario_desativado",
+            });
+            await db.auditar(tx, lojaId, usuario.id, "usuario.desativado", {
+              usuarioId: alvo.id,
+              perfil: alvo.perfil,
+              revogadas,
+            });
+            return { usuario: usuarioPublico(alvo), revogadas };
+          }
+          if (acao === "reativar") {
+            alvo.ativo = true;
+            alvo.desativadoEm = undefined;
+            alvo.desativadoPor = undefined;
+            const m = alvo.motoboyId
+              ? b.motoboys.find((x) => x.id === alvo.motoboyId)
+              : undefined;
+            if (m) {
+              m.desativado = false;
+              m.desativadoEm = undefined;
+              m.desativadoPor = undefined;
+              m.ativoHoje = false;
+              m.status = "offline";
+            }
+            await db.auditar(tx, lojaId, usuario.id, "usuario.reativado", {
+              usuarioId: alvo.id,
+              perfil: alvo.perfil,
+            });
+            return { usuario: usuarioPublico(alvo), revogadas: 0 };
+          }
+          const revogadas = await db.revogarSessoesDoUsuario(tx, alvo.id, {
+            motivo: "encerrada_pelo_administrador",
+          });
+          await db.auditar(tx, lojaId, usuario.id, "sessao.encerradas_admin", {
+            usuarioId: alvo.id,
+            revogadas,
+          });
+          return { usuario: usuarioPublico(alvo), revogadas };
+        });
+        if (alvoId === usuario.id && acao === "sessoes/encerrar") limparCookieSessao(res);
+        return responder(res, 200, { ok: true, ...resultado });
+      }
+      const rotaMotoboyAdmin = caminho.match(
+        /^\/api\/motoboys\/([^/]+)\/(desativar|reativar|sessoes\/encerrar)$/,
+      );
+      if (metodo === "POST" && rotaMotoboyAdmin) {
+        if (!ehAdmin) return responder(res, 403, { erro: "Só administrador" });
+        const [, motoboyId, acao] = rotaMotoboyAdmin;
+        if (acao === "desativar") confirmarSenhaAdmin();
+        const resultado = await naLoja(async (b, tx) => {
+          const m = b.motoboys.find((x) => x.id === motoboyId);
+          if (!m) throw new dom.ErroDominio("Motoboy não encontrado");
+          const alvo = b.usuarios.find((x) => x.motoboyId === motoboyId);
+          if (acao === "desativar") {
+            m.desativado = true;
+            m.desativadoEm = agora();
+            m.desativadoPor = usuario.nome;
+            m.ativoHoje = false;
+            m.status = "offline";
+            if (alvo) {
+              alvo.ativo = false;
+              alvo.desativadoEm = m.desativadoEm;
+              alvo.desativadoPor = usuario.nome;
+            }
+            const revogadas = alvo
+              ? await db.revogarSessoesDoUsuario(tx, alvo.id, {
+                  motivo: "motoboy_desativado",
+                })
+              : 0;
+            await db.auditar(tx, lojaId, usuario.id, "motoboy.desativado", {
+              motoboyId,
+              revogadas,
+            });
+            return { motoboy: motoboyPublico(m), revogadas };
+          }
+          if (acao === "reativar") {
+            m.desativado = false;
+            m.desativadoEm = undefined;
+            m.desativadoPor = undefined;
+            m.ativoHoje = false;
+            m.status = "offline";
+            if (alvo) {
+              alvo.ativo = true;
+              alvo.desativadoEm = undefined;
+              alvo.desativadoPor = undefined;
+            }
+            await db.auditar(tx, lojaId, usuario.id, "motoboy.reativado", { motoboyId });
+            return { motoboy: motoboyPublico(m), revogadas: 0 };
+          }
+          const revogadas = alvo
+            ? await db.revogarSessoesDoUsuario(tx, alvo.id, {
+                motivo: "encerrada_pelo_administrador",
+              })
+            : 0;
+          await db.auditar(tx, lojaId, usuario.id, "sessao.encerradas_admin", {
+            motoboyId,
+            revogadas,
+          });
+          return { motoboy: motoboyPublico(m), revogadas };
+        });
+        return responder(res, 200, { ok: true, ...resultado });
+      }
+
+      // ---- motoboys ----
+      if (metodo === "POST" && caminho === "/api/motoboys") {
+        if (!ehAdmin) return responder(res, 403, { erro: "Só administrador" });
+        const senhaErro = senhaAceitavel(corpo.senha);
+        if (senhaErro) throw new ErroValidacao(senhaErro);
+        const telefone = textoValido(corpo.telefone, "telefone", { max: 20 }).replace(/\D/g, "");
+        if (telefone.length < 10 || telefone.length > 13) throw new ErroValidacao("Telefone inválido");
+        const cpf = String(corpo.cpf ?? "").replace(/\D/g, "");
+        if (cpf && cpf.length !== 11) throw new ErroValidacao("CPF inválido");
+        if (await db.buscarUsuarioPorLogin(pool, telefone)) {
+          return responder(res, 409, { erro: "Já existe conta com este telefone" });
+        }
+        const motoboy = await naLoja(async (b, tx) => {
+          const m: Banco["motoboys"][number] = {
+            id: novoId(),
+            nome: textoValido(corpo.nome, "nome", { max: 120 }),
+            telefone,
+            placa: textoValido(corpo.placa, "placa", { max: 10, obrigatorio: false }).toUpperCase(),
+            cpf,
+            ativoHoje: false,
+            status: "offline",
+            ordemFila: b.motoboys.length + 1,
+            diaria: numeroValido(corpo.diaria ?? 80, "diária", { min: 0, max: 100_000 }),
+          };
+          b.motoboys.push(m);
+          b.usuarios.push({
+            id: novoId(),
+            lojaId,
+            nome: m.nome,
+            login: telefone,
+            senhaHash: hashSenha(String(corpo.senha)),
+            perfil: "motoboy",
+            motoboyId: m.id,
+            ativo: true,
+          });
+          await db.auditar(tx, lojaId, usuario.id, "motoboy.criado", { motoboyId: m.id });
+          return motoboyPublico(m);
+        });
+        return responder(res, 201, { motoboy });
+      }
+      const rotaAtivo = caminho.match(/^\/api\/motoboys\/([^/]+)\/ativo$/);
+      if (metodo === "POST" && rotaAtivo) {
+        if (!ehLoja) return responder(res, 403, { erro: "Sem acesso" });
+        const motoboy = await naLoja(async (b, tx) => {
+          const m = dom.definirAtivoHoje(b, rotaAtivo[1], corpo.ativo === true, usuario.nome);
+          await db.auditar(tx, lojaId, usuario.id, "motoboy.escala", { motoboyId: m.id, ativo: m.ativoHoje });
+          return motoboyPublico(m);
+        });
+        return responder(res, 200, { motoboy });
+      }
+      const rotaDiaria = caminho.match(/^\/api\/motoboys\/([^/]+)\/diaria$/);
+      if (metodo === "POST" && rotaDiaria) {
+        if (!ehAdmin) return responder(res, 403, { erro: "Só administrador" });
+        const motoboy = await naLoja(async (b, tx) => {
+          const m = dom.alterarDiariaMotoboy(
+            b,
+            rotaDiaria[1],
+            numeroValido(corpo.diaria, "diária", { min: 0, max: 100_000 }),
+            usuario.nome,
+          );
+          await db.auditar(tx, lojaId, usuario.id, "motoboy.diaria_alterada", { motoboyId: m.id, diaria: m.diaria });
+          return motoboyPublico(m);
+        });
+        return responder(res, 200, { motoboy });
+      }
+
+      // ---- pedidos ----
+      const validarNovoPedido = (c: Record<string, unknown>): dom.NovoPedido => ({
+        codigo: textoValido(c.codigo, "código do pedido", { max: 32 }),
+        localizador:
+          c.localizador === undefined
+            ? undefined
+            : textoValido(c.localizador, "localizador", { max: 64, obrigatorio: false }) || undefined,
+        cliente: textoValido(c.cliente, "cliente", { max: 120 }),
+        itensResumo: textoValido(c.itensResumo, "itens", { max: 500, obrigatorio: false }),
+        endereco: textoValido(c.endereco, "endereço", { max: 300, obrigatorio: false }),
+        bairro: textoValido(c.bairro, "bairro", { max: 80, obrigatorio: false }),
+        lat: numeroValido(c.lat, "latitude", { min: -90, max: 90 }),
+        lng: numeroValido(c.lng, "longitude", { min: -180, max: 180 }),
+        pagamento: opcaoValida(c.pagamento, "pagamento", ["online", "dinheiro", "maquininha"] as const),
+        trocoPara:
+          c.trocoPara === undefined || c.trocoPara === null
+            ? undefined
+            : numeroValido(c.trocoPara, "troco para", { min: 0, max: 100_000 }),
+        valorPedido: numeroValido(c.valorPedido ?? 0, "valor do pedido", { min: 0, max: 1_000_000 }),
+        temBebida: typeof c.temBebida === "boolean" ? c.temBebida : undefined,
+        observacaoCliente: textoValido(c.observacaoCliente, "observação do cliente", {
+          max: 500,
+          obrigatorio: false,
+        }),
+      });
+      if (metodo === "POST" && caminho === "/api/pedidos") {
+        if (!ehLoja) return responder(res, 403, { erro: "Sem acesso" });
+        const pedido = await naLoja((b) => pedidoParaLoja(dom.criarPedido(b, validarNovoPedido(corpo))));
+        return responder(res, 201, { pedido });
+      }
+      if (metodo === "POST" && caminho === "/api/pedidos/simulado") {
+        if (!ehLoja) return responder(res, 403, { erro: "Sem acesso" });
+        if (process.env.SEED_DEMO !== "1" && process.env.PERMITIR_SIMULADOR !== "1") {
+          return responder(res, 403, { erro: "Simulador desligado neste ambiente" });
+        }
+        const pedido = await naLoja((b) => pedidoParaLoja(dom.criarPedido(b, pedidoSimulado())));
+        return responder(res, 201, { pedido });
+      }
+      if (metodo === "POST" && caminho === "/api/despachar") {
+        if (!ehLoja) return responder(res, 403, { erro: "Sem acesso" });
+        const pedidoIds = listaIdsValida(corpo.pedidoIds, "pedidos");
+        const motoboyId = textoValido(corpo.motoboyId, "motoboy", { max: 64 });
+        const pedidos = await naLoja(async (b, tx) => {
+          const despachados = dom.despachar(b, pedidoIds, motoboyId);
+          await db.auditar(tx, lojaId, usuario.id, "pedidos.despachados", {
+            motoboyId,
+            codigos: despachados.map((p) => p.codigo),
+          });
+          return despachados.map(pedidoParaLoja);
+        });
+        // Com sandbox ligado, readyToPickup + dispatch oficiais entram aqui
+        // (src/ifood/cliente.ts), usando o localizador só no servidor.
+        return responder(res, 200, { pedidos, ifoodAvisado: ifoodLigado() });
+      }
+      const rotaPedido = caminho.match(/^\/api\/pedidos\/([^/]+)\/([a-z-]+)$/);
+      if (metodo === "POST" && rotaPedido) {
+        const [, id, acao] = rotaPedido;
+        if (acao === "pronto" && ehLoja) {
+          return responder(res, 200, { pedido: await naLoja((b) => pedidoParaLoja(dom.marcarPronto(b, id))) });
+        }
+        if (acao === "editar" && ehLoja) {
+          const mudancas: { observacaoLoja?: string; temBebida?: boolean } = {};
+          if (corpo.observacaoLoja !== undefined)
+            mudancas.observacaoLoja = textoValido(corpo.observacaoLoja, "observação", {
+              max: 500,
+              obrigatorio: false,
+            });
+          if (corpo.temBebida !== undefined) {
+            if (typeof corpo.temBebida !== "boolean") throw new ErroValidacao("temBebida inválido");
+            mudancas.temBebida = corpo.temBebida;
+          }
+          return responder(res, 200, {
+            pedido: await naLoja((b) => pedidoParaLoja(dom.editarAntesDoDespacho(b, id, mudancas, usuario.nome))),
+          });
+        }
+        if (acao === "cancelar" && ehLoja) {
+          const pedido = await naLoja(async (b, tx) => {
+            const p = dom.cancelarPedido(b, id, usuario.nome);
+            await db.auditar(tx, lojaId, usuario.id, "pedido.cancelado", { codigo: p.codigo, status: p.status });
+            return pedidoParaLoja(p);
+          });
+          return responder(res, 200, { pedido });
+        }
+        if (acao === "decidir-pagamento-cancelamento") {
+          if (!ehAdmin)
+            return responder(res, 403, { erro: "Só administrador decide o pagamento da rota cancelada" });
+          const opcao = opcaoValida(corpo.opcao, "opção", ["integral", "parcial", "nenhum"] as const);
+          const pedido = await naLoja(async (b, tx) => {
+            const p = dom.decidirPagamentoRotaCancelada(b, id, opcao, usuario.nome);
+            await db.auditar(tx, lojaId, usuario.id, "rota_cancelada.decisao", {
+              codigo: p.codigo,
+              opcao,
+              valorPago: p.pagamentoRotaCancelada?.valorPago,
+            });
+            return pedidoParaLoja(p);
+          });
+          return responder(res, 200, { pedido });
+        }
+        if (acao === "gerar-codigo-devolucao" && ehLoja) {
+          return responder(res, 200, {
+            pedido: await naLoja((b) => pedidoParaLoja(dom.gerarCodigoDevolucao(b, id))),
+          });
+        }
+        if (acao === "aprovar-localizacao" && ehLoja) {
+          const pedido = await naLoja(async (b, tx) => {
+            const p = dom.aprovarLocalizacaoErrada(b, id, corpo.aprovar === true, usuario.nome);
+            await db.auditar(tx, lojaId, usuario.id, "localizacao.decisao", {
+              codigo: p.codigo,
+              aprovada: corpo.aprovar === true,
+            });
+            return pedidoParaLoja(p);
+          });
+          return responder(res, 200, { pedido });
+        }
+        if (usuario.perfil === "motoboy" && usuario.motoboyId) {
+          const meuId = usuario.motoboyId;
+          if (acao === "confirmar-entrega") {
+            const codigoCliente = textoValido(corpo.codigoCliente, "código do cliente", { max: 32 });
+            const gps =
+              corpo.gps && typeof corpo.gps === "object"
+                ? {
+                    lat: numeroValido((corpo.gps as Record<string, unknown>).lat, "latitude", { min: -90, max: 90 }),
+                    lng: numeroValido((corpo.gps as Record<string, unknown>).lng, "longitude", { min: -180, max: 180 }),
+                  }
+                : undefined;
+            const valorRecebido =
+              corpo.valorRecebido === undefined || corpo.valorRecebido === null
+                ? undefined
+                : numeroValido(corpo.valorRecebido, "valor recebido", { min: 0, max: 100_000 });
+            const pedido = await naLoja(async (b, tx) => {
+              const p = dom.confirmarEntrega(b, id, meuId, codigoCliente, gps, valorRecebido);
+              await db.auditar(tx, lojaId, usuario.id, "pedido.entregue", {
+                codigo: p.codigo,
+                distanciaM: p.distanciaConfirmacaoM ?? null,
+              });
+              return pedidoParaMotoboy(p);
+            });
+            return responder(res, 200, { pedido });
+          }
+          if (acao === "confirmar-devolucao") {
+            const codigo = textoValido(corpo.codigo, "código de devolução", { max: 16 });
+            return responder(res, 200, {
+              pedido: await naLoja((b) => pedidoParaMotoboy(dom.confirmarDevolucao(b, id, meuId, codigo))),
+            });
+          }
+          if (acao === "localizacao-errada") {
+            const lat = numeroValido(corpo.lat, "latitude", { min: -90, max: 90 });
+            const lng = numeroValido(corpo.lng, "longitude", { min: -180, max: 180 });
+            return responder(res, 200, {
+              pedido: await naLoja((b) => pedidoParaMotoboy(dom.relatarLocalizacaoErrada(b, id, meuId, lat, lng))),
+            });
+          }
+        }
+        return responder(res, 403, { erro: "Ação não permitida para este perfil" });
+      }
+
+      // ---- visão do motoboy (só os dados dele, só da loja dele) ----
+      if (metodo === "GET" && caminho === "/api/meu") {
+        if (usuario.perfil !== "motoboy" || !usuario.motoboyId) {
+          return responder(res, 403, { erro: "Só motoboy" });
+        }
+        const id = usuario.motoboyId;
+        const meu = await naLoja((b) => {
+          db.garantirDiarias(b);
+          const eu = b.motoboys.find((m) => m.id === id);
+          if (!eu) throw new ErroHttp(404, "Motoboy não encontrado");
+          return {
+            loja: { nome: b.loja.nome, lat: b.loja.lat, lng: b.loja.lng },
+            eu: motoboyPublico(eu),
+            pedidos: b.pedidos
+              .filter(
+                (p) =>
+                  p.motoboyId === id &&
+                  (["despachado", "devolucao_pendente"].includes(p.status) ||
+                    p.pagamentoRotaCancelada?.status === "pendente"),
+              )
+              .sort((a, c) => (a.ordemEntrega ?? 99) - (c.ordemEntrega ?? 99))
+              .map(pedidoParaMotoboy),
+            tabela: b.tabelas[b.tabelas.length - 1],
+            lancamentos: b.lancamentos.filter((l) => l.motoboyId === id),
+            saldo: dom.saldoMotoboy(b, id),
+            solicitacoes: b.solicitacoes.filter((s) => s.motoboyId === id),
+            mensagens: b.mensagens.filter((m) => m.motoboyId === id),
+          };
+        });
+        return responder(res, 200, meu);
+      }
+      if (metodo === "POST" && caminho === "/api/meu/reordenar") {
+        if (!usuario.motoboyId) return responder(res, 403, { erro: "Só motoboy" });
+        const ids = listaIdsValida(corpo.pedidoIds, "pedidos");
+        await naLoja((b) => dom.reordenarEntregas(b, usuario.motoboyId!, ids));
+        return responder(res, 200, { ok: true });
+      }
+      if (metodo === "POST" && caminho === "/api/meu/localizacao") {
+        if (!usuario.motoboyId) return responder(res, 403, { erro: "Só motoboy" });
+        const lat = numeroValido(corpo.lat, "latitude", { min: -90, max: 90 });
+        const lng = numeroValido(corpo.lng, "longitude", { min: -180, max: 180 });
+        await naLoja((b) => {
+          const m = b.motoboys.find((x) => x.id === usuario.motoboyId);
+          if (m) m.localizacao = { lat, lng, em: agora() };
+        });
+        return responder(res, 200, { ok: true });
+      }
+
+      // ---- chat ----
+      if (metodo === "POST" && caminho === "/api/chat") {
+        const texto = textoValido(corpo.texto, "mensagem", { max: 500 });
+        const motoboyId = ehLoja ? textoValido(corpo.motoboyId, "motoboy", { max: 64 }) : usuario.motoboyId!;
+        const mensagem = await naLoja((b) => {
+          if (!b.motoboys.some((m) => m.id === motoboyId)) throw new dom.ErroDominio("Motoboy não encontrado");
+          const msg: Banco["mensagens"][number] = {
+            id: novoId(),
+            motoboyId,
+            de: ehLoja ? "loja" : "motoboy",
+            autorNome: usuario.nome,
+            texto,
+            criadoEm: agora(),
+          };
+          b.mensagens.push(msg);
+          return msg;
+        });
+        return responder(res, 201, { mensagem });
+      }
+
+      // ---- faturamento: pagamento e vale ----
+      if (metodo === "POST" && caminho === "/api/financeiro/solicitar") {
+        if (!ehAdmin) return responder(res, 403, { erro: "Só administrador" });
+        const motoboyId = textoValido(corpo.motoboyId, "motoboy", { max: 64 });
+        const tipo = opcaoValida(corpo.tipo, "tipo", ["pagamento", "vale"] as const);
+        const valor = numeroValido(corpo.valor, "valor", { min: 0.01, max: 1_000_000 });
+        const solicitacao = await naLoja(async (b, tx) => {
+          if (!b.motoboys.some((m) => m.id === motoboyId)) throw new dom.ErroDominio("Motoboy não encontrado");
+          const s = dom.solicitarFinanceiro(b, motoboyId, tipo, valor);
+          await db.auditar(tx, lojaId, usuario.id, `financeiro.${tipo}_solicitado`, { motoboyId, valor });
+          return s;
+        });
+        return responder(res, 201, { solicitacao });
+      }
+      const rotaFin = caminho.match(/^\/api\/financeiro\/([^/]+)\/resolver$/);
+      if (metodo === "POST" && rotaFin) {
+        if (!usuario.motoboyId) return responder(res, 403, { erro: "Só o motoboy confirma/aceita" });
+        const resultado = await naLoja(async (b, tx) => {
+          const s = dom.resolverFinanceiro(b, rotaFin[1], usuario.motoboyId!, corpo.aceitar === true, usuario.nome);
+          await db.auditar(tx, lojaId, usuario.id, `financeiro.${s.tipo}_${s.status}`, { valor: s.valor });
+          return { solicitacao: s, saldo: dom.saldoMotoboy(b, usuario.motoboyId!) };
+        });
+        return responder(res, 200, resultado);
+      }
+
+      // ---- administração: exportação e expurgo LGPD ----
+      if (metodo === "POST" && caminho === "/api/admin/exportar") {
+        if (!ehAdmin) return responder(res, 403, { erro: "Só administrador" });
+        confirmarSenhaAdmin();
+        const dados = await naLoja(
+          (b) => ({
+            exportadoEm: agora(),
+            loja: b.loja,
+            motoboys: b.motoboys.map(motoboyPublico),
+            pedidos: b.pedidos.map(pedidoParaLoja),
+            tabelas: b.tabelas,
+            lancamentos: b.lancamentos,
+            solicitacoes: b.solicitacoes,
+          }),
+          false,
+        );
+        return responder(res, 200, dados);
+      }
+      if (metodo === "POST" && caminho === "/api/admin/expurgo") {
+        if (!ehAdmin) return responder(res, 403, { erro: "Só administrador" });
+        const resultado = await db.expurgarDadosAntigos(pool);
+        await db.auditar(pool, lojaId, usuario.id, "lgpd.expurgo", { ...resultado });
+        return responder(res, 200, resultado);
+      }
+
+      // ---- recomeçar demonstração (só ambiente demo) ----
+      if (metodo === "POST" && caminho === "/api/reiniciar") {
+        if (process.env.SEED_DEMO !== "1") return responder(res, 403, { erro: "Só no ambiente de demonstração" });
+        if (!ehAdmin || lojaId !== LOJA_DEMO_ID)
+          return responder(res, 403, { erro: "Só administrador da loja demo" });
+        await db.emTransacao(pool, async (tx) => {
+          await tx.query("DELETE FROM sessoes WHERE loja_id = $1", [lojaId]);
+          // Apaga as coleções antes de regravar o seed (IDs novos).
+          for (const tabela of ["pedidos", "lancamentos", "solicitacoes", "mensagens", "motoboys", "tabelas_valores", "diarias_lancadas"]) {
+            await tx.query(`DELETE FROM ${tabela} WHERE loja_id = $1`, [lojaId]);
+          }
+          await tx.query("DELETE FROM usuarios WHERE loja_id = $1", [lojaId]);
+          await db.salvarLoja(tx, bancoSeed());
+          await db.auditar(tx, lojaId, usuario.id, "demo.reiniciada", {});
+        });
+        return responder(res, 200, { ok: true, aviso: "Demonstração reiniciada; faça login de novo" });
+      }
+
+      return responder(res, 404, { erro: "Rota não encontrada" });
+    } catch (e) {
+      if (e instanceof ErroHttp) {
+        if (e.status === 413) {
+          // Corpo não consumido: fecha a conexão para não contaminar a próxima.
+          res.setHeader("Connection", "close");
+          res.on("finish", () => req.socket?.destroy());
+        }
+        return responder(res, e.status, { erro: e.message });
+      }
+      if (e instanceof ErroValidacao || e instanceof dom.ErroDominio) {
+        return responder(res, 400, { erro: e.message });
+      }
+      // Log sem corpo/headers: nunca registrar senha, token ou dados do cliente.
+      console.error("Erro interno", metodo, caminho, e instanceof Error ? e.message : "");
+      return responder(res, 500, { erro: "Erro interno" });
+    }
+  });
+  return servidor;
+}
+
+async function principal(): Promise<void> {
+  conferirAmbienteProducao();
+  const pool = db.criarPool();
+  await db.migrar(pool);
+  if (await db.semearDemoSePedido(pool)) console.log("Seed de demonstração criado (SEED_DEMO=1)");
+  await db.expurgarDadosAntigos(pool).catch(() => undefined);
+  setInterval(() => void db.expurgarDadosAntigos(pool).catch(() => undefined), 24 * 3600_000).unref();
+  const porta = Number(process.env.PORT ?? 3333);
+  criarServidor({ pool }).listen(porta, () => {
+    console.log(`RotaCerta em http://localhost:${porta} (painel /painel, motoboy /motoboy)`);
+    console.log(`Integração iFood: ${ifoodLigado() ? "LIGADA" : "desligada (modo manual/simulador)"}`);
     if (!existsSync(join(pastaWeb, "painel.html"))) console.warn("Aviso: web/painel.html não encontrado");
   });
 }
 
-export { servidor };
+const ehEntradaPrincipal =
+  process.argv[1] !== undefined &&
+  import.meta.url === new URL(`file://${process.argv[1]}`).href;
+if (process.env.SEM_SERVIDOR !== "1" && ehEntradaPrincipal) {
+  principal().catch((e) => {
+    console.error(e instanceof Error ? e.message : e);
+    process.exit(1);
+  });
+}

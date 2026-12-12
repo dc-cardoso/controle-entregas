@@ -60,6 +60,9 @@
   #login input{width:100%;margin:0 0 10px}
   #login button{width:100%;padding:14px;font-size:16px}
   #loginErro{color:var(--alerta);font-weight:600;min-height:1.2em;margin:10px 0 0}
+  .manter-conectado{display:flex;gap:9px;align-items:flex-start;font-size:13.5px;line-height:1.35;margin:4px 0 14px;cursor:pointer}
+  #login .manter-conectado input{width:auto;margin:2px 0 0;flex:none}
+  .manter-conectado small{display:block;color:var(--suave)}
 
   /* ---- saldo em destaque ---- */
   .saldo-heroi{background:var(--tinta);color:#eef6f2;border-radius:20px;padding:20px;
@@ -291,6 +294,9 @@
   <input id="loginUsuario" placeholder="telefone" autocomplete="username" inputmode="tel">
   <input id="loginSenha" type="password" placeholder="senha" autocomplete="current-password"
     onkeydown="if(event.key==='Enter')entrar()">
+  <label class="manter-conectado"><input type="checkbox" id="manterConectado" checked>
+    <span><b>Manter conectado neste aparelho</b>
+    <small>Você não precisa relogar no uso normal: a sessão só expira após 30 dias sem usar. Desmarque em computador compartilhado.</small></span></label>
   <button class="primario" onclick="entrar()">Entrar</button>
   <p id="loginErro"></p>
 </div>
@@ -349,11 +355,13 @@
     <div id="tabela"></div>
   </section>
   <button class="sec sair" onclick="sair()">Sair</button>
+  <button class="sec sair" onclick="sairTodos()">Sair de todos os aparelhos</button>
 </main>
 <div id="toast" role="status"></div>
 
 <script>
-let token = localStorage.getItem('tokenMotoboy') || '';
+// Sessão em cookie httpOnly (o JS não vê o token — proteção contra XSS).
+let token = ''; // só marca 'logado' nesta aba
 let dados = null, toastTimer = null, abaAtual = 'entregas';
 // Um pedido aberto por vez: a lista fica compacta e os detalhes/ações só
 // aparecem no pedido selecionado pelo motoboy. O estado vive fora do DOM,
@@ -427,20 +435,38 @@ function toast(msg, erro){
   t.className = 'mostra' + (erro ? ' erro' : '');
   clearTimeout(toastTimer); toastTimer = setTimeout(()=>{ t.className=''; }, 4200);
 }
+function aparelhoId(){
+  let id = localStorage.getItem('rotacerta_aparelho_id');
+  if(!id){
+    id = (window.crypto && crypto.randomUUID) ? crypto.randomUUID()
+      : 'aparelho-' + Date.now() + '-' + Math.random().toString(36).slice(2);
+    localStorage.setItem('rotacerta_aparelho_id', id);
+  }
+  return id;
+}
 async function api(caminho, metodo='GET', corpo){
-  const r = await fetch(caminho,{method:metodo,headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},body:corpo?JSON.stringify(corpo):undefined});
+  const r = await fetch(caminho,{method:metodo,headers:{'Content-Type':'application/json','X-RotaCerta':'1'},credentials:'same-origin',body:corpo?JSON.stringify(corpo):undefined});
   const d = await r.json().catch(()=>({}));
+  if(r.status===401 && caminho!=='/api/login'){
+    token=''; localStorage.removeItem('rotacerta_logado');
+    $('login').style.display='block'; $('app').style.display='none';
+  }
   if(!r.ok) throw new Error(d.erro||('HTTP '+r.status));
   return d;
 }
 async function entrar(){
   try{
-    const d = await api('/api/login','POST',{login:$('loginUsuario').value,senha:$('loginSenha').value});
+    const d = await api('/api/login','POST',{login:$('loginUsuario').value,senha:$('loginSenha').value,manterConectado:$('manterConectado').checked,aparelhoId:aparelhoId(),aparelhoNome:'Visão do motoboy'});
     if(d.usuario.perfil!=='motoboy') throw new Error('Use o painel da loja para este login');
-    token = d.token; localStorage.setItem('tokenMotoboy',token); carregar();
+    token = 'cookie'; localStorage.setItem('rotacerta_logado','1'); carregar();
   }catch(e){ $('loginErro').textContent = e.message; }
 }
-function sair(){ token=''; localStorage.removeItem('tokenMotoboy'); location.reload(); }
+async function sair(){ try{ await api('/api/logout','POST',{}); }catch(e){} token=''; localStorage.removeItem('rotacerta_logado'); location.reload(); }
+async function sairTodos(){
+  if(!confirm('Sair de todos os aparelhos? Todas as suas sessões serão encerradas e será preciso entrar de novo.')) return;
+  try{ await api('/api/logout/todos','POST',{}); }catch(e){}
+  token=''; localStorage.removeItem('rotacerta_logado'); location.reload();
+}
 async function carregar(){
   try{ dados = await api('/api/meu'); $('login').style.display='none'; $('app').style.display='block'; render(); }
   catch(e){ if(token) $('loginErro').textContent = e.message; }
@@ -652,7 +678,7 @@ async function resolverFin(id,aceitar){
   await api(`/api/financeiro/${id}/resolver`,'POST',{aceitar}); recarregar();
   toast(aceitar?'Confirmado. Saldo atualizado.':'Solicitação recusada.');
 }
-if(token) carregar();
+if(localStorage.getItem('rotacerta_logado')){ token='cookie'; carregar(); }
 setInterval(()=>{
   if(!token || !dados) return;
   // Digitando código/valor/chat: não atualiza agora (o teclado não some);

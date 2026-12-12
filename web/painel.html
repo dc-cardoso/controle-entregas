@@ -59,6 +59,9 @@
   #login input{width:100%;margin:0 0 10px}
   #login button{width:100%;padding:13px;font-size:16px}
   #loginErro{color:var(--alerta);font-weight:600;min-height:1.2em;margin:10px 0 0}
+  .manter-conectado{display:flex;gap:9px;align-items:flex-start;font-size:13.5px;line-height:1.35;margin:4px 0 14px;cursor:pointer}
+  #login .manter-conectado input{width:auto;margin:2px 0 0;flex:none}
+  .manter-conectado small{display:block;color:var(--suave)}
 
   /* ---- layout ---- */
   main{padding:20px calc(20px + env(safe-area-inset-right,0px)) calc(28px + env(safe-area-inset-bottom,0px)) calc(20px + env(safe-area-inset-left,0px));max-width:980px;margin:0 auto}
@@ -366,6 +369,7 @@
   <span id="lojaInfo">carregando…</span>
   <span class="espaco"></span>
   <button class="btn-topo" onclick="alternarLoja()" id="btnLoja">…</button>
+  <button class="btn-topo" onclick="sairTodos()" title="Encerra suas sessões em todos os aparelhos">Sair de todos</button>
   <button class="btn-topo" onclick="sair()">Sair</button>
 </header>
 
@@ -386,8 +390,24 @@
   <input id="loginUsuario" placeholder="login" autocomplete="username">
   <input id="loginSenha" type="password" placeholder="senha" autocomplete="current-password"
     onkeydown="if(event.key==='Enter')entrar()">
+  <label class="manter-conectado"><input type="checkbox" id="manterConectado" checked>
+    <span><b>Manter conectado neste aparelho</b>
+    <small>Você não precisa relogar no uso normal: a sessão só expira após 30 dias sem usar. Desmarque em computador compartilhado.</small></span></label>
   <button class="primario" onclick="entrar()">Entrar</button>
   <p id="loginErro"></p>
+  <button class="sec" style="width:100%;margin-top:6px" onclick="alternarCadastro()">Primeira vez? Criar minha loja</button>
+  <div id="cadastroLoja" style="display:none;margin-top:14px">
+    <h2>Criar loja</h2>
+    <p class="muted">Cria a loja e o administrador. Senha com 10+ caracteres, letras e números.</p>
+    <input id="cadNomeLoja" placeholder="nome da loja">
+    <input id="cadNomeAdmin" placeholder="seu nome (administrador)">
+    <input id="cadEmail" placeholder="seu e-mail (login)" autocomplete="email">
+    <input id="cadSenha" type="password" placeholder="senha forte" autocomplete="new-password">
+    <input id="cadLat" placeholder="latitude da loja (ex.: -15.8267)" inputmode="decimal">
+    <input id="cadLng" placeholder="longitude da loja (ex.: -48.1139)" inputmode="decimal">
+    <button class="primario" onclick="criarLoja()">Criar loja e entrar</button>
+    <p id="cadastroErro" style="color:var(--alerta);font-weight:600;min-height:1.2em"></p>
+  </div>
 </div>
 
 <main id="app">
@@ -459,6 +479,7 @@
     <h2>Motoboys e escala do dia</h2>
     <p class="desc">Quem está ativo hoje recebe despacho. A diária entra no faturamento uma vez por dia.</p>
     <div id="motoboys"></div>
+    <div id="usuariosAdmin"></div>
     <h3>Cadastrar motoboy</h3>
     <div class="linha-form">
       <input id="mbNome" placeholder="nome completo" style="flex:1">
@@ -522,7 +543,8 @@
 <div id="toast" role="status"></div>
 
 <script>
-let token = localStorage.getItem('token') || '';
+// Sessão em cookie httpOnly (o JS não vê o token — proteção contra XSS).
+let token = ''; // só marca 'logado' nesta aba
 let estado = null, toastTimer = null;
 // Seleção de despacho vive FORA do DOM: o refresh automático (polling de 8s)
 // reconstrói a lista, mas não pode apagar o que o despachante marcou.
@@ -622,19 +644,54 @@ function toast(msg, erro){
   t.className = 'mostra' + (erro ? ' erro' : '');
   clearTimeout(toastTimer); toastTimer = setTimeout(()=>{ t.className=''; }, 4200);
 }
+function aparelhoId(){
+  let id = localStorage.getItem('rotacerta_aparelho_id');
+  if(!id){
+    id = (window.crypto && crypto.randomUUID) ? crypto.randomUUID()
+      : 'aparelho-' + Date.now() + '-' + Math.random().toString(36).slice(2);
+    localStorage.setItem('rotacerta_aparelho_id', id);
+  }
+  return id;
+}
 async function api(caminho, metodo='GET', corpo){
-  const r = await fetch(caminho,{method:metodo,headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},body:corpo?JSON.stringify(corpo):undefined});
+  const r = await fetch(caminho,{method:metodo,headers:{'Content-Type':'application/json','X-RotaCerta':'1'},credentials:'same-origin',body:corpo?JSON.stringify(corpo):undefined});
   const d = await r.json().catch(()=>({}));
+  if(r.status===401 && caminho!=='/api/login'){
+    token=''; localStorage.removeItem('rotacerta_logado');
+    $('login').style.display='block'; $('app').style.display='none';
+  }
   if(!r.ok) throw new Error(d.erro||('HTTP '+r.status));
   return d;
 }
 async function entrar(){
   try{
-    const d = await api('/api/login','POST',{login:$('loginUsuario').value,senha:$('loginSenha').value});
-    token = d.token; localStorage.setItem('token',token); carregar();
+    const d = await api('/api/login','POST',{login:$('loginUsuario').value,senha:$('loginSenha').value,manterConectado:$('manterConectado').checked,aparelhoId:aparelhoId(),aparelhoNome:'Painel da loja'});
+    token = 'cookie'; localStorage.setItem('rotacerta_logado','1'); carregar();
   }catch(e){ $('loginErro').textContent = e.message; }
 }
-function sair(){ token=''; localStorage.removeItem('token'); location.reload(); }
+function alternarCadastro(){
+  const d=$('cadastroLoja');
+  d.style.display = d.style.display==='none' ? 'block' : 'none';
+}
+async function criarLoja(){
+  try{
+    await api('/api/lojas/cadastro','POST',{
+      nomeLoja:$('cadNomeLoja').value, nomeAdmin:$('cadNomeAdmin').value,
+      emailAdmin:$('cadEmail').value, senhaAdmin:$('cadSenha').value,
+      lat:Number(String($('cadLat').value).replace(',','.')),
+      lng:Number(String($('cadLng').value).replace(',','.')),
+    });
+    $('loginUsuario').value=$('cadEmail').value;
+    $('loginSenha').value=$('cadSenha').value;
+    await entrar();
+  }catch(e){ $('cadastroErro').textContent = e.message; }
+}
+async function sair(){ try{ await api('/api/logout','POST',{}); }catch(e){} token=''; localStorage.removeItem('rotacerta_logado'); location.reload(); }
+async function sairTodos(){
+  if(!confirm('Sair de todos os aparelhos? Todas as suas sessões serão encerradas e será preciso entrar de novo.')) return;
+  try{ await api('/api/logout/todos','POST',{}); }catch(e){}
+  token=''; localStorage.removeItem('rotacerta_logado'); location.reload();
+}
 async function carregar(){
   try{ estado = await api('/api/estado'); $('login').style.display='none'; $('app').style.display='block'; render(); }
   catch(e){ if(token) $('loginErro').textContent = e.message; }
@@ -789,6 +846,7 @@ function render(){
         <span class="ponto ${m.ativoHoje?'ativo':''}"></span>
         <span class="nome">${esc(m.nome)}</span>
         <span class="placa">${esc(m.placa)}</span>
+        ${m.desativado?'<span class="status devolucao">Acesso desativado</span>':''}
         <label class="switch"><input type="checkbox" ${m.ativoHoje?'checked':''} onchange="ativar('${m.id}',this.checked)"> ativo hoje</label>
       </div>
       <div class="detalhes">Status <b>${esc(m.status)}</b> · fila ${m.ordemFila} · saldo <b>${brl(saldo)}</b> · CPF ${esc(m.cpf)}</div>
@@ -799,8 +857,29 @@ function render(){
         <button class="btn mini" onclick="salvarDiaria('${m.id}')">Salvar diária</button>
         <span class="nota">Valor individual deste motoboy. A mudança vale para os próximos lançamentos — o extrato já lançado não muda.</span>
       </div>
+      ${estado.eu && estado.eu.perfil==='administrador' ? `<div class="rodape">
+        <button class="sec mini" onclick="encerrarSessoesMotoboy('${m.id}')">Encerrar sessões</button>
+        ${m.desativado
+          ? `<button class="btn mini" onclick="alternarMotoboyAtivo('${m.id}',true)">Reativar acesso</button>`
+          : `<button class="perigo mini" onclick="alternarMotoboyAtivo('${m.id}',false)">Desativar acesso</button>`}
+      </div>` : ''}
     </div>`;
   }).join('') || `<div class="vazio">${ICO.rotaVazia}<b>Nenhum motoboy cadastrado</b><p>Cadastre o primeiro motoboy no formulário abaixo.</p></div>`;
+
+  const ehAdmin = estado.eu && estado.eu.perfil==='administrador';
+  $('usuariosAdmin').innerHTML = ehAdmin && estado.usuarios && estado.usuarios.length ? `
+    <h3>Usuários e sessões</h3>
+    <p class="desc">Quem usa o sistema nesta loja. Encerrar sessões obriga a pessoa a entrar de novo; desativar bloqueia o login e derruba as sessões na hora.</p>
+    ${estado.usuarios.map(u=>`<div class="motoboy"><div class="cab">
+      <span class="nome">${esc(u.nome)}</span><span class="placa">${esc(u.perfil)}</span>
+      ${u.ativo===false?'<span class="status devolucao">Desativado</span>':''}
+      <span class="muted">${esc(u.login)}</span></div>
+      <div class="rodape">
+        <button class="sec mini" onclick="encerrarSessoesUsuario('${u.id}')">Encerrar sessões</button>
+        ${u.id===estado.eu.id ? '<span class="muted">você</span>' : (u.ativo===false
+          ? `<button class="btn mini" onclick="alternarUsuarioAtivo('${u.id}',true)">Reativar acesso</button>`
+          : `<button class="perigo mini" onclick="alternarUsuarioAtivo('${u.id}',false)">Desativar acesso</button>`)}
+      </div></div>`).join('')}` : '';
 
   $('faturamento').innerHTML = estado.motoboys.map(m=>{
     const ls = estado.lancamentos.filter(l=>l.motoboyId===m.id);
@@ -1090,6 +1169,36 @@ async function salvarDiaria(id){
     recarregar(); toast('Diária atualizada — vale para os próximos lançamentos.');
   }catch(e){ toast(e.message,true); }
 }
+async function encerrarSessoesUsuario(id){
+  if(!confirm('Encerrar todas as sessões deste usuário? Ele precisará entrar de novo.')) return;
+  try{ const d=await api(`/api/usuarios/${id}/sessoes/encerrar`,'POST',{}); toast(d.revogadas+' sessão(ões) encerrada(s).'); recarregar(); }
+  catch(e){ toast(e.message,true); }
+}
+async function encerrarSessoesMotoboy(id){
+  if(!confirm('Encerrar todas as sessões deste motoboy? Ele precisará entrar de novo no app.')) return;
+  try{ const d=await api(`/api/motoboys/${id}/sessoes/encerrar`,'POST',{}); toast(d.revogadas+' sessão(ões) encerrada(s).'); recarregar(); }
+  catch(e){ toast(e.message,true); }
+}
+async function alternarUsuarioAtivo(id,ativo){
+  let corpo={};
+  if(!ativo){
+    if(!confirm('Desativar este usuário? O login será bloqueado e as sessões derrubadas na hora.')) return;
+    const senha=prompt('Confirme sua senha de administrador para desativar:');
+    if(senha===null) return; corpo={senhaConfirmacao:senha};
+  }
+  try{ await api(`/api/usuarios/${id}/${ativo?'reativar':'desativar'}`,'POST',corpo); toast(ativo?'Acesso reativado.':'Acesso desativado e sessões encerradas.'); recarregar(); }
+  catch(e){ toast(e.message,true); }
+}
+async function alternarMotoboyAtivo(id,ativo){
+  let corpo={};
+  if(!ativo){
+    if(!confirm('Desativar este motoboy? Ele não entra mais no app, sai da escala e as sessões são derrubadas na hora.')) return;
+    const senha=prompt('Confirme sua senha de administrador para desativar:');
+    if(senha===null) return; corpo={senhaConfirmacao:senha};
+  }
+  try{ await api(`/api/motoboys/${id}/${ativo?'reativar':'desativar'}`,'POST',corpo); toast(ativo?'Motoboy reativado.':'Motoboy desativado e sessões encerradas.'); recarregar(); }
+  catch(e){ toast(e.message,true); }
+}
 async function cadastrarMotoboy(){
   try{
     await api('/api/motoboys','POST',{nome:$('mbNome').value,telefone:$('mbTelefone').value,placa:$('mbPlaca').value,
@@ -1124,7 +1233,7 @@ async function reiniciar(){
   if(!confirm('Apagar tudo e voltar à demonstração?')) return;
   await api('/api/reiniciar','POST',{}); sair();
 }
-if(token) carregar();
+if(localStorage.getItem('rotacerta_logado')){ token='cookie'; carregar(); }
 setInterval(()=>{
   if(!token || !estado) return;
   if(campoEmEdicao()){ refreshPendente = true; return; }

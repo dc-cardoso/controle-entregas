@@ -1,114 +1,153 @@
-# RotaCerta — controle de entregas próprias (protótipo)
-
-Nome do produto: **RotaCerta** — curto, fácil de falar na loja e na rua, e diz exatamente o que o sistema faz: a rota certa para cada motoboy.
+# RotaCerta — controle de entregas próprias (multi-loja)
 
 Aplicação para lojas que vendem pelo iFood com **motoboys próprios**: despacho,
 rota, confirmação de entrega por código + localização, cancelamento com
-devolução e faturamento dos motoboys (diária + taxas, pagamento e vale).
+devolução e decisão de pagamento da rota, e faturamento dos motoboys
+(diária + taxas, pagamento e vale). A confirmação do pedido no iFood continua
+como a loja já faz hoje — o RotaCerta é **só logística**, do despacho em diante.
 
-Especificação completa: [`docs/especificacao-v1.md`](docs/especificacao-v1.md).
-Arquitetura e endpoints: [`docs/arquitetura.md`](docs/arquitetura.md).
-Como conectar o sandbox do iFood: [`docs/ifood-sandbox.md`](docs/ifood-sandbox.md).
+- Especificação: [`docs/especificacao-v1.md`](docs/especificacao-v1.md)
+- Arquitetura e endpoints: [`docs/arquitetura.md`](docs/arquitetura.md)
+- Segurança (linguagem clara): [`docs/seguranca.md`](docs/seguranca.md)
+- Checklist de homologação iFood: [`docs/homologacao-ifood.md`](docs/homologacao-ifood.md)
+- Sandbox do iFood: [`docs/ifood-sandbox.md`](docs/ifood-sandbox.md)
 
-## Estado atual
+## Estado atual (v1.7 — hospedável para teste)
 
-Protótipo em **modo manual + simulador**: a loja lança pedidos (ou gera pelo
-simulador) e todo o fluxo de logística funciona. A camada de integração com a
-API oficial do iFood está implementada em `src/ifood/`, **desligada por
-padrão**, aguardando as credenciais do sandbox (via `.env`, nunca no código).
+- **Banco PostgreSQL real** com migrations versionadas, transações e
+  isolamento **multi-loja** (cada loja só vê os próprios dados; teste
+  automatizado forçando IDs de outra loja).
+- **Segurança reforçada**: senhas scrypt + política + bloqueio de login,
+  sessões longas com renovação silenciosa (ver abaixo), autorização por
+  perfil em todas as rotas, headers de segurança, CORS por lista de origens,
+  validação de entrada, rate limiting, CSRF, campos sensíveis cifrados
+  (AES-256-GCM), auditoria sem dados sensíveis e retenção/exclusão LGPD.
+  Detalhes em `docs/seguranca.md`.
+- Camada iFood (`src/ifood/`) implementada contra a API oficial e
+  **desligada por padrão**; liga com as credenciais do sandbox no ambiente.
+  Webhook com assinatura HMAC pronto.
+- Seed de demonstração **só** com `SEED_DEMO=1` (proibido em produção).
+  Loja real nasce pelo cadastro na tela do painel.
+- APK de teste (projeto irmão `controle-entregas-apk`): demonstração offline
+  ou conectado nesta API pelo card "Servidor de teste" — login digitado,
+  multi-loja transparente para o motoboy.
 
-## Como rodar
+### Sessões: ninguém reloga no uso normal
 
-Requer Node.js 20+.
+"Manter conectado" é o padrão no APK e já vem marcado no painel: a sessão
+só expira após **30 dias sem uso** e cada uso renova o prazo em silêncio
+(token opaco com hash no banco, girando 1x/dia sem pedir senha; reuso de
+token antigo derruba a sessão). Desmarcado: 12h sem uso. Revogação imediata
+ao sair de todos os aparelhos, trocar a senha ou o administrador encerrar
+sessões/desativar a conta (aba Motoboys do painel). Detalhes e justificativa
+em [`docs/seguranca.md`](docs/seguranca.md).
+
+## Rodar local (desenvolvimento)
+
+Requer Node.js 20+ e PostgreSQL local (docker-compose incluído):
 
 ```bash
+docker compose up -d
+cp .env.example .env   # ajuste DATABASE_URL se precisar; SEED_DEMO=1 p/ demo
 npm install
-npm run dev     # ou: npm start
+npm run dev
 ```
 
 - Painel da loja: http://localhost:3333/painel
-- Visão do motoboy (mobile-first, base do futuro APK): http://localhost:3333/motoboy
+- Visão do motoboy: http://localhost:3333/motoboy
 - Saúde da API: http://localhost:3333/api/saude
 
-Porta configurável com `PORT` no ambiente (ver `.env.example`).
+Sem Docker, os testes rodam com PostgreSQL em memória (pg-mem), sem nuvem:
 
-### Logins de demonstração (seed fictício — trocar em uso real)
+```bash
+npm test          # domínio + segurança/multi-loja (integração HTTP real)
+npm run test:ui   # interface (jsdom)
+npm run typecheck
+npm run build     # compila para dist/ (start de produção: npm start)
+```
+
+### Logins de demonstração (só com `SEED_DEMO=1`, dados fictícios)
 
 | Perfil | Login | Senha |
 |---|---|---|
 | Administrador | `admin@loja.demo` | `admin123` |
 | Despachante | `despacho@loja.demo` | `despacho123` |
 | Motoboy Carlos | `61999990001` | `1234` |
-| Motoboy Rafael | `61999990002` | `1234` |
-| Motoboy Diego | `61999990003` | `1234` |
 
-O banco do protótipo é `data/banco.json` (criado com seed de demonstração:
-loja de sushi fictícia, motoboys e pedidos fictícios). O botão
-"Limpar e recomeçar demonstração" no painel volta ao seed.
+## Hospedar para teste (Render + Neon) — passo a passo
 
-## Deploy de teste no Render (sandbox iFood)
+Alvo: **Render** (web service, plano free) + **Neon** (PostgreSQL gratuito).
+Alternativas equivalentes: Railway/Fly.io para a API; Supabase ou o próprio
+Postgres do Render para o banco — o que importa é `DATABASE_URL` válida.
 
-O repositório já traz um `render.yaml` (Blueprint) pronto. Passo a passo:
+### 1. Criar o banco no Neon
 
-1. Crie a conta no [Render](https://render.com) (pode entrar com o GitHub).
-2. **New → Blueprint**, conecte o repositório privado `dc-cardoso/controle-entregas`
-   e autorize o acesso do Render a ele.
-3. O Render lê o `render.yaml` e propõe o serviço web `rotacerta-teste`
-   (Node 20, plano free, health check em `/api/saude`). Aplique.
-4. No serviço criado, em **Environment**, preencha as variáveis da
-   integração iFood com as credenciais do **app de teste** do Portal do
-   Desenvolvedor (sandbox) — só os valores, direto no painel do Render:
-   - `IFOOD_CLIENT_ID`
-   - `IFOOD_CLIENT_SECRET`
-   - `IFOOD_MERCHANT_ID` (loja de teste do sandbox)
-   Sem preencher, o sistema sobe em modo manual/simulador.
-5. Aguarde o deploy e abra a URL pública do serviço:
-   `/painel` (loja), `/motoboy` (motoboy) e `/api/saude` (saúde da API).
-6. No APK de teste, na tela inicial, informe essa URL em
-   **"URL da API hospedada"** para o app conversar com o servidor em vez do
-   modo demonstração offline.
+1. Conta em neon.tech (login com GitHub/Google) + verificação em duas etapas.
+2. **New Project** (nome: `rotacerta`), região mais perto do Brasil
+   (ex.: AWS sa-east-1, se disponível).
+3. Copie a **connection string** (começa com `postgres://` e tem
+   `sslmode=require`). Ela é um segredo: vai direto para o Render, nunca
+   para chat, e-mail ou repositório.
 
-Limitações do ambiente de teste (plano free): o banco é um arquivo JSON
-local em disco efêmero — reinícios e redeploys voltam ao seed de
-demonstração — e o serviço "dorme" após inatividade (a primeira chamada
-pode demorar ~1 minuto). Para produção: banco persistente, senhas com
-bcrypt/argon2 e sessões persistentes.
+### 2. Gerar os segredos do servidor
 
-## Testes
+No seu computador (terminal), gere dois valores aleatórios:
 
 ```bash
-npm test          # fluxo principal: despacho, confirmação, cancelamento/
-                  # devolução, faturamento, tabela, localização errada,
-                  # diária editável, raio/valor digitados validados
-npm run test:ui   # interface (jsdom): seleção, abas, mapa, foco/teclado,
-                  # rota genérica geo:, diária e raio digitáveis
-npm run typecheck
+openssl rand -base64 48   # SESSION_SECRET
+openssl rand -base64 32   # DATA_ENCRYPTION_KEY
 ```
 
-## Estrutura
+Guarde num gerenciador de senhas. Perder a `DATA_ENCRYPTION_KEY` torna os
+campos cifrados (CPF, localizador, códigos) ilegíveis — não troque depois
+que houver dados reais sem plano de migração.
 
-```
-src/
-  server.ts        nossa API (HTTP) + serve o painel e a visão do motoboy
-  dominio.ts       regras de negócio (despacho, confirmação, faturamento…)
-  banco.ts         banco JSON do protótipo + seed de demonstração
-  tipos.ts         tipos TypeScript centrais
-  util.ts          utilidades (distância, CPF mascarado, códigos…)
-  ifood/
-    cliente.ts     integração oficial (OAuth, eventos, despacho, verifyDeliveryCode) — desligada sem credenciais
-    simulador.ts   gerador de pedidos fictícios para testar sem sandbox
-web/
-  painel.html      painel web da loja (fila, despacho, mapa, faturamento, chat)
-  motoboy.html     visão mobile do motoboy (entregas, rota, código, chat, faturamento)
-docs/              especificação, arquitetura, sandbox/homologação
-tests/             testes automatizados do fluxo principal
-```
+### 3. Criar o serviço no Render
 
-## Segurança
+1. Conta em render.com com o **GitHub** (a mesma conta do repositório
+   privado) + verificação em duas etapas.
+2. **New → Blueprint**, conecte o repositório privado
+   `dc-cardoso/controle-entregas` e aplique o `render.yaml`.
+3. Em **Environment**, preencha (colando direto no painel do Render):
+   - `DATABASE_URL` — connection string do Neon;
+   - `SESSION_SECRET` e `DATA_ENCRYPTION_KEY` — gerados no passo 2;
+   - `IFOOD_CLIENT_ID` / `IFOOD_CLIENT_SECRET` — do app de teste no Portal
+     do Desenvolvedor do iFood (**Meus Apps**), para ligar o sandbox;
+   - `IFOOD_WEBHOOK_SECRET` — opcional por enquanto (webhook).
+4. Aguarde o deploy e abra `https://<seu-servico>.onrender.com/api/saude` —
+   deve responder `{"ok":true,...}`. O plano free dorme após inatividade:
+   a primeira chamada pode demorar alguns segundos.
 
-- Nenhuma credencial real neste repositório. Segredos só em `.env`
-  (ignorado pelo git — ver `.gitignore` e `.env.example`).
-- CPF exibido mascarado; código de devolução e localizador do iFood nunca
-  são enviados ao motoboy.
-- Senhas do protótipo usam hash simples e sessões em memória — trocar por
-  bcrypt/argon2 e sessões persistentes antes de produção.
+### 4. Primeiro acesso e primeira loja
+
+1. Abra `https://<seu-servico>.onrender.com/painel`.
+2. **Primeira vez? Criar minha loja** — nome da loja, seu nome, e-mail,
+   senha forte (10+ caracteres, letras e números) e latitude/longitude da
+   loja (pegue no Google Maps: botão direito no ponto → copiar coordenadas).
+3. Você entra como administrador. Cadastre despachante e motoboys (cada
+   motoboy ganha login pelo telefone + senha forte que você define e passa
+   para ele), ajuste a tabela de valores com a loja fechada e abra a loja.
+4. No APK, card **Servidor de teste**: cole a URL do Render e salve. Painel
+   e motoboy passam a usar a API hospedada, com login digitado.
+
+### 5. Sandbox do iFood
+
+Com `IFOOD_CLIENT_ID/SECRET` preenchidos, gere um pedido de teste no Portal
+do Desenvolvedor (menu **Testes**) e valide o fluxo: pedido no painel →
+despacho avisa o iFood → motoboy confirma com o código do cliente →
+confirmação oficial. Detalhes em `docs/ifood-sandbox.md`.
+
+## Backup e exportação
+
+- **Neon**: histórico e restauração pelo painel do Neon (branches/PITR
+  conforme o plano). Teste restaurar ao menos uma vez.
+- **Exportação da loja**: administrador pode baixar os dados da própria
+  loja em `GET /api/admin/exportar` (sem senhas/CPF completo/localizador).
+- **Dump completo** (operador, com a `DATABASE_URL` em mãos):
+  `pg_dump "$DATABASE_URL" > rotacerta-backup.sql` — guarde fora do servidor.
+
+## Variáveis de ambiente
+
+Ver `.env.example`. Obrigatórias em produção (`NODE_ENV=production`, o
+servidor recusa subir sem): `DATABASE_URL`, `SESSION_SECRET` (32+
+caracteres), `DATA_ENCRYPTION_KEY`. `SEED_DEMO=1` é proibido em produção.

@@ -1,0 +1,313 @@
+// Testes de integração: PostgreSQL (pg-mem, sem nuvem) + servidor HTTP real.
+// Cobrem multi-loja, autorização, login/bloqueio, headers, validação e LGPD.
+import { test, before, after } from "node:test";
+import assert from "node:assert/strict";
+import { newDb } from "pg-mem";
+import { createHmac } from "node:crypto";
+import * as db from "../src/db.js";
+import { criarServidor } from "../src/server.js";
+import { hashSenha, verificarSenha, cifrar, decifrar } from "../src/seguranca.js";
+
+process.env.SEED_DEMO = "1";
+process.env.PERMITIR_SIMULADOR = "1";
+process.env.IFOOD_WEBHOOK_SECRET = "segredo-de-teste-webhook";
+
+const memoria = newDb();
+const { Pool } = memoria.adapters.createPg();
+const pool = new Pool() as unknown as db.PoolMinimo;
+const servidor = criarServidor({ pool });
+let base = "";
+
+before(async () => {
+  await db.migrar(pool);
+  await db.semearDemoSePedido(pool);
+  await new Promise<void>((r) => servidor.listen(0, r));
+  const endereco = servidor.address() as { port: number };
+  base = `http://127.0.0.1:${endereco.port}`;
+});
+after(async () => {
+  servidor.close();
+  await pool.end?.();
+});
+
+async function chamar(
+  caminho: string,
+  { metodo = "GET", token, corpo, headers = {} }: {
+    metodo?: string;
+    token?: string;
+    corpo?: unknown;
+    headers?: Record<string, string>;
+  } = {},
+) {
+  const r = await fetch(base + caminho, {
+    method: metodo,
+    headers: {
+      "Content-Type": "application/json",
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      ...headers,
+    },
+    body: corpo === undefined ? undefined : JSON.stringify(corpo),
+  });
+  const dados = await r.json().catch(() => ({}));
+  return { status: r.status, dados, headers: r.headers };
+}
+const login = async (usuario: string, senha: string) =>
+  chamar("/api/login", { metodo: "POST", corpo: { login: usuario, senha } });
+
+test("senha: scrypt com salt, nunca texto puro, verificação correta", async () => {
+  const h1 = hashSenha("senha-forte-123");
+  const h2 = hashSenha("senha-forte-123");
+  assert.match(h1, /^scrypt\$/);
+  assert.notEqual(h1, h2); // salt diferente
+  assert.ok(!h1.includes("senha-forte"));
+  assert.ok(verificarSenha("senha-forte-123", h1));
+  assert.ok(!verificarSenha("errada", h1));
+  const { rows } = await pool.query("SELECT senha_hash FROM usuarios");
+  for (const r of rows) assert.match(r.senha_hash, /^scrypt\$/);
+});
+
+test("campos sensíveis cifrados no banco (CPF/localizador não aparecem)", async () => {
+  const texto = cifrar("12345678901");
+  assert.ok(!texto.includes("12345678901"));
+  assert.equal(decifrar(texto), "12345678901");
+  const motoboys = await pool.query("SELECT cpf_cifrado FROM motoboys");
+  for (const r of motoboys.rows) assert.ok(!String(r.cpf_cifrado).includes("12345678901"));
+  const pedidos = await pool.query("SELECT localizador_cifrado FROM pedidos");
+  for (const r of pedidos.rows) assert.ok(!String(r.localizador_cifrado).includes("LOC"));
+});
+
+test("login emite cookie httpOnly e headers de segurança; sem login = 401", async () => {
+  const sem = await chamar("/api/estado");
+  assert.equal(sem.status, 401);
+  const r = await login("admin@loja.demo", "admin123");
+  assert.equal(r.status, 200);
+  assert.match(r.headers.get("set-cookie") ?? "", /HttpOnly/);
+  assert.match(r.headers.get("set-cookie") ?? "", /SameSite=Strict/);
+  assert.equal(r.headers.get("x-content-type-options"), "nosniff");
+  assert.equal(r.headers.get("x-frame-options"), "DENY");
+  assert.match(r.headers.get("content-security-policy") ?? "", /frame-ancestors 'none'/);
+  // CORS não reflete origem estranha
+  const cors = await chamar("/api/saude", { headers: { Origin: "https://site-malicioso.example" } });
+  assert.equal(cors.headers.get("access-control-allow-origin"), null);
+});
+
+test("multi-loja: loja B não vê nem força IDs da loja A", async () => {
+  const cadastro = await chamar("/api/lojas/cadastro", {
+    metodo: "POST",
+    corpo: {
+      nomeLoja: "Pizzaria B (teste)",
+      nomeAdmin: "Admin B",
+      emailAdmin: "admin@pizzaria-b.example",
+      senhaAdmin: "senha-forte-456",
+      lat: -15.8,
+      lng: -48.1,
+    },
+  });
+  assert.equal(cadastro.status, 201);
+  const loginB = await login("admin@pizzaria-b.example", "senha-forte-456");
+  assert.equal(loginB.status, 200);
+  const tokenB = loginB.dados.token as string;
+
+  const estadoB = await chamar("/api/estado", { token: tokenB });
+  assert.equal(estadoB.dados.loja.nome, "Pizzaria B (teste)");
+  assert.equal(estadoB.dados.pedidos.length, 0);
+  assert.equal(estadoB.dados.motoboys.length, 0);
+
+  // IDs reais da loja demo, forçados com o token da loja B:
+  const loginA = await login("admin@loja.demo", "admin123");
+  const estadoA = await chamar("/api/estado", { token: loginA.dados.token });
+  const pedidoA = estadoA.dados.pedidos[0];
+  const motoboyA = estadoA.dados.motoboys[0];
+  const forcar = await chamar(`/api/pedidos/${pedidoA.id}/cancelar`, { metodo: "POST", token: tokenB, corpo: {} });
+  assert.equal(forcar.status, 400); // não encontrado no estado da loja B
+  const forcarDiaria = await chamar(`/api/motoboys/${motoboyA.id}/diaria`, {
+    metodo: "POST",
+    token: tokenB,
+    corpo: { diaria: 1 },
+  });
+  assert.equal(forcarDiaria.status, 400);
+  const forcarChat = await chamar("/api/chat", {
+    metodo: "POST",
+    token: tokenB,
+    corpo: { motoboyId: motoboyA.id, texto: "oi" },
+  });
+  assert.equal(forcarChat.status, 400);
+  // Pedido da loja A continua intacto
+  const estadoA2 = await chamar("/api/estado", { token: loginA.dados.token });
+  assert.equal(estadoA2.dados.pedidos.find((p: any) => p.id === pedidoA.id).status, pedidoA.status);
+  // Localizador nunca vai para a tela, nem da própria loja
+  assert.ok(!JSON.stringify(estadoA2.dados).includes("localizador"));
+  assert.ok(!JSON.stringify(estadoA2.dados).includes("12345678901")); // CPF completo
+});
+
+test("autorização por perfil: motoboy não acessa painel; despachante não altera valores", async () => {
+  const motoboy = await login("61999990001", "1234");
+  assert.equal((await chamar("/api/estado", { token: motoboy.dados.token })).status, 403);
+  assert.equal(
+    (await chamar("/api/financeiro/solicitar", {
+      metodo: "POST",
+      token: motoboy.dados.token,
+      corpo: { motoboyId: "x", tipo: "vale", valor: 10 },
+    })).status,
+    403,
+  );
+  const despacho = await login("despacho@loja.demo", "despacho123");
+  const tokenD = despacho.dados.token;
+  assert.equal((await chamar("/api/estado", { token: tokenD })).status, 200); // painel sim
+  assert.equal(
+    (await chamar("/api/tabela", { metodo: "POST", token: tokenD, corpo: { faixas: [], regioes: [] } })).status,
+    403,
+  );
+  assert.equal(
+    (await chamar("/api/loja/aberta", { metodo: "POST", token: tokenD, corpo: { aberta: false } })).status,
+    403,
+  );
+  const estado = await chamar("/api/estado", { token: tokenD });
+  const motoboyId = estado.dados.motoboys[0].id;
+  assert.equal(
+    (await chamar(`/api/motoboys/${motoboyId}/diaria`, { metodo: "POST", token: tokenD, corpo: { diaria: 1 } })).status,
+    403,
+  );
+});
+
+test("validação rejeita payload malicioso e payload gigante", async () => {
+  const admin = await login("admin@loja.demo", "admin123");
+  const token = admin.dados.token;
+  const injecao = await chamar("/api/pedidos", {
+    metodo: "POST",
+    token,
+    corpo: {
+      codigo: "9001",
+      cliente: "'; DROP TABLE pedidos; --",
+      lat: "não-é-numero",
+      lng: -48,
+      pagamento: "online",
+    },
+  });
+  assert.equal(injecao.status, 400);
+  const proto = await fetch(base + "/api/chat", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+    body: '{"__proto__":{"poluido":true},"texto":"oi","motoboyId":"x"}',
+  });
+  assert.equal(proto.status, 400);
+  const gigante = await fetch(base + "/api/chat", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+    body: JSON.stringify({ texto: "a".repeat(200_000), motoboyId: "x" }),
+  });
+  assert.equal(gigante.status, 413);
+  // Tabela continua existindo depois da tentativa de injeção
+  assert.equal((await chamar("/api/estado", { token })).status, 200);
+});
+
+test("login: bloqueio após 5 falhas e senha fraca recusada no cadastro", async () => {
+  for (let i = 0; i < 5; i++) {
+    assert.equal((await login("admin@loja.demo", "senha-errada")).status, 401);
+  }
+  const bloqueado = await login("admin@loja.demo", "admin123"); // nem a certa entra
+  assert.equal(bloqueado.status, 429);
+  const fraca = await chamar("/api/lojas/cadastro", {
+    metodo: "POST",
+    corpo: {
+      nomeLoja: "Loja Fraca",
+      nomeAdmin: "Admin",
+      emailAdmin: "fraca@example.com",
+      senhaAdmin: "123",
+      lat: 0,
+      lng: 0,
+    },
+  });
+  assert.equal(fraca.status, 400);
+});
+
+test("webhook iFood: sem assinatura válida é recusado; com HMAC é aceito", async () => {
+  const corpo = JSON.stringify({ code: "CONFIRMED", orderId: "pedido-teste-1" });
+  const semAssinatura = await fetch(base + "/api/ifood/webhook", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: corpo,
+  });
+  assert.equal(semAssinatura.status, 401);
+  const assinatura = createHmac("sha256", "segredo-de-teste-webhook").update(corpo).digest("hex");
+  const comAssinatura = await fetch(base + "/api/ifood/webhook", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "x-ifood-signature": assinatura },
+    body: corpo,
+  });
+  assert.equal(comAssinatura.status, 202);
+});
+
+test("fluxo completo hospedado: despachar e confirmar persiste no PostgreSQL", async () => {
+  // Loja B (admin não bloqueado) cria motoboy, ativa, pedido, despacha.
+  const adminB = await login("admin@pizzaria-b.example", "senha-forte-456");
+  const tokenB = adminB.dados.token;
+  const criado = await chamar("/api/motoboys", {
+    metodo: "POST",
+    token: tokenB,
+    corpo: {
+      nome: "Motoboy B",
+      telefone: "61988887777",
+      placa: "BRA2E19",
+      cpf: "11144477735",
+      diaria: 90,
+      senha: "senha-motoboy-789",
+    },
+  });
+  assert.equal(criado.status, 201);
+  assert.equal(criado.dados.motoboy.cpf, "***.***.777-**");
+  const motoboyId = criado.dados.motoboy.id;
+  await chamar(`/api/motoboys/${motoboyId}/ativo`, { metodo: "POST", token: tokenB, corpo: { ativo: true } });
+  const pedido = await chamar("/api/pedidos", {
+    metodo: "POST",
+    token: tokenB,
+    corpo: {
+      codigo: "2001",
+      cliente: "Cliente B",
+      itensResumo: "1x Pizza",
+      endereco: "Rua B",
+      bairro: "Centro",
+      lat: -15.801,
+      lng: -48.101,
+      pagamento: "dinheiro",
+      trocoPara: 100,
+      valorPedido: 70,
+    },
+  });
+  assert.equal(pedido.status, 201);
+  const despacho = await chamar("/api/despachar", {
+    metodo: "POST",
+    token: tokenB,
+    corpo: { pedidoIds: [pedido.dados.pedido.id], motoboyId },
+  });
+  assert.equal(despacho.status, 200);
+  const motoboy = await login("61988887777", "senha-motoboy-789");
+  const meu = await chamar("/api/meu", { token: motoboy.dados.token });
+  assert.equal(meu.dados.pedidos.length, 1);
+  assert.ok(!JSON.stringify(meu.dados).includes("localizador"));
+  const confirmacao = await chamar(`/api/pedidos/${pedido.dados.pedido.id}/confirmar-entrega`, {
+    metodo: "POST",
+    token: motoboy.dados.token,
+    corpo: { codigoCliente: "4321", gps: { lat: -15.801, lng: -48.101 }, valorRecebido: 70 },
+  });
+  assert.equal(confirmacao.status, 200);
+  const meu2 = await chamar("/api/meu", { token: motoboy.dados.token });
+  assert.ok(meu2.dados.saldo > 90); // diária + taxa
+  // Auditoria registrou sem código do cliente
+  const { rows } = await pool.query("SELECT acao, detalhe FROM auditoria");
+  assert.ok(rows.some((r) => r.acao === "pedido.entregue"));
+  assert.ok(!JSON.stringify(rows).includes("4321"));
+});
+
+test("expurgo LGPD anonimiza pedido antigo e apaga sessão expirada", async () => {
+  await pool.query(
+    "UPDATE pedidos SET criado_em = $1 WHERE codigo = '1001'",
+    [new Date(Date.now() - 200 * 24 * 3600_000).toISOString()],
+  );
+  await pool.query("UPDATE pedidos SET status = 'entregue' WHERE codigo = '1001'");
+  const resultado = await db.expurgarDadosAntigos(pool);
+  assert.ok(resultado.pedidosAnonimizados >= 1);
+  const { rows } = await pool.query("SELECT cliente, endereco FROM pedidos WHERE codigo = '1001'");
+  assert.equal(rows[0].cliente, "(removido)");
+  assert.equal(rows[0].endereco, "");
+});

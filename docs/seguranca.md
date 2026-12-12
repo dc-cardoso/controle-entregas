@@ -1,0 +1,182 @@
+# Segurança do RotaCerta — como os dados são protegidos
+
+Documento em linguagem clara: serve para o Daniel, para as lojas clientes e
+para a homologação do iFood. Descreve o que está implementado no código
+(`src/seguranca.ts`, `src/db.ts`, `src/server.ts`) e o que depende da
+operação (contas Render/Neon, segredos, backups).
+
+## Princípios
+
+1. **Mínimo de dados**: só guardamos o necessário para a logística. Dados do
+   cliente do iFood são usados só para a entrega e anonimizados após o prazo
+   de retenção (LGPD).
+2. **Segredo nunca no código**: senhas, chaves e credenciais do iFood vivem
+   só em variáveis de ambiente do servidor. O repositório não contém nenhum
+   segredo (o `.env` é ignorado pelo git).
+3. **Falhar fechado**: em produção o servidor se recusa a subir sem banco,
+   sem segredos fortes ou com a demonstração ligada.
+4. **Uma loja nunca vê outra**: isolamento multi-loja em todas as tabelas e
+   consultas, com teste automatizado forçando IDs de outra loja.
+
+## Contas e senhas
+
+- Senhas guardadas com **scrypt** (derivação forte recomendada pelo OWASP),
+  salt aleatório por senha. Nem o administrador consegue ver a senha de
+  ninguém — nem no banco.
+- Política de senha nas contas reais: mínimo de 10 caracteres, letras e
+  números. (As senhas fracas da demonstração só existem com `SEED_DEMO=1`,
+  proibido em produção.)
+- **Bloqueio de login**: 5 falhas bloqueiam aquele login+IP por 15 minutos;
+  rate limiting adicional por IP. A resposta não revela se o login existe e
+  o tempo de verificação é constante.
+- Troca de senha exige a senha atual e **derruba as outras sessões**.
+
+## Sessões — ninguém reloga no uso normal
+
+A preocupação era justa: sessão expirando toda hora atrapalha a loja e o
+motoboy. A política é **sessão longa com renovação silenciosa**:
+
+- **"Manter conectado" é o padrão** (no APK do motoboy e já marcado no
+  painel da loja): a sessão só expira após **30 dias SEM uso**. Quem usa
+  todo dia — ou toda semana — **nunca reloga**: cada uso empurra a
+  expiração para 30 dias à frente, automaticamente e sem pedir senha.
+  Só pede login de novo quem ficar um mês inteiro sem abrir o sistema
+  (férias longas, troca de aparelho, celular perdido).
+- Desmarcando "manter conectado" (computador compartilhado, por exemplo):
+  expira após **12 horas sem uso** e o cookie morre ao fechar o navegador.
+- Por que 30 dias? É o equilíbrio entre não atrapalhar quem trabalha e
+  não deixar uma sessão esquecida viva para sempre: um aparelho perdido
+  sem uso perde o acesso sozinho em um mês — e dá para derrubar na hora
+  (abaixo) sem esperar o prazo.
+
+O que continua protegendo, mesmo sem relogar:
+
+- Token opaco aleatório de 32 bytes; no banco fica só o **hash** dele —
+  vazar o banco não entrega sessões válidas.
+- **Rotação silenciosa**: o token gira sozinho **1 vez por dia** (cookie
+  novo na web; header `X-RotaCerta-Novo-Token` no APK, que guarda sem o
+  motoboy perceber). O token anterior só é aceito por **60 segundos**
+  (requisições simultâneas do polling); se alguém reutilizar um token
+  antigo depois disso, o sistema entende como possível roubo e **derruba
+  a sessão inteira na hora** — nem o token atual continua valendo.
+- Web: cookie `HttpOnly` (JavaScript não lê — proteção contra XSS),
+  `SameSite=Strict`, `Secure` em HTTPS. APK: token Bearer guardado no
+  aparelho confiável, junto do identificador do aparelho (com hash).
+- **Revogação imediata no servidor**: sair (logout), **"sair de todos os
+  aparelhos"**, trocar a senha (derruba as outras sessões e gira a atual
+  sem obrigar a relogar), o administrador **encerrar as sessões** de um
+  usuário/motoboy ou **desativar** a conta dele (bloqueia o login, sai da
+  escala e derruba as sessões na hora; reativar devolve o acesso).
+- **Confirmação de senha pontual** só em ação rara e sensível: desativar
+  uma conta e exportar os dados da loja pedem a senha do administrador de
+  novo. O fluxo diário (despachar, decidir pagamento de rota cancelada,
+  alterar tabela/diária) **não** pede senha — já exige perfil de
+  administrador no servidor e fica registrado na auditoria; pedir senha
+  toda hora só criaria fricção e senha anotada em papel.
+- CSRF: requisição que altera dados autenticada por cookie exige header
+  próprio (`X-RotaCerta`), que site malicioso não consegue enviar.
+
+## Autorização (quem pode o quê — conferido no servidor, em toda rota)
+
+| Ação | Administrador | Despachante | Motoboy |
+|---|---|---|---|
+| Painel/estado da loja | ✔ | ✔ | ✖ |
+| Despachar, chat, devolução | ✔ | ✔ | só os dele |
+| Tabela de valores, diária, abrir/fechar loja | ✔ | ✖ | ✖ |
+| Pagamento/vale (solicitar), decisão rota cancelada | ✔ | ✖ | confirmar/aceitar o dele |
+| Criar usuários/motoboys | ✔ | ✖ | ✖ |
+| Encerrar sessões / desativar usuário ou motoboy | ✔ | ✖ | ✖ |
+| Exportar dados (com confirmação de senha), expurgo LGPD | ✔ | ✖ | ✖ |
+
+O motoboy só enxerga os próprios pedidos, extrato e conversas — sempre
+filtrado no servidor, nunca confiando na tela.
+
+## Banco de dados (PostgreSQL)
+
+- Todas as consultas **parametrizadas** (sem concatenar texto do usuário em
+  SQL) — proteção contra SQL injection, com teste automatizado.
+- **Transações** com trava por loja em despacho, confirmação e faturamento:
+  duas operações simultâneas não se atropelam nem duplicam lançamento.
+- Migrations versionadas; índices por loja/status/motoboy.
+- Conexão com TLS e verificação de certificado (Neon/Render).
+- **Criptografia em repouso** (AES-256-GCM) de CPF, localizador do iFood,
+  código do cliente e código de devolução. A chave fica em variável de
+  ambiente, fora do banco: vazar só o banco não revela esses campos.
+- CPF exibido sempre mascarado; localizador e código do cliente **nunca**
+  vão para painel nem para o app do motoboy.
+
+## Rede e navegador
+
+- HTTPS no hospedado (Render) + HSTS; headers de segurança (CSP,
+  anti-clickjacking, nosniff, referrer e permissions policy).
+- **CORS por lista de origens** (APK e painel) — nada de `*`.
+- Limite de tamanho de requisição (64 KB), validação de toda entrada
+  (tipos, faixas, tamanhos, listas fechadas de opções), rate limiting geral.
+- Escape de texto nas telas (XSS) mantido do protótipo.
+
+## Integração iFood
+
+- `client_id`/`client_secret` da aplicação **só no servidor** (variáveis de
+  ambiente); o token OAuth é obtido e guardado só no servidor. Painel e APK
+  nunca veem credencial do iFood.
+- Cada loja guarda apenas o seu `merchantId`.
+- Webhook exige **assinatura HMAC-SHA256** válida; sem segredo configurado,
+  o endpoint fica desligado.
+- O localizador (código que confirma a entrega no iFood) é cifrado no
+  banco, usado só pelo servidor no `verifyDeliveryCode` e nunca exposto.
+- Nada de automação do site de confirmação nem raspagem do Gestor de
+  Pedidos: só API oficial.
+
+## Auditoria e logs
+
+- Trilha de auditoria de ações sensíveis (login, despacho, cancelamento,
+  decisão de pagamento, vale/pagamento, tabela, diária, cadastro, expurgo),
+  com autor e horário — **sem** senha, token, CPF, localizador ou código do
+  cliente no registro.
+- Logs de erro sem corpo da requisição nem headers.
+
+## LGPD: retenção e exclusão
+
+- Pedidos encerrados há mais de **90 dias**: dados do cliente anonimizados
+  (nome, endereço, observações, código e localizador removidos).
+- Mensagens de chat há mais de **180 dias**: apagadas. Sessões expiradas
+  apagadas; sessões revogadas ficam **30 dias** (auditoria e detecção de
+  reuso de token) e depois são apagadas, junto dos registros antigos de
+  falha de login.
+- O expurgo roda na subida, diariamente e sob demanda do administrador.
+- Exportação dos dados da própria loja pelo administrador (sem senhas,
+  sem CPF completo, sem localizador).
+
+## Dependências
+
+- Runtime: **uma única dependência** (`pg`, driver oficial do PostgreSQL).
+  Todo o resto é Node puro — superfície de ataque e de supply-chain mínima.
+- Lockfile versionado; Node LTS (20+).
+- `npm audit`: o registro de pacotes deste ambiente de desenvolvimento
+  bloqueia o endpoint de auditoria; rodar `npm audit` na máquina do Daniel
+  ou no CI antes de cada publicação e tratar qualquer alerta alto/crítico.
+
+## O que depende da operação (Daniel)
+
+- Contas Render e Neon com **senha forte + verificação em duas etapas**.
+- Segredos gerados com aleatoriedade real (comandos no README) e colados
+  direto no painel do Render — nunca em chat, e-mail ou repositório.
+- Backup: o Neon mantém histórico/restauração no plano; além disso,
+  exportação periódica pelo painel e/ou `pg_dump` agendado (README).
+- Revisar quem tem acesso ao repositório privado e às contas de hospedagem.
+- Ao desligar um funcionário/motoboy: no painel, aba Motoboys →
+  **Desativar acesso** (confirma a senha do administrador, bloqueia o
+  login e derruba as sessões na hora). Celular perdido: **Sair de todos
+  os aparelhos** na própria conta, ou o administrador encerra as sessões
+  da pessoa na mesma aba.
+
+## Limites honestos desta versão de teste
+
+- Rate limiting em memória: correto numa instância; com várias instâncias,
+  mover para banco/Redis.
+- Sem 2FA dentro do RotaCerta ainda (planejado antes de produção ampla).
+- Sem recuperação de senha por e-mail ainda: o administrador redefine
+  criando nova senha para o usuário (fluxo a formalizar).
+- Push/GPS em segundo plano do APK ainda não existem; o token do APK fica
+  no armazenamento do app (padrão Capacitor) — migrar para armazenamento
+  seguro do Android antes da loja de aplicativos.

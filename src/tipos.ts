@@ -5,11 +5,15 @@ export type Perfil = "administrador" | "despachante" | "motoboy";
 
 export interface Usuario {
   id: string;
+  lojaId: string; // multi-loja: todo usuário pertence a exatamente uma loja
   nome: string;
   login: string; // e-mail (loja) ou telefone (motoboy)
   senhaHash: string;
   perfil: Perfil;
   motoboyId?: string; // quando perfil = motoboy
+  ativo?: boolean; // false = conta desativada pelo administrador (sessões revogadas)
+  desativadoEm?: string;
+  desativadoPor?: string;
 }
 
 export type StatusMotoboy = "na_loja" | "em_rota" | "retornando" | "pausado" | "offline";
@@ -26,6 +30,9 @@ export interface Motoboy {
   diaria: number; // valor da diária configurado para ele
   diariaAlteradaEm?: string; // última alteração do valor (vale p/ próximos lançamentos)
   diariaAlteradaPor?: string;
+  desativado?: boolean; // desligado da loja (diferente de "não ativo hoje")
+  desativadoEm?: string;
+  desativadoPor?: string;
   localizacao?: { lat: number; lng: number; em: string };
 }
 
@@ -161,12 +168,17 @@ export interface Mensagem {
   criadoEm: string;
 }
 
+// Estado de UMA loja carregado do PostgreSQL (isolamento multi-loja: o
+// servidor só carrega dados da loja do usuário logado; IDs de outra loja
+// simplesmente não existem neste estado).
 export interface Banco {
   loja: {
+    id: string;
     nome: string;
     aberta: boolean;
     lat: number;
     lng: number;
+    ifoodMerchantId?: string; // loja no iFood (por loja; segredos da app ficam no servidor)
   };
   usuarios: Usuario[];
   motoboys: Motoboy[];

@@ -44,7 +44,7 @@ function abrirPainel(html, chamadas) {
         let corpo = {};
         if (caminho === "/api/estado") corpo = window.__estadoPosDespacho || estadoFake();
         if (caminho === "/api/despachar") corpo = { ifoodAvisado: false };
-        return { ok: true, status: 200, json: async () => corpo };
+        return { ok: true, status: 200, headers: { get: () => null }, json: async () => corpo };
       };
       window.scrollTo = () => {};
       window.confirm = () => true;
@@ -62,6 +62,10 @@ for (const [rotulo, caminho] of [
   ok(html.includes("viewport-fit=cover") && html.includes("safe-area-inset-top") && html.includes("safe-area-inset-bottom"),
      "safe-area (topo/rodapé) + viewport-fit=cover");
   ok(!html.includes("unpkg.com") && !html.includes("leaflet"), "sem CDN do Leaflet (mapa offline)");
+  ok(html.includes('id="manterConectado" checked') && html.includes("30 dias sem usar"),
+     "login com 'manter conectado' marcado por padrão (30 dias sem uso)");
+  ok(html.includes("sairTodos()") && html.includes("Sair de todos"),
+     "botão sair de todos os aparelhos no painel");
 
   const chamadas = [];
   const w = abrirPainel(html, chamadas);
@@ -221,13 +225,16 @@ console.log("Motoboy (web + apk):");
 for (const caminho of [join(raiz, "web", "motoboy.html"), join(apkWww, "motoboy.html")]) {
   const html = readFileSync(caminho, "utf8");
   ok(html.includes("safe-area-inset-top") && html.includes("safe-area-inset-bottom"), "safe-area topo/rodapé");
+  ok(html.includes('id="manterConectado" checked') && html.includes("30 dias sem usar"),
+     "motoboy: manter conectado marcado por padrão");
+  ok(html.includes("Sair de todos os aparelhos"), "motoboy: botão sair de todos os aparelhos");
   const navegacoes = []; // cada location.href = 1 tentativa de navegação no jsdom
   const vc = new VirtualConsole();
   vc.on("jsdomError", e => { if (/navigation/i.test(e.message)) navegacoes.push(e.message); });
   const dom = new JSDOM(html, {
     url: "http://localhost/motoboy.html", runScripts: "dangerously", pretendToBeVisual: true,
     virtualConsole: vc,
-    beforeParse(window) { window.scrollTo = () => {}; window.fetch = async () => ({ ok: true, json: async () => ({}) }); },
+    beforeParse(window) { window.scrollTo = () => {}; window.fetch = async () => ({ ok: true, status: 200, headers: { get: () => null }, json: async () => ({}) }); },
   });
   const w = dom.window, d = w.document;
   w.eval(`dados = { eu:{nome:'Carlos',status:'em_rota'}, loja:{nome:'Sushi Demo'}, saldo:87,

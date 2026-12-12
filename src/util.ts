@@ -1,13 +1,10 @@
 // Utilidades pequenas e sem dependências externas.
-import { createHash, randomUUID, randomInt } from "node:crypto";
+import { randomUUID, randomInt } from "node:crypto";
 
 export const novoId = (): string => randomUUID();
 export const agora = (): string => new Date().toISOString();
 export const hoje = (): string => new Date().toISOString().slice(0, 10);
 
-// Hash simples de senha para o PROTÓTIPO. Em produção usar bcrypt/argon2.
-export const hashSenha = (senha: string): string =>
-  createHash("sha256").update(`controle-entregas:${senha}`).digest("hex");
 
 // Código de devolução aleatório de 4 dígitos (a loja passa ao motoboy no retorno).
 export const codigoDevolucao = (): string => String(randomInt(1000, 10000));

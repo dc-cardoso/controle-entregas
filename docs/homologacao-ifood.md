@@ -1,0 +1,75 @@
+# Checklist de segurança e dados — homologação iFood
+
+Para a homologação da categoria **Logística** (módulos Autenticação, Ordem,
+Eventos e Comerciante). Base: `docs/seguranca.md` e `docs/ifood-sandbox.md`.
+
+## Conta e aplicação
+
+- [x] Conta de desenvolvedor **Profissional** com CNPJ vinculado e CNAE
+      6190-6/99 aceito no cadastro do portal (11/12/2026).
+- [ ] Aplicativo completo e funcional no sandbox (fluxo abaixo) antes de
+      pedir homologação.
+- [ ] Cada loja real autoriza o acesso aos próprios pedidos após a
+      homologação; `merchantId` guardado por loja.
+
+## Credenciais e segredos
+
+- [x] `client_id`/`client_secret` só em variáveis de ambiente do servidor;
+      nunca no código, repositório, painel ou APK.
+- [x] Token OAuth obtido e mantido só no servidor, renovado antes de vencer.
+- [x] Segredos de sessão e chave de criptografia fora do banco e do repo;
+      produção recusa subir sem eles.
+- [ ] Rotacionar credenciais se qualquer pessoa com acesso sair do projeto.
+
+## Dados do cliente (LGPD)
+
+- [x] Uso restrito à entrega: nome, endereço, coordenadas, itens,
+      observações e forma de pagamento.
+- [x] Localizador cifrado em repouso, usado só pelo servidor, nunca
+      exibido ao motoboy ou no painel.
+- [x] Código do cliente registrado como prova interna, cifrado, nunca
+      exibido nem logado.
+- [x] Retenção: anonimização de pedidos encerrados após 90 dias; chat
+      apagado após 180 dias; expurgo automático e sob demanda.
+- [x] Isolamento multi-loja testado (loja não acessa dados de outra nem
+      forçando IDs); autorização por perfil em todas as rotas.
+- [ ] Política de privacidade pública e termos antes de lojas reais
+      (texto a aprovar com orientação jurídica).
+- [ ] Canal para pedidos do titular (acesso/exclusão) definido.
+
+## Segurança da aplicação
+
+- [x] Senhas scrypt + política + bloqueio de login + rate limiting.
+- [x] Sessões opacas com hash no banco, cookie httpOnly/SameSite/Secure,
+      renovação silenciosa (30 dias de inatividade com "manter conectado",
+      padrão; 12h sem), rotação diária do token com detecção de reuso,
+      revogação imediata (logout, sair de todos, troca de senha,
+      desativação pelo administrador); proteção CSRF.
+- [x] HTTPS + HSTS, headers de segurança, CORS por lista de origens.
+- [x] Consultas SQL parametrizadas; validação de entrada; limite de
+      payload; escape anti-XSS nas telas.
+- [x] Webhook com assinatura HMAC obrigatória (desligado sem segredo).
+- [x] Auditoria de ações sensíveis sem dados sensíveis; logs limpos.
+- [x] Dependência única de runtime (`pg`), lockfile, Node LTS.
+- [ ] `npm audit` limpo rodado fora deste ambiente (endpoint bloqueado aqui).
+- [ ] 2FA nas contas Render/Neon/GitHub do responsável (operação).
+- [ ] Backup testado: restaurar um backup do Neon/exportação em ambiente
+      separado ao menos uma vez.
+
+## Fluxo funcional para demonstrar no sandbox
+
+1. Pedido de teste gerado no portal cai no painel da loja certa.
+2. Despacho na nossa aplicação avisa o iFood (pronto + dispatch oficiais).
+3. Motoboy confirma com o código do cliente; servidor chama
+   `verifyDeliveryCode` com o localizador.
+4. Cancelamento chega por evento/webhook, vira devolução com código e
+   decisão de pagamento da loja (integral/parcial/nenhum).
+5. Faturamento do motoboy confere com as rotas (diária + taxas).
+
+## O que NÃO fazemos (conformidade)
+
+- Não automatizamos o site de confirmação de entrega própria.
+- Não raspamos o Gestor de Pedidos nem usamos credenciais de terceiros.
+- Não confirmamos o pedido no iFood (a loja confirma como já faz hoje);
+  a aplicação é só de logística, do despacho em diante.
+- A marca do sistema (RotaCerta) não se apresenta como produto do iFood.

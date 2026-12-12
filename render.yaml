@@ -1,31 +1,40 @@
-# RotaCerta — ambiente de teste hospedado no Render (Blueprint).
-# Como usar: no Render, "New > Blueprint", conecte o repositório privado
-# dc-cardoso/controle-entregas e aplique. Detalhes no README, seção
-# "Deploy de teste no Render".
-#
-# Observações honestas do protótipo:
-# - O banco é um arquivo JSON local (data/banco.json). No plano free o disco
-#   é efêmero: reinícios/redeploys voltam ao seed de demonstração. Serve
-#   para testar o fluxo e o sandbox; produção pede banco de verdade.
-# - O plano free "dorme" após inatividade; a primeira chamada pode demorar.
+# RotaCerta — ambiente de teste hospedado (Render + Neon PostgreSQL).
+# No Render: "New > Blueprint", conecte o repositório privado
+# dc-cardoso/controle-entregas e aplique. Passo a passo no README,
+# seção "Hospedar para teste (Render + Neon)".
+# Segredos: preencher SÓ no painel do Render (Environment). Nunca aqui,
+# nunca no código, nunca no chat.
 services:
   - type: web
     name: rotacerta-teste
     runtime: node
     plan: free
-    buildCommand: npm install
+    buildCommand: npm install && npm run build
     startCommand: npm start
     healthCheckPath: /api/saude
     envVars:
-      # A porta é injetada pelo Render na variável PORT (o servidor já lê).
       - key: NODE_VERSION
         value: "20"
-      # Integração iFood (sandbox). Preencher no painel do Render com as
-      # credenciais do app de teste do Portal do Desenvolvedor — NUNCA no
-      # código nem neste arquivo. Vazias = integração desligada (manual).
+      - key: NODE_ENV
+        value: production
+      - key: TRUST_PROXY
+        value: "1"
+      # Banco PostgreSQL (Neon): colar a connection string do Neon.
+      - key: DATABASE_URL
+        sync: false
+      # Segredos gerados pelo Daniel (comandos no README).
+      - key: SESSION_SECRET
+        sync: false
+      - key: DATA_ENCRYPTION_KEY
+        sync: false
+      # Integração iFood (sandbox). Vazias = desligada (modo manual).
       - key: IFOOD_CLIENT_ID
         sync: false
       - key: IFOOD_CLIENT_SECRET
         sync: false
-      - key: IFOOD_MERCHANT_ID
+      - key: IFOOD_WEBHOOK_SECRET
         sync: false
+      # Ambiente de teste: simulador ligado; seed demo DESLIGADO em produção
+      # (a primeira loja nasce pelo cadastro na tela do painel).
+      - key: PERMITIR_SIMULADOR
+        value: "1"

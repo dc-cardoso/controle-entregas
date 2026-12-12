@@ -8,6 +8,8 @@
 └──────────────┘   │                              │   └────────────────┘
                    │  src/ifood/cliente.ts        │
                    │  (desligado sem credenciais) │
+                   │  PostgreSQL multi-loja       │
+                   │  (src/db.ts, transações)     │
                    └──────────────┬───────────────┘
                                   │ API oficial (sandbox/produção)
                                   ▼
@@ -22,13 +24,23 @@ Princípios:
 - A confirmação do pedido no iFood continua como a loja já faz hoje; o
   sistema é só de logística (do pedido confirmado em diante).
 - Regras de negócio isoladas em `src/dominio.ts`, testáveis sem servidor.
-- Banco do protótipo em JSON (`data/banco.json`); produção troca por
-  PostgreSQL/SQLite sem mudar as regras.
+- **PostgreSQL multi-loja** (`src/db.ts`): toda tabela tem `loja_id`, toda
+  consulta filtra pela loja do usuário logado, operações críticas em
+  transação com trava por loja. Migrations versionadas no código.
+- Segurança em `src/seguranca.ts` + `src/server.ts` (ver `docs/seguranca.md`):
+  scrypt, sessões longas com renovação silenciosa e rotação de token,
+  autorização por perfil em toda rota, validação,
+  rate limiting, campos sensíveis cifrados, auditoria e retenção LGPD.
 
 ## Endpoints da nossa API
 
-Autenticação: `POST /api/login` devolve token; enviar
-`Authorization: Bearer <token>` nas demais rotas.
+Autenticação: `POST /api/login` cria sessão longa ("manter conectado" é o
+padrão: expira só após 30 dias sem uso; sem manter, 12h sem uso), com
+renovação silenciosa a cada uso e rotação diária do token (cookie httpOnly
+na web; token Bearer no APK, renovado via header `X-RotaCerta-Novo-Token`).
+Reuso de token antigo após 60s de graça derruba a sessão. `POST /api/logout`
+e `/api/logout/todos` revogam no servidor na hora. Ver `docs/seguranca.md`.
+Cadastro de loja nova: `POST /api/lojas/cadastro` (loja + administrador).
 
 | Método e rota | Perfil | O que faz |
 |---|---|---|
@@ -57,7 +69,21 @@ Autenticação: `POST /api/login` devolve token; enviar
 | `POST /api/chat` | loja/motoboy | mensagem na conversa loja ↔ motoboy |
 | `POST /api/financeiro/solicitar` | admin | pedido de pagamento ou vale |
 | `POST /api/financeiro/:id/resolver` | motoboy | confirma pagamento / aceita vale (ou recusa) |
-| `POST /api/reiniciar` | admin | volta ao seed de demonstração |
+| `POST /api/lojas/cadastro` | público* | cria loja + administrador (*rate-limited; desligável) |
+| `POST /api/logout` | logado | invalida a sessão no servidor |
+| `POST /api/logout/todos` | logado | sair de todos os aparelhos (revoga todas as sessões) |
+| `POST /api/minha-senha` | logado | troca a própria senha, derruba outras sessões e gira a atual |
+| `POST /api/usuarios` | admin | cria despachante/administrador da loja |
+| `GET /api/usuarios` | admin | usuários da loja + sessões ativas (sem tokens) |
+| `POST /api/usuarios/:id/sessoes/encerrar` | admin | encerra as sessões do usuário |
+| `POST /api/usuarios/:id/desativar` / `reativar` | admin | desativa (confirma senha; bloqueia login e revoga) / reativa |
+| `POST /api/motoboys/:id/sessoes/encerrar` | admin | encerra as sessões do motoboy |
+| `POST /api/motoboys/:id/desativar` / `reativar` | admin | desativa (confirma senha; fora da escala) / reativa |
+| `POST /api/motoboys/:id/diaria` | admin | edita a diária do motoboy |
+| `POST /api/admin/exportar` | admin | exporta os dados da própria loja (confirma senha; sem segredos) |
+| `POST /api/admin/expurgo` | admin | retenção LGPD sob demanda |
+| `POST /api/ifood/webhook` | iFood | eventos com assinatura HMAC obrigatória |
+| `POST /api/reiniciar` | admin demo | volta ao seed (só `SEED_DEMO=1`) |
 
 ## Regras resumidas
 
@@ -68,5 +94,7 @@ Autenticação: `POST /api/login` devolve token; enviar
   pagamento são lançamentos; saldo é a soma. Vale pode negativar.
 - Observação do logista e marcação de bebida travam no despacho.
 - Devolução pendente não bloqueia novas rotas.
-- Código de devolução e localizador do iFood nunca vão para o motoboy;
-  CPF sempre mascarado nas telas.
+- Código de devolução só vai para a loja; localizador e código do cliente
+  não vão para tela nenhuma; CPF sempre mascarado e cifrado no banco.
+- Pagamento de rota cancelada só entra no extrato após decisão da loja
+  (integral/parcial/nenhum).

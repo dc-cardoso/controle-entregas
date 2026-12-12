@@ -1,39 +1,53 @@
-// Banco de dados do protótipo: um arquivo JSON em data/banco.json.
-// Simples de inspecionar e apagar. Em produção, trocar por PostgreSQL/SQLite
-// mantendo as funções de domínio (src/dominio.ts) iguais.
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
-import type { Banco } from "./tipos.js";
-import { agora, hashSenha, novoId } from "./util.js";
-
-const pastaRaiz = join(dirname(fileURLToPath(import.meta.url)), "..");
-export const caminhoBanco =
-  process.env.BANCO_PATH ?? join(pastaRaiz, "data", "banco.json");
-
-// Seed de DEMONSTRAÇÃO: loja de sushi fictícia, motoboys e pedidos fictícios.
-// Senhas de demonstração (trocar em uso real):
+// Seed de DEMONSTRAÇÃO (loja de sushi fictícia). Só é criado no banco quando
+// SEED_DEMO=1 — em produção fica desligado e a primeira loja nasce pelo
+// cadastro. A persistência real é PostgreSQL (src/db.ts); este arquivo só
+// monta o estado inicial fictício, também usado pelos testes de domínio.
+//
+// Senhas de demonstração (fracas de propósito, só para testar o fluxo):
 //   admin@loja.demo / admin123   (administrador)
 //   despacho@loja.demo / despacho123 (despachante)
 //   telefone do motoboy / 1234
+import type { Banco } from "./tipos.js";
+import { agora, novoId } from "./util.js";
+import { hashSenha } from "./seguranca.js";
+
+export const LOJA_DEMO_ID = "loja-demo";
+
 export function bancoSeed(): Banco {
   const motoboy1 = novoId();
   const motoboy2 = novoId();
   const motoboy3 = novoId();
   const t = agora();
+  const usuario = (
+    nome: string,
+    login: string,
+    senha: string,
+    perfil: Banco["usuarios"][number]["perfil"],
+    motoboyId?: string,
+  ): Banco["usuarios"][number] => ({
+    id: novoId(),
+    lojaId: LOJA_DEMO_ID,
+    nome,
+    login,
+    senhaHash: hashSenha(senha),
+    perfil,
+    motoboyId,
+    ativo: true,
+  });
   return {
     loja: {
+      id: LOJA_DEMO_ID,
       nome: "Sushi Demo (fictícia)",
       aberta: true,
       lat: -15.8267, // Ceilândia/DF (aprox.) — ponto fictício da loja
       lng: -48.1139,
     },
     usuarios: [
-      { id: novoId(), nome: "Admin Demo", login: "admin@loja.demo", senhaHash: hashSenha("admin123"), perfil: "administrador" },
-      { id: novoId(), nome: "Despacho Demo", login: "despacho@loja.demo", senhaHash: hashSenha("despacho123"), perfil: "despachante" },
-      { id: novoId(), nome: "Carlos Motoboy", login: "61999990001", senhaHash: hashSenha("1234"), perfil: "motoboy", motoboyId: motoboy1 },
-      { id: novoId(), nome: "Rafael Motoboy", login: "61999990002", senhaHash: hashSenha("1234"), perfil: "motoboy", motoboyId: motoboy2 },
-      { id: novoId(), nome: "Diego Motoboy", login: "61999990003", senhaHash: hashSenha("1234"), perfil: "motoboy", motoboyId: motoboy3 },
+      usuario("Admin Demo", "admin@loja.demo", "admin123", "administrador"),
+      usuario("Despacho Demo", "despacho@loja.demo", "despacho123", "despachante"),
+      usuario("Carlos Motoboy", "61999990001", "1234", "motoboy", motoboy1),
+      usuario("Rafael Motoboy", "61999990002", "1234", "motoboy", motoboy2),
+      usuario("Diego Motoboy", "61999990003", "1234", "motoboy", motoboy3),
     ],
     motoboys: [
       { id: motoboy1, nome: "Carlos Motoboy (fictício)", telefone: "61999990001", placa: "ABC1D23", cpf: "12345678901", ativoHoje: true, status: "na_loja", ordemFila: 1, diaria: 80 },
@@ -63,21 +77,7 @@ export function bancoSeed(): Banco {
         observacaoLoja: "", status: "pronto", tentativasCodigo: 0, criadoEm: t,
       },
     ],
-    tabelas: [
-      {
-        versao: 1,
-        criadaEm: t,
-        faixas: [
-          { ateKm: 3, valor: 7 },
-          { ateKm: 6, valor: 10 },
-          { ateKm: 10, valor: 14 },
-          { ateKm: 15, valor: 18 },
-        ],
-        regioes: [
-          { nome: "Águas Claras", lat: -15.842, lng: -48.028, raioKm: 2.5, valor: 15 },
-        ],
-      },
-    ],
+    tabelas: [tabelaPadrao(t)],
     lancamentos: [],
     solicitacoes: [],
     mensagens: [],
@@ -85,45 +85,17 @@ export function bancoSeed(): Banco {
   };
 }
 
-let banco: Banco | null = null;
-
-export function carregarBanco(): Banco {
-  if (banco) return banco;
-  if (existsSync(caminhoBanco)) {
-    banco = JSON.parse(readFileSync(caminhoBanco, "utf8")) as Banco;
-  } else {
-    banco = bancoSeed();
-  }
-  // Diária de quem já está ativo hoje (seed ou banco existente), 1x por dia.
-  const dia = new Date().toISOString().slice(0, 10);
-  for (const m of banco.motoboys) {
-    const chave = `${m.id}:${dia}`;
-    if (m.ativoHoje && !banco.diariasLancadas.includes(chave)) {
-      banco.diariasLancadas.push(chave);
-      banco.lancamentos.push({
-        id: novoId(),
-        motoboyId: m.id,
-        tipo: "diaria",
-        valor: m.diaria,
-        descricao: `Diária ${dia}`,
-        criadoEm: agora(),
-        autor: "sistema",
-      });
-    }
-  }
-  salvarBanco();
-  return banco;
-}
-
-export function salvarBanco(): void {
-  if (!banco) return;
-  mkdirSync(dirname(caminhoBanco), { recursive: true });
-  writeFileSync(caminhoBanco, JSON.stringify(banco, null, 2));
-}
-
-// Limpar e recomeçar (volta ao seed de demonstração).
-export function reiniciarBanco(): Banco {
-  banco = bancoSeed();
-  salvarBanco();
-  return banco;
+// Tabela inicial de uma loja nova (ajustável com a loja fechada).
+export function tabelaPadrao(criadaEm = agora()): Banco["tabelas"][number] {
+  return {
+    versao: 1,
+    criadaEm,
+    faixas: [
+      { ateKm: 3, valor: 7 },
+      { ateKm: 6, valor: 10 },
+      { ateKm: 10, valor: 14 },
+      { ateKm: 15, valor: 18 },
+    ],
+    regioes: [{ nome: "Águas Claras", lat: -15.842, lng: -48.028, raioKm: 2.5, valor: 15 }],
+  };
 }

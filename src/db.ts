@@ -1,0 +1,1080 @@
+// Banco de dados real: PostgreSQL (alvo: Neon gratuito + Render).
+//
+// Desenho multi-loja: TODA tabela de negócio tem loja_id e TODA consulta
+// filtra por ele. O servidor carrega o estado de UMA loja (a do usuário
+// logado) dentro de uma transação com trava na linha da loja, roda as
+// regras de domínio (src/dominio.ts) e grava de volta na mesma transação.
+// IDs de outra loja não existem no estado carregado — forçar ID alheio
+// resulta em "não encontrado", nunca em vazamento.
+//
+// Todas as consultas são parametrizadas ($1, $2...): nenhum valor do usuário
+// é concatenado em SQL. Campos sensíveis (CPF, localizador, código do
+// cliente, código de devolução) são cifrados (AES-256-GCM, src/seguranca.ts).
+import pg from "pg";
+import type { Banco, Usuario } from "./tipos.js";
+import { agora, hoje, novoId } from "./util.js";
+import { cifrar, decifrar, hashToken, novoTokenSessao } from "./seguranca.js";
+import { bancoSeed, LOJA_DEMO_ID, tabelaPadrao } from "./banco.js";
+import { hashSenha } from "./seguranca.js";
+
+export interface Consultavel {
+  query(texto: string, params?: unknown[]): Promise<{ rows: any[] }>;
+}
+export interface PoolMinimo extends Consultavel {
+  connect(): Promise<Consultavel & { release(): void }>;
+  end?(): Promise<void>;
+}
+
+export function criarPool(): PoolMinimo {
+  const url = process.env.DATABASE_URL;
+  if (!url) {
+    throw new Error(
+      "DATABASE_URL não definida. Configure o PostgreSQL (Neon em produção; " +
+        "docker-compose local para desenvolvimento — ver README).",
+    );
+  }
+  const pool = new pg.Pool({
+    connectionString: url,
+    // Neon/Render exigem TLS; verificação completa do certificado.
+    ssl: /localhost|127\.0\.0\.1/.test(url) ? undefined : { rejectUnauthorized: true },
+    max: 10,
+    idleTimeoutMillis: 30_000,
+    connectionTimeoutMillis: 10_000,
+  });
+  return pool as unknown as PoolMinimo;
+}
+
+// ------------------------------------------------------------- migrations
+// Versionadas e idempotentes: cada versão roda uma vez, registrada em
+// schema_migracoes. Nunca editar uma migration já aplicada — criar a próxima.
+export const MIGRACOES: { versao: number; sql: string }[] = [
+  {
+    versao: 1,
+    sql: `
+CREATE TABLE IF NOT EXISTS lojas (
+  id TEXT PRIMARY KEY,
+  nome TEXT NOT NULL,
+  aberta BOOLEAN NOT NULL DEFAULT true,
+  lat DOUBLE PRECISION NOT NULL,
+  lng DOUBLE PRECISION NOT NULL,
+  ifood_merchant_id TEXT,
+  criada_em TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS usuarios (
+  id TEXT PRIMARY KEY,
+  loja_id TEXT NOT NULL REFERENCES lojas(id),
+  nome TEXT NOT NULL,
+  login TEXT NOT NULL UNIQUE,
+  senha_hash TEXT NOT NULL,
+  perfil TEXT NOT NULL CHECK (perfil IN ('administrador','despachante','motoboy')),
+  motoboy_id TEXT,
+  criado_em TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_usuarios_loja ON usuarios(loja_id);
+CREATE TABLE IF NOT EXISTS motoboys (
+  id TEXT PRIMARY KEY,
+  loja_id TEXT NOT NULL REFERENCES lojas(id),
+  nome TEXT NOT NULL,
+  telefone TEXT NOT NULL,
+  placa TEXT NOT NULL DEFAULT '',
+  cpf_cifrado TEXT NOT NULL DEFAULT '',
+  ativo_hoje BOOLEAN NOT NULL DEFAULT false,
+  status TEXT NOT NULL DEFAULT 'offline',
+  ordem_fila INTEGER NOT NULL DEFAULT 0,
+  diaria DOUBLE PRECISION NOT NULL DEFAULT 0,
+  diaria_alterada_em TEXT,
+  diaria_alterada_por TEXT,
+  localizacao JSONB
+);
+CREATE INDEX IF NOT EXISTS idx_motoboys_loja ON motoboys(loja_id);
+CREATE TABLE IF NOT EXISTS pedidos (
+  id TEXT PRIMARY KEY,
+  loja_id TEXT NOT NULL REFERENCES lojas(id),
+  codigo TEXT NOT NULL,
+  localizador_cifrado TEXT NOT NULL DEFAULT '',
+  ifood_order_id TEXT,
+  cliente TEXT NOT NULL,
+  itens_resumo TEXT NOT NULL DEFAULT '',
+  endereco TEXT NOT NULL DEFAULT '',
+  bairro TEXT NOT NULL DEFAULT '',
+  lat DOUBLE PRECISION NOT NULL,
+  lng DOUBLE PRECISION NOT NULL,
+  pagamento TEXT NOT NULL,
+  troco_para DOUBLE PRECISION,
+  valor_pedido DOUBLE PRECISION NOT NULL DEFAULT 0,
+  tem_bebida BOOLEAN NOT NULL DEFAULT false,
+  bebida_sugerida BOOLEAN NOT NULL DEFAULT false,
+  observacao_cliente TEXT NOT NULL DEFAULT '',
+  observacao_loja TEXT NOT NULL DEFAULT '',
+  observacao_loja_autor TEXT,
+  observacao_loja_em TEXT,
+  status TEXT NOT NULL,
+  motoboy_id TEXT,
+  ordem_entrega INTEGER,
+  valor_rota DOUBLE PRECISION,
+  tabela_versao INTEGER,
+  criado_em TEXT NOT NULL,
+  despachado_em TEXT,
+  entregue_em TEXT,
+  codigo_cliente_cifrado TEXT,
+  distancia_confirmacao_m INTEGER,
+  tentativas_codigo INTEGER NOT NULL DEFAULT 0,
+  valor_recebido DOUBLE PRECISION,
+  codigo_devolucao_cifrado TEXT,
+  pagamento_rota_cancelada JSONB,
+  localizacao_errada JSONB,
+  anonimizado_em TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_pedidos_loja_status ON pedidos(loja_id, status);
+CREATE INDEX IF NOT EXISTS idx_pedidos_loja_motoboy ON pedidos(loja_id, motoboy_id);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_pedidos_ifood ON pedidos(loja_id, ifood_order_id) WHERE ifood_order_id IS NOT NULL;
+CREATE TABLE IF NOT EXISTS tabelas_valores (
+  id TEXT PRIMARY KEY,
+  loja_id TEXT NOT NULL REFERENCES lojas(id),
+  versao INTEGER NOT NULL,
+  criada_em TEXT NOT NULL,
+  faixas JSONB NOT NULL,
+  regioes JSONB NOT NULL,
+  UNIQUE (loja_id, versao)
+);
+CREATE TABLE IF NOT EXISTS lancamentos (
+  id TEXT PRIMARY KEY,
+  loja_id TEXT NOT NULL REFERENCES lojas(id),
+  motoboy_id TEXT NOT NULL,
+  tipo TEXT NOT NULL,
+  valor DOUBLE PRECISION NOT NULL,
+  descricao TEXT NOT NULL,
+  pedido_codigo TEXT,
+  criado_em TEXT NOT NULL,
+  autor TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_lancamentos_loja_motoboy ON lancamentos(loja_id, motoboy_id, criado_em);
+CREATE TABLE IF NOT EXISTS solicitacoes (
+  id TEXT PRIMARY KEY,
+  loja_id TEXT NOT NULL REFERENCES lojas(id),
+  motoboy_id TEXT NOT NULL,
+  tipo TEXT NOT NULL,
+  valor DOUBLE PRECISION NOT NULL,
+  status TEXT NOT NULL,
+  criado_em TEXT NOT NULL,
+  resolvido_em TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_solicitacoes_loja ON solicitacoes(loja_id, status);
+CREATE TABLE IF NOT EXISTS mensagens (
+  id TEXT PRIMARY KEY,
+  loja_id TEXT NOT NULL REFERENCES lojas(id),
+  motoboy_id TEXT NOT NULL,
+  de TEXT NOT NULL,
+  autor_nome TEXT NOT NULL,
+  texto TEXT NOT NULL,
+  criado_em TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_mensagens_loja_motoboy ON mensagens(loja_id, motoboy_id, criado_em);
+CREATE TABLE IF NOT EXISTS diarias_lancadas (
+  loja_id TEXT NOT NULL REFERENCES lojas(id),
+  motoboy_id TEXT NOT NULL,
+  dia TEXT NOT NULL,
+  PRIMARY KEY (loja_id, motoboy_id, dia)
+);
+CREATE TABLE IF NOT EXISTS sessoes (
+  token_hash TEXT PRIMARY KEY,
+  usuario_id TEXT NOT NULL REFERENCES usuarios(id),
+  loja_id TEXT NOT NULL REFERENCES lojas(id),
+  criada_em TEXT NOT NULL,
+  expira_em TEXT NOT NULL,
+  ultimo_uso_em TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_sessoes_usuario ON sessoes(usuario_id);
+CREATE TABLE IF NOT EXISTS login_falhas (
+  login TEXT NOT NULL,
+  ip TEXT NOT NULL,
+  tentativas INTEGER NOT NULL DEFAULT 0,
+  bloqueado_ate TEXT,
+  atualizado_em TEXT NOT NULL,
+  PRIMARY KEY (login, ip)
+);
+CREATE TABLE IF NOT EXISTS auditoria (
+  id TEXT PRIMARY KEY,
+  loja_id TEXT,
+  usuario_id TEXT,
+  acao TEXT NOT NULL,
+  detalhe JSONB NOT NULL DEFAULT '{}'::jsonb,
+  criado_em TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_auditoria_loja ON auditoria(loja_id, criado_em);
+`,
+  },
+  {
+    // Sessões longas com renovação silenciosa: família de sessão, rotação
+    // diária do token, detecção de reuso do token anterior, revogação
+    // imediata e conta desativável. Ver docs/seguranca.md ("Sessões").
+    versao: 2,
+    sql: `
+ALTER TABLE usuarios ADD COLUMN IF NOT EXISTS ativo BOOLEAN NOT NULL DEFAULT true;
+ALTER TABLE usuarios ADD COLUMN IF NOT EXISTS desativado_em TEXT;
+ALTER TABLE usuarios ADD COLUMN IF NOT EXISTS desativado_por TEXT;
+ALTER TABLE motoboys ADD COLUMN IF NOT EXISTS desativado BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE motoboys ADD COLUMN IF NOT EXISTS desativado_em TEXT;
+ALTER TABLE motoboys ADD COLUMN IF NOT EXISTS desativado_por TEXT;
+ALTER TABLE sessoes ADD COLUMN IF NOT EXISTS id TEXT;
+ALTER TABLE sessoes ADD COLUMN IF NOT EXISTS familia_id TEXT;
+ALTER TABLE sessoes ADD COLUMN IF NOT EXISTS manter_conectado BOOLEAN NOT NULL DEFAULT true;
+ALTER TABLE sessoes ADD COLUMN IF NOT EXISTS token_emitido_em TEXT;
+ALTER TABLE sessoes ADD COLUMN IF NOT EXISTS token_anterior_hash TEXT;
+ALTER TABLE sessoes ADD COLUMN IF NOT EXISTS anterior_valido_ate TEXT;
+ALTER TABLE sessoes ADD COLUMN IF NOT EXISTS token_anterior2_hash TEXT;
+ALTER TABLE sessoes ADD COLUMN IF NOT EXISTS anterior2_valido_ate TEXT;
+ALTER TABLE sessoes ADD COLUMN IF NOT EXISTS revogada_em TEXT;
+ALTER TABLE sessoes ADD COLUMN IF NOT EXISTS revogacao_motivo TEXT;
+ALTER TABLE sessoes ADD COLUMN IF NOT EXISTS aparelho_id_hash TEXT;
+ALTER TABLE sessoes ADD COLUMN IF NOT EXISTS aparelho_nome TEXT;
+ALTER TABLE sessoes ADD COLUMN IF NOT EXISTS autenticado_em TEXT;
+UPDATE sessoes
+   SET id = COALESCE(id, token_hash),
+       familia_id = COALESCE(familia_id, token_hash),
+       token_emitido_em = COALESCE(token_emitido_em, criada_em),
+       autenticado_em = COALESCE(autenticado_em, criada_em)
+ WHERE id IS NULL OR familia_id IS NULL OR token_emitido_em IS NULL OR autenticado_em IS NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_sessoes_id ON sessoes(id);
+CREATE INDEX IF NOT EXISTS idx_sessoes_familia ON sessoes(familia_id);
+CREATE INDEX IF NOT EXISTS idx_sessoes_anterior ON sessoes(token_anterior_hash);
+CREATE INDEX IF NOT EXISTS idx_sessoes_anterior2 ON sessoes(token_anterior2_hash);
+CREATE INDEX IF NOT EXISTS idx_sessoes_expira ON sessoes(expira_em);
+`,
+  },
+];
+
+export async function migrar(pool: Consultavel): Promise<void> {
+  await pool.query(
+    "CREATE TABLE IF NOT EXISTS schema_migracoes (versao INTEGER PRIMARY KEY, aplicada_em TEXT NOT NULL)",
+  );
+  const { rows } = await pool.query("SELECT versao FROM schema_migracoes");
+  const aplicadas = new Set(rows.map((r) => Number(r.versao)));
+  for (const m of MIGRACOES) {
+    if (aplicadas.has(m.versao)) continue;
+    await pool.query(m.sql);
+    await pool.query("INSERT INTO schema_migracoes (versao, aplicada_em) VALUES ($1, $2)", [
+      m.versao,
+      agora(),
+    ]);
+  }
+}
+
+// ------------------------------------------------------------ transações
+export async function emTransacao<T>(
+  pool: PoolMinimo,
+  fn: (tx: Consultavel) => Promise<T>,
+): Promise<T> {
+  const cliente = await pool.connect();
+  try {
+    await cliente.query("BEGIN");
+    const resultado = await fn(cliente);
+    await cliente.query("COMMIT");
+    return resultado;
+  } catch (e) {
+    try {
+      await cliente.query("ROLLBACK");
+    } catch {
+      /* conexão já quebrada */
+    }
+    throw e;
+  } finally {
+    cliente.release();
+  }
+}
+
+// ------------------------------------------------- estado de uma loja
+const json = (v: unknown): unknown =>
+  typeof v === "string" ? JSON.parse(v) : (v ?? undefined);
+
+export async function carregarLoja(tx: Consultavel, lojaId: string): Promise<Banco | null> {
+  const loja = (await tx.query("SELECT * FROM lojas WHERE id = $1", [lojaId])).rows[0];
+  if (!loja) return null;
+  const [usuarios, motoboys, pedidos, tabelas, lancamentos, solicitacoes, mensagens, diarias] =
+    await Promise.all([
+      tx.query("SELECT * FROM usuarios WHERE loja_id = $1 ORDER BY criado_em", [lojaId]),
+      tx.query("SELECT * FROM motoboys WHERE loja_id = $1 ORDER BY ordem_fila", [lojaId]),
+      tx.query("SELECT * FROM pedidos WHERE loja_id = $1 ORDER BY criado_em", [lojaId]),
+      tx.query("SELECT * FROM tabelas_valores WHERE loja_id = $1 ORDER BY versao", [lojaId]),
+      tx.query("SELECT * FROM lancamentos WHERE loja_id = $1 ORDER BY criado_em", [lojaId]),
+      tx.query("SELECT * FROM solicitacoes WHERE loja_id = $1 ORDER BY criado_em", [lojaId]),
+      tx.query("SELECT * FROM mensagens WHERE loja_id = $1 ORDER BY criado_em", [lojaId]),
+      tx.query("SELECT motoboy_id, dia FROM diarias_lancadas WHERE loja_id = $1", [lojaId]),
+    ]);
+  return {
+    loja: {
+      id: loja.id,
+      nome: loja.nome,
+      aberta: loja.aberta,
+      lat: loja.lat,
+      lng: loja.lng,
+      ifoodMerchantId: loja.ifood_merchant_id ?? undefined,
+    },
+    usuarios: usuarios.rows.map((u) => ({
+      id: u.id,
+      lojaId: u.loja_id,
+      nome: u.nome,
+      login: u.login,
+      senhaHash: u.senha_hash,
+      perfil: u.perfil,
+      motoboyId: u.motoboy_id ?? undefined,
+      ativo: u.ativo !== false,
+      desativadoEm: u.desativado_em ?? undefined,
+      desativadoPor: u.desativado_por ?? undefined,
+    })),
+    motoboys: motoboys.rows.map((m) => ({
+      id: m.id,
+      nome: m.nome,
+      telefone: m.telefone,
+      placa: m.placa,
+      cpf: decifrar(m.cpf_cifrado),
+      ativoHoje: m.ativo_hoje,
+      status: m.status,
+      ordemFila: m.ordem_fila,
+      diaria: m.diaria,
+      diariaAlteradaEm: m.diaria_alterada_em ?? undefined,
+      diariaAlteradaPor: m.diaria_alterada_por ?? undefined,
+      desativado: m.desativado === true,
+      desativadoEm: m.desativado_em ?? undefined,
+      desativadoPor: m.desativado_por ?? undefined,
+      localizacao: json(m.localizacao) as Banco["motoboys"][number]["localizacao"],
+    })),
+    pedidos: pedidos.rows.map((p) => ({
+      id: p.id,
+      codigo: p.codigo,
+      localizador: decifrar(p.localizador_cifrado),
+      ifoodOrderId: p.ifood_order_id ?? undefined,
+      cliente: p.cliente,
+      itensResumo: p.itens_resumo,
+      endereco: p.endereco,
+      bairro: p.bairro,
+      lat: p.lat,
+      lng: p.lng,
+      pagamento: p.pagamento,
+      trocoPara: p.troco_para ?? undefined,
+      valorPedido: p.valor_pedido,
+      temBebida: p.tem_bebida,
+      bebidaSugerida: p.bebida_sugerida,
+      observacaoCliente: p.observacao_cliente,
+      observacaoLoja: p.observacao_loja,
+      observacaoLojaAutor: p.observacao_loja_autor ?? undefined,
+      observacaoLojaEm: p.observacao_loja_em ?? undefined,
+      status: p.status,
+      motoboyId: p.motoboy_id ?? undefined,
+      ordemEntrega: p.ordem_entrega ?? undefined,
+      valorRota: p.valor_rota ?? undefined,
+      tabelaVersao: p.tabela_versao ?? undefined,
+      criadoEm: p.criado_em,
+      despachadoEm: p.despachado_em ?? undefined,
+      entregueEm: p.entregue_em ?? undefined,
+      codigoClienteDigitado: p.codigo_cliente_cifrado
+        ? decifrar(p.codigo_cliente_cifrado)
+        : undefined,
+      distanciaConfirmacaoM: p.distancia_confirmacao_m ?? undefined,
+      tentativasCodigo: p.tentativas_codigo,
+      valorRecebido: p.valor_recebido ?? undefined,
+      codigoDevolucao: p.codigo_devolucao_cifrado
+        ? decifrar(p.codigo_devolucao_cifrado)
+        : undefined,
+      pagamentoRotaCancelada: json(p.pagamento_rota_cancelada) as Banco["pedidos"][number]["pagamentoRotaCancelada"],
+      localizacaoErrada: json(p.localizacao_errada) as Banco["pedidos"][number]["localizacaoErrada"],
+    })),
+    tabelas: tabelas.rows.map((t) => ({
+      versao: t.versao,
+      criadaEm: t.criada_em,
+      faixas: json(t.faixas) as Banco["tabelas"][number]["faixas"],
+      regioes: json(t.regioes) as Banco["tabelas"][number]["regioes"],
+    })),
+    lancamentos: lancamentos.rows.map((l) => ({
+      id: l.id,
+      motoboyId: l.motoboy_id,
+      tipo: l.tipo,
+      valor: l.valor,
+      descricao: l.descricao,
+      pedidoCodigo: l.pedido_codigo ?? undefined,
+      criadoEm: l.criado_em,
+      autor: l.autor,
+    })),
+    solicitacoes: solicitacoes.rows.map((s) => ({
+      id: s.id,
+      motoboyId: s.motoboy_id,
+      tipo: s.tipo,
+      valor: s.valor,
+      status: s.status,
+      criadoEm: s.criado_em,
+      resolvidoEm: s.resolvido_em ?? undefined,
+    })),
+    mensagens: mensagens.rows.map((m) => ({
+      id: m.id,
+      motoboyId: m.motoboy_id,
+      de: m.de,
+      autorNome: m.autor_nome,
+      texto: m.texto,
+      criadoEm: m.criado_em,
+    })),
+    diariasLancadas: diarias.rows.map((d) => `${d.motoboy_id}:${d.dia}`),
+  };
+}
+
+// Grava o estado da loja de volta, sempre filtrando por loja_id. Usuários são
+// upsert (nunca apagados aqui, para não derrubar sessões); as coleções de
+// negócio são regravadas dentro da transação — atômico com a operação.
+export async function salvarLoja(tx: Consultavel, b: Banco): Promise<void> {
+  const lojaId = b.loja.id;
+  await tx.query(
+    `INSERT INTO lojas (id, nome, aberta, lat, lng, ifood_merchant_id, criada_em)
+     VALUES ($1,$2,$3,$4,$5,$6,$7)
+     ON CONFLICT (id) DO UPDATE SET nome=$2, aberta=$3, lat=$4, lng=$5, ifood_merchant_id=$6`,
+    [lojaId, b.loja.nome, b.loja.aberta, b.loja.lat, b.loja.lng, b.loja.ifoodMerchantId ?? null, agora()],
+  );
+  for (const u of b.usuarios) {
+    await tx.query(
+      `INSERT INTO usuarios (id, loja_id, nome, login, senha_hash, perfil, motoboy_id, criado_em,
+                             ativo, desativado_em, desativado_por)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
+       ON CONFLICT (id) DO UPDATE SET nome=$3, senha_hash=$5, perfil=$6, motoboy_id=$7,
+         ativo=$9, desativado_em=$10, desativado_por=$11`,
+      [
+        u.id, lojaId, u.nome, u.login, u.senhaHash, u.perfil, u.motoboyId ?? null, agora(),
+        u.ativo !== false, u.desativadoEm ?? null, u.desativadoPor ?? null,
+      ],
+    );
+  }
+  const regravar = async (tabela: string) =>
+    tx.query(`DELETE FROM ${tabela} WHERE loja_id = $1`, [lojaId]);
+  await regravar("motoboys");
+  for (const m of b.motoboys) {
+    await tx.query(
+      `INSERT INTO motoboys (id, loja_id, nome, telefone, placa, cpf_cifrado, ativo_hoje, status,
+        ordem_fila, diaria, diaria_alterada_em, diaria_alterada_por, localizacao,
+        desativado, desativado_em, desativado_por)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)`,
+      [
+        m.id, lojaId, m.nome, m.telefone, m.placa, cifrar(m.cpf), m.ativoHoje, m.status,
+        m.ordemFila, m.diaria, m.diariaAlteradaEm ?? null, m.diariaAlteradaPor ?? null,
+        m.localizacao ? JSON.stringify(m.localizacao) : null,
+        m.desativado === true, m.desativadoEm ?? null, m.desativadoPor ?? null,
+      ],
+    );
+  }
+  await regravar("pedidos");
+  for (const p of b.pedidos) {
+    await tx.query(
+      `INSERT INTO pedidos (id, loja_id, codigo, localizador_cifrado, ifood_order_id, cliente,
+        itens_resumo, endereco, bairro, lat, lng, pagamento, troco_para, valor_pedido, tem_bebida,
+        bebida_sugerida, observacao_cliente, observacao_loja, observacao_loja_autor, observacao_loja_em,
+        status, motoboy_id, ordem_entrega, valor_rota, tabela_versao, criado_em, despachado_em,
+        entregue_em, codigo_cliente_cifrado, distancia_confirmacao_m, tentativas_codigo,
+        valor_recebido, codigo_devolucao_cifrado, pagamento_rota_cancelada, localizacao_errada)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,
+               $24,$25,$26,$27,$28,$29,$30,$31,$32,$33,$34,$35)`,
+      [
+        p.id, lojaId, p.codigo, cifrar(p.localizador), p.ifoodOrderId ?? null, p.cliente,
+        p.itensResumo, p.endereco, p.bairro, p.lat, p.lng, p.pagamento, p.trocoPara ?? null,
+        p.valorPedido, p.temBebida, p.bebidaSugerida, p.observacaoCliente, p.observacaoLoja,
+        p.observacaoLojaAutor ?? null, p.observacaoLojaEm ?? null, p.status, p.motoboyId ?? null,
+        p.ordemEntrega ?? null, p.valorRota ?? null, p.tabelaVersao ?? null, p.criadoEm,
+        p.despachadoEm ?? null, p.entregueEm ?? null,
+        p.codigoClienteDigitado ? cifrar(p.codigoClienteDigitado) : null,
+        p.distanciaConfirmacaoM ?? null, p.tentativasCodigo, p.valorRecebido ?? null,
+        p.codigoDevolucao ? cifrar(p.codigoDevolucao) : null,
+        p.pagamentoRotaCancelada ? JSON.stringify(p.pagamentoRotaCancelada) : null,
+        p.localizacaoErrada ? JSON.stringify(p.localizacaoErrada) : null,
+      ],
+    );
+  }
+  await regravar("tabelas_valores");
+  for (const t of b.tabelas) {
+    await tx.query(
+      "INSERT INTO tabelas_valores (id, loja_id, versao, criada_em, faixas, regioes) VALUES ($1,$2,$3,$4,$5,$6)",
+      [novoId(), lojaId, t.versao, t.criadaEm, JSON.stringify(t.faixas), JSON.stringify(t.regioes)],
+    );
+  }
+  await regravar("lancamentos");
+  for (const l of b.lancamentos) {
+    await tx.query(
+      `INSERT INTO lancamentos (id, loja_id, motoboy_id, tipo, valor, descricao, pedido_codigo, criado_em, autor)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+      [l.id, lojaId, l.motoboyId, l.tipo, l.valor, l.descricao, l.pedidoCodigo ?? null, l.criadoEm, l.autor],
+    );
+  }
+  await regravar("solicitacoes");
+  for (const s of b.solicitacoes) {
+    await tx.query(
+      `INSERT INTO solicitacoes (id, loja_id, motoboy_id, tipo, valor, status, criado_em, resolvido_em)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
+      [s.id, lojaId, s.motoboyId, s.tipo, s.valor, s.status, s.criadoEm, s.resolvidoEm ?? null],
+    );
+  }
+  await regravar("mensagens");
+  for (const m of b.mensagens) {
+    await tx.query(
+      `INSERT INTO mensagens (id, loja_id, motoboy_id, de, autor_nome, texto, criado_em)
+       VALUES ($1,$2,$3,$4,$5,$6,$7)`,
+      [m.id, lojaId, m.motoboyId, m.de, m.autorNome, m.texto, m.criadoEm],
+    );
+  }
+  await regravar("diarias_lancadas");
+  for (const chave of b.diariasLancadas) {
+    const [motoboyId, dia] = chave.split(":");
+    await tx.query(
+      "INSERT INTO diarias_lancadas (loja_id, motoboy_id, dia) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING",
+      [lojaId, motoboyId, dia],
+    );
+  }
+}
+
+// Executa uma operação no estado da loja com trava + transação: duas
+// requisições simultâneas da mesma loja não se atropelam (despacho,
+// confirmação e faturamento ficam consistentes).
+export async function comLoja<T>(
+  pool: PoolMinimo,
+  lojaId: string,
+  fn: (b: Banco, tx: Consultavel) => Promise<T> | T,
+  { gravar = true }: { gravar?: boolean } = {},
+): Promise<T> {
+  return emTransacao(pool, async (tx) => {
+    await tx.query("SELECT id FROM lojas WHERE id = $1 FOR UPDATE", [lojaId]);
+    const b = await carregarLoja(tx, lojaId);
+    if (!b) throw new Error("Loja não encontrada");
+    const resultado = await fn(b, tx);
+    if (gravar) await salvarLoja(tx, b);
+    return resultado;
+  });
+}
+
+// Diária de quem está ativo hoje, 1x por dia (mesma regra do protótipo).
+export function garantirDiarias(b: Banco): boolean {
+  const dia = hoje();
+  let mudou = false;
+  for (const m of b.motoboys) {
+    const chave = `${m.id}:${dia}`;
+    if (m.ativoHoje && !m.desativado && !b.diariasLancadas.includes(chave)) {
+      b.diariasLancadas.push(chave);
+      b.lancamentos.push({
+        id: novoId(),
+        motoboyId: m.id,
+        tipo: "diaria",
+        valor: m.diaria,
+        descricao: `Diária ${dia}`,
+        criadoEm: agora(),
+        autor: "sistema",
+      });
+      mudou = true;
+    }
+  }
+  return mudou;
+}
+
+// ------------------------------------------------------- usuários/sessões
+export async function buscarUsuarioPorLogin(
+  pool: Consultavel,
+  login: string,
+): Promise<Usuario | null> {
+  const { rows } = await pool.query("SELECT * FROM usuarios WHERE login = $1", [login]);
+  const u = rows[0];
+  if (!u) return null;
+  return {
+    id: u.id,
+    lojaId: u.loja_id,
+    nome: u.nome,
+    login: u.login,
+    senhaHash: u.senha_hash,
+    perfil: u.perfil,
+    motoboyId: u.motoboy_id ?? undefined,
+    ativo: u.ativo !== false,
+    desativadoEm: u.desativado_em ?? undefined,
+    desativadoPor: u.desativado_por ?? undefined,
+  };
+}
+
+// ------------------------------------------------- política de sessões
+// Objetivo (pedido do Daniel): ninguém reloga no uso normal. A sessão só
+// expira após um longo período SEM uso; usando o sistema, ela se renova
+// sozinha (sliding expiration) e o token gira silenciosamente 1x/dia.
+//   - "Manter conectado" (padrão no APK e marcado no painel): expira só
+//     após 30 dias de inatividade. Usando todo dia/semana, nunca reloga.
+//   - Sem "manter conectado": cookie só da sessão do navegador e expiração
+//     após 12h de inatividade (computador compartilhado).
+// Segurança mantida: token opaco com hash no banco, rotação diária com
+// detecção de reuso do token anterior, revogação imediata (logout, sair de
+// todos os aparelhos, troca de senha, desativação pelo administrador).
+export const POLITICA_SESSAO = {
+  inatividadeManterConectadoMs: 30 * 24 * 3600_000,
+  inatividadeSemManterMs: 12 * 3600_000,
+  rotacaoTokenMs: 24 * 3600_000,
+  // Janela curta em que o token anterior ainda é aceito: cobre requisições
+  // simultâneas (polling + ação) e resposta de rotação perdida. Depois
+  // dela, apresentar o token antigo = reuso suspeito e a família inteira
+  // da sessão é revogada na hora.
+  gracaTokenAnteriorMs: 60_000,
+  // ultimo_uso/expira só são regravados a cada 5 min (polling é de 8s).
+  atualizarUsoMs: 5 * 60_000,
+} as const;
+
+export interface OpcoesNovaSessao {
+  manterConectado?: boolean;
+  aparelhoId?: string; // identificador estável do aparelho (guardado com hash)
+  aparelhoNome?: string; // ex.: "APK do motoboy", "Painel da loja"
+}
+
+export interface SessaoCriada {
+  sessaoId: string;
+  familiaId: string;
+  manterConectado: boolean;
+  expiraEm: string;
+}
+
+export interface SessaoAutenticada {
+  usuario: Usuario;
+  sessaoId: string;
+  familiaId: string;
+  manterConectado: boolean;
+  expiraEm: string;
+  ultimoUsoEm: string;
+  autenticadoEm: string; // último login com senha nesta sessão
+  novoToken?: string; // presente quando houve rotação silenciosa
+}
+
+const prazoInatividade = (manterConectado: boolean): number =>
+  manterConectado
+    ? POLITICA_SESSAO.inatividadeManterConectadoMs
+    : POLITICA_SESSAO.inatividadeSemManterMs;
+
+const iso = (ms: number): string => new Date(ms).toISOString();
+export async function criarSessao(
+  pool: Consultavel,
+  token: string,
+  usuario: Usuario,
+  opcoes: OpcoesNovaSessao = {},
+): Promise<SessaoCriada> {
+  const manterConectado = opcoes.manterConectado !== false;
+  const agoraMs = Date.now();
+  const expiraEm = iso(agoraMs + prazoInatividade(manterConectado));
+  const sessaoId = novoId();
+  await pool.query(
+    `INSERT INTO sessoes (token_hash, usuario_id, loja_id, criada_em, expira_em, ultimo_uso_em,
+       id, familia_id, manter_conectado, token_emitido_em, autenticado_em,
+       aparelho_id_hash, aparelho_nome)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
+    [
+      hashToken(token), usuario.id, usuario.lojaId, iso(agoraMs), expiraEm, iso(agoraMs),
+      sessaoId, sessaoId, manterConectado, iso(agoraMs), iso(agoraMs),
+      opcoes.aparelhoId ? hashToken(opcoes.aparelhoId) : null,
+      opcoes.aparelhoNome?.slice(0, 80) || null,
+    ],
+  );
+  return { sessaoId, familiaId: sessaoId, manterConectado, expiraEm };
+}
+
+interface LinhaSessao {
+  sessao_id: string;
+  familia_id: string;
+  manter_conectado: boolean;
+  expira_em: string;
+  ultimo_uso_em: string;
+  token_emitido_em: string;
+  autenticado_em: string;
+  revogada_em: string | null;
+  token_hash: string;
+  token_anterior_hash: string | null;
+  anterior_valido_ate: string | null;
+  token_anterior2_hash: string | null;
+  anterior2_valido_ate: string | null;
+  usuario_id: string;
+  loja_id: string;
+  nome: string;
+  login: string;
+  senha_hash: string;
+  perfil: Usuario["perfil"];
+  motoboy_id: string | null;
+  ativo: boolean;
+  desativado_em: string | null;
+  desativado_por: string | null;
+}
+
+const usuarioDaLinha = (r: LinhaSessao): Usuario => ({
+  id: r.usuario_id,
+  lojaId: r.loja_id,
+  nome: r.nome,
+  login: r.login,
+  senhaHash: r.senha_hash,
+  perfil: r.perfil,
+  motoboyId: r.motoboy_id ?? undefined,
+  ativo: r.ativo !== false,
+  desativadoEm: r.desativado_em ?? undefined,
+  desativadoPor: r.desativado_por ?? undefined,
+});
+
+// Autentica e, de quebra, renova: desliza a expiração por inatividade e
+// gira o token 1x/dia (devolvendo o novo para o cliente guardar). Token
+// anterior só vale na janela de graça; depois dela, reuso derruba a sessão.
+export async function autenticarSessao(
+  pool: PoolMinimo,
+  token: string,
+  agoraMs: number = Date.now(),
+  opcoes: { forcarRotacaoSemGraca?: boolean } = {},
+): Promise<SessaoAutenticada | null> {
+  if (!token) return null;
+  const hash = hashToken(token);
+  return emTransacao(pool, async (tx) => {
+    const { rows } = await tx.query(
+      `SELECT s.id AS sessao_id, s.familia_id, s.manter_conectado, s.expira_em,
+              s.ultimo_uso_em, s.token_emitido_em, s.autenticado_em, s.revogada_em,
+              s.token_hash, s.token_anterior_hash, s.anterior_valido_ate,
+              s.token_anterior2_hash, s.anterior2_valido_ate,
+              u.id AS usuario_id, u.loja_id, u.nome, u.login, u.senha_hash,
+              u.perfil, u.motoboy_id, u.ativo, u.desativado_em, u.desativado_por
+         FROM sessoes s JOIN usuarios u ON u.id = s.usuario_id
+        WHERE s.token_hash = $1 OR s.token_anterior_hash = $1 OR s.token_anterior2_hash = $1
+        FOR UPDATE`,
+      [hash],
+    );
+    const r = rows[0] as LinhaSessao | undefined;
+    if (!r || r.revogada_em) return null;
+
+    const revogar = async (motivo: string) => {
+      await tx.query(
+        "UPDATE sessoes SET revogada_em = $2, revogacao_motivo = $3 WHERE id = $1 AND revogada_em IS NULL",
+        [r.sessao_id, iso(agoraMs), motivo],
+      );
+    };
+
+    if (r.ativo === false) {
+      await revogar("usuario_desativado");
+      return null;
+    }
+    if (Date.parse(r.expira_em) <= agoraMs) {
+      await revogar("expirada_inatividade");
+      return null;
+    }
+
+    const ehAtual = r.token_hash === hash;
+    const ehAnterior = !ehAtual && r.token_anterior_hash === hash;
+    const ehAnterior2 = !ehAtual && !ehAnterior && r.token_anterior2_hash === hash;
+    const gracaAte = ehAnterior
+      ? r.anterior_valido_ate
+      : ehAnterior2
+        ? r.anterior2_valido_ate
+        : null;
+    if (!ehAtual && !gracaAte) {
+      // Token invalidado de propósito (troca de senha): só recusa, sem
+      // derrubar a sessão nova de quem acabou de provar a senha.
+      return null;
+    }
+    if (!ehAtual && Date.parse(gracaAte!) <= agoraMs) {
+      // Token antigo reutilizado fora da janela de graça: possível roubo.
+      // Derruba a família inteira — nem o token atual continua valendo.
+      await revogar("reuso_token_anterior");
+      await auditar(tx, r.loja_id, r.usuario_id, "sessao.reuso_token", {
+        familiaId: r.familia_id,
+      });
+      return null;
+    }
+
+    const manterConectado = r.manter_conectado !== false;
+    const expiraEm = iso(agoraMs + prazoInatividade(manterConectado));
+    const emitidoMs = Date.parse(r.token_emitido_em || r.ultimo_uso_em);
+    const deveRotacionar =
+      opcoes.forcarRotacaoSemGraca === true ||
+      !ehAtual || // cliente ficou com token anterior: entrega um novo
+      agoraMs - emitidoMs >= POLITICA_SESSAO.rotacaoTokenMs;
+
+    let novoToken: string | undefined;
+    if (deveRotacionar) {
+      novoToken = novoTokenSessao();
+      // Troca de senha: graça nula = token antigo morre na hora (recusado,
+      // sem derrubar a sessão nova). Rotação normal: graça de 60s.
+      const graca = opcoes.forcarRotacaoSemGraca
+        ? null
+        : iso(agoraMs + POLITICA_SESSAO.gracaTokenAnteriorMs);
+      const gracaAnterior2 = opcoes.forcarRotacaoSemGraca
+        ? null
+        : r.anterior_valido_ate;
+      await tx.query(
+        `UPDATE sessoes
+            SET token_anterior2_hash = token_anterior_hash,
+                anterior2_valido_ate = $6,
+                token_anterior_hash = token_hash,
+                anterior_valido_ate = $2,
+                token_hash = $3,
+                token_emitido_em = $4,
+                ultimo_uso_em = $4,
+                expira_em = $5
+          WHERE id = $1`,
+        [r.sessao_id, graca, hashToken(novoToken), iso(agoraMs), expiraEm, gracaAnterior2],
+      );
+    } else if (agoraMs - Date.parse(r.ultimo_uso_em) >= POLITICA_SESSAO.atualizarUsoMs) {
+      // Sliding expiration: usar empurra a expiração para frente.
+      await tx.query(
+        "UPDATE sessoes SET ultimo_uso_em = $2, expira_em = $3 WHERE id = $1",
+        [r.sessao_id, iso(agoraMs), expiraEm],
+      );
+    }
+
+    return {
+      usuario: usuarioDaLinha(r),
+      sessaoId: r.sessao_id,
+      familiaId: r.familia_id,
+      manterConectado,
+      expiraEm,
+      ultimoUsoEm: iso(agoraMs),
+      autenticadoEm: r.autenticado_em,
+      novoToken,
+    };
+  });
+}
+
+export async function usuarioDaSessao(
+  pool: PoolMinimo,
+  token: string,
+): Promise<Usuario | null> {
+  return (await autenticarSessao(pool, token))?.usuario ?? null;
+}
+
+// Revogação é imediata e registrada (a linha fica para auditoria/reuso;
+// o expurgo apaga depois do prazo de retenção).
+export async function revogarSessaoPorToken(
+  pool: Consultavel,
+  token: string,
+  motivo = "logout",
+): Promise<number> {
+  if (!token) return 0;
+  const hash = hashToken(token);
+  const { rows } = await pool.query(
+    `UPDATE sessoes SET revogada_em = $2, revogacao_motivo = $3
+      WHERE revogada_em IS NULL
+        AND (token_hash = $1 OR token_anterior_hash = $1 OR token_anterior2_hash = $1)
+      RETURNING id`,
+    [hash, agora(), motivo],
+  );
+  return rows.length;
+}
+
+export async function revogarSessoesDoUsuario(
+  pool: Consultavel,
+  usuarioId: string,
+  opcoes: { excetoFamiliaId?: string; motivo?: string } = {},
+): Promise<number> {
+  const { rows } = opcoes.excetoFamiliaId
+    ? await pool.query(
+        `UPDATE sessoes SET revogada_em = $3, revogacao_motivo = $4
+          WHERE usuario_id = $1 AND familia_id <> $2 AND revogada_em IS NULL
+          RETURNING id`,
+        [usuarioId, opcoes.excetoFamiliaId, agora(), opcoes.motivo ?? "revogada"],
+      )
+    : await pool.query(
+        `UPDATE sessoes SET revogada_em = $2, revogacao_motivo = $3
+          WHERE usuario_id = $1 AND revogada_em IS NULL
+          RETURNING id`,
+        [usuarioId, agora(), opcoes.motivo ?? "revogada"],
+      );
+  return rows.length;
+}
+
+export interface SessaoPublica {
+  id: string;
+  familiaId: string;
+  usuarioId: string;
+  manterConectado: boolean;
+  aparelhoNome: string | null;
+  criadaEm: string;
+  ultimoUsoEm: string;
+  expiraEm: string;
+  autenticadoEm: string;
+}
+
+// Sessões ativas da loja (para o administrador ver/encerrar). Nunca expõe
+// token nem hash.
+export async function listarSessoesDaLoja(
+  pool: Consultavel,
+  lojaId: string,
+): Promise<SessaoPublica[]> {
+  const { rows } = await pool.query(
+    `SELECT id, familia_id, usuario_id, manter_conectado, aparelho_nome,
+            criada_em, ultimo_uso_em, expira_em, autenticado_em
+       FROM sessoes
+      WHERE loja_id = $1 AND revogada_em IS NULL AND expira_em > $2
+      ORDER BY ultimo_uso_em DESC`,
+    [lojaId, agora()],
+  );
+  return rows.map((r) => ({
+    id: r.id,
+    familiaId: r.familia_id,
+    usuarioId: r.usuario_id,
+    manterConectado: r.manter_conectado !== false,
+    aparelhoNome: r.aparelho_nome ?? null,
+    criadaEm: r.criada_em,
+    ultimoUsoEm: r.ultimo_uso_em,
+    expiraEm: r.expira_em,
+    autenticadoEm: r.autenticado_em,
+  }));
+}
+
+export const apagarSessao = (pool: Consultavel, token: string) =>
+  revogarSessaoPorToken(pool, token, "logout");
+
+export async function apagarSessoesDoUsuario(
+  pool: Consultavel,
+  usuarioId: string,
+  excetoToken?: string,
+): Promise<number> {
+  if (!excetoToken) return revogarSessoesDoUsuario(pool, usuarioId);
+  const hash = hashToken(excetoToken);
+  const { rows } = await pool.query(
+    `SELECT familia_id FROM sessoes
+      WHERE token_hash = $1 OR token_anterior_hash = $1 OR token_anterior2_hash = $1`,
+    [hash],
+  );
+  return revogarSessoesDoUsuario(pool, usuarioId, {
+    excetoFamiliaId: rows[0]?.familia_id,
+  });
+}
+
+// ------------------------------------------------- bloqueio de login
+const MAX_FALHAS = 5;
+const BLOQUEIO_MS = 15 * 60_000;
+
+export async function loginBloqueado(
+  pool: Consultavel,
+  login: string,
+  ip: string,
+): Promise<boolean> {
+  const { rows } = await pool.query(
+    "SELECT bloqueado_ate FROM login_falhas WHERE login = $1 AND ip = $2",
+    [login, ip],
+  );
+  const ate = rows[0]?.bloqueado_ate;
+  return Boolean(ate && ate > agora());
+}
+
+export async function registrarFalhaLogin(
+  pool: Consultavel,
+  login: string,
+  ip: string,
+): Promise<void> {
+  const { rows } = await pool.query(
+    "SELECT tentativas FROM login_falhas WHERE login = $1 AND ip = $2",
+    [login, ip],
+  );
+  const tentativas = (rows[0]?.tentativas ?? 0) + 1;
+  const bloqueadoAte =
+    tentativas >= MAX_FALHAS ? new Date(Date.now() + BLOQUEIO_MS).toISOString() : null;
+  await pool.query(
+    `INSERT INTO login_falhas (login, ip, tentativas, bloqueado_ate, atualizado_em)
+     VALUES ($1,$2,$3,$4,$5)
+     ON CONFLICT (login, ip) DO UPDATE SET tentativas=$3, bloqueado_ate=$4, atualizado_em=$5`,
+    [login, ip, tentativas, bloqueadoAte, agora()],
+  );
+}
+
+export const limparFalhasLogin = (pool: Consultavel, login: string, ip: string) =>
+  pool.query("DELETE FROM login_falhas WHERE login = $1 AND ip = $2", [login, ip]);
+
+// ------------------------------------------------------------- auditoria
+// Trilha de ações sensíveis, SEM dados sensíveis no detalhe (nada de senha,
+// token, CPF, localizador ou código do cliente).
+export async function auditar(
+  tx: Consultavel,
+  lojaId: string | null,
+  usuarioId: string | null,
+  acao: string,
+  detalhe: Record<string, unknown> = {},
+): Promise<void> {
+  await tx.query(
+    "INSERT INTO auditoria (id, loja_id, usuario_id, acao, detalhe, criado_em) VALUES ($1,$2,$3,$4,$5,$6)",
+    [novoId(), lojaId, usuarioId, acao, JSON.stringify(detalhe), agora()],
+  );
+}
+
+// ------------------------------------------------- cadastro de loja nova
+export interface NovaLoja {
+  nomeLoja: string;
+  nomeAdmin: string;
+  emailAdmin: string;
+  senhaAdmin: string;
+  lat: number;
+  lng: number;
+  ifoodMerchantId?: string;
+}
+
+export async function criarLoja(pool: PoolMinimo, dados: NovaLoja): Promise<{ lojaId: string; admin: Usuario }> {
+  const lojaId = novoId();
+  const admin: Usuario = {
+    id: novoId(),
+    lojaId,
+    nome: dados.nomeAdmin,
+    login: dados.emailAdmin,
+    senhaHash: hashSenha(dados.senhaAdmin),
+    perfil: "administrador",
+    ativo: true,
+  };
+  const estado: Banco = {
+    loja: {
+      id: lojaId,
+      nome: dados.nomeLoja,
+      aberta: false,
+      lat: dados.lat,
+      lng: dados.lng,
+      ifoodMerchantId: dados.ifoodMerchantId,
+    },
+    usuarios: [admin],
+    motoboys: [],
+    pedidos: [],
+    tabelas: [tabelaPadrao()],
+    lancamentos: [],
+    solicitacoes: [],
+    mensagens: [],
+    diariasLancadas: [],
+  };
+  await emTransacao(pool, async (tx) => {
+    await salvarLoja(tx, estado);
+    await auditar(tx, lojaId, admin.id, "loja.criada", { nomeLoja: dados.nomeLoja });
+  });
+  return { lojaId, admin };
+}
+
+// Seed demo: só com SEED_DEMO=1 e se a loja demo ainda não existir.
+export async function semearDemoSePedido(pool: PoolMinimo): Promise<boolean> {
+  if (process.env.SEED_DEMO !== "1") return false;
+  const { rows } = await pool.query("SELECT id FROM lojas WHERE id = $1", [LOJA_DEMO_ID]);
+  if (rows.length > 0) return false;
+  await emTransacao(pool, async (tx) => {
+    await salvarLoja(tx, bancoSeed());
+    await auditar(tx, LOJA_DEMO_ID, null, "loja.seed_demo", {});
+  });
+  return true;
+}
+
+// ------------------------------------------- retenção/exclusão (LGPD)
+// Pedidos encerrados há mais de N dias: anonimiza dados do cliente.
+// Mensagens antigas e sessões expiradas: apaga. Roda na subida, 1x/dia e
+// sob demanda pelo administrador.
+export async function expurgarDadosAntigos(
+  pool: Consultavel,
+  diasPedidos = 90,
+  diasMensagens = 180,
+): Promise<{ pedidosAnonimizados: number; mensagensApagadas: number }> {
+  const cortePedidos = new Date(Date.now() - diasPedidos * 24 * 3600_000).toISOString();
+  const corteMensagens = new Date(Date.now() - diasMensagens * 24 * 3600_000).toISOString();
+  const anon = await pool.query(
+    `UPDATE pedidos SET cliente = '(removido)', endereco = '', observacao_cliente = '',
+       observacao_loja = '', codigo_cliente_cifrado = NULL, localizador_cifrado = '',
+       anonimizado_em = $2
+     WHERE status IN ('entregue','cancelado','devolvido') AND criado_em < $1
+       AND anonimizado_em IS NULL RETURNING id`,
+    [cortePedidos, agora()],
+  );
+  const msgs = await pool.query("DELETE FROM mensagens WHERE criado_em < $1 RETURNING id", [
+    corteMensagens,
+  ]);
+  // Sessões expiradas saem; revogadas ficam 30 dias para auditoria/reuso.
+  await pool.query("DELETE FROM sessoes WHERE expira_em < $1", [agora()]);
+  const corteRevogadas = new Date(Date.now() - 30 * 24 * 3600_000).toISOString();
+  await pool.query(
+    "DELETE FROM sessoes WHERE revogada_em IS NOT NULL AND revogada_em < $1",
+    [corteRevogadas],
+  );
+  await pool.query("DELETE FROM login_falhas WHERE atualizado_em < $1", [corteMensagens]);
+  return { pedidosAnonimizados: anon.rows.length, mensagensApagadas: msgs.rows.length };
+}

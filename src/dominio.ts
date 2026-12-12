@@ -53,6 +53,7 @@ export function alterarDiariaMotoboy(b: Banco, motoboyId: string, valor: number,
 export function definirAtivoHoje(b: Banco, motoboyId: string, ativo: boolean, autor: string) {
   const m = b.motoboys.find((x) => x.id === motoboyId);
   if (!m) throw new ErroDominio("Motoboy não encontrado");
+  if (ativo && m.desativado) throw new ErroDominio("Motoboy desativado pelo administrador");
   m.ativoHoje = ativo;
   m.status = ativo ? "na_loja" : "offline";
   if (ativo) {
@@ -149,6 +150,7 @@ export function marcarPronto(b: Banco, pedidoId: string) {
 export function despachar(b: Banco, pedidoIds: string[], motoboyId: string) {
   const m = b.motoboys.find((x) => x.id === motoboyId);
   if (!m) throw new ErroDominio("Motoboy não encontrado");
+  if (m.desativado) throw new ErroDominio("Motoboy desativado pelo administrador");
   if (!m.ativoHoje) throw new ErroDominio("Motoboy não está ativo hoje");
   if (pedidoIds.length === 0) throw new ErroDominio("Selecione ao menos um pedido");
   const tabela = tabelaAtual(b);

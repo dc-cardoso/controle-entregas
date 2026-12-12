@@ -1,0 +1,210 @@
+// Segurança: senhas, criptografia de campos sensíveis, tokens de sessão,
+// rate limiting e validação de entrada. Sem dependências externas além do
+// módulo crypto do Node (menos superfície de ataque e de supply-chain).
+import {
+  createCipheriv,
+  createDecipheriv,
+  createHash,
+  createHmac,
+  randomBytes,
+  scryptSync,
+  timingSafeEqual,
+} from "node:crypto";
+
+// ---------------------------------------------------------------- senhas
+// scrypt (função de derivação forte, recomendada pelo OWASP) com salt
+// aleatório por senha. Formato guardado: scrypt$N$r$p$salt$hash (base64).
+const SCRYPT = { N: 16384, r: 8, p: 1, keylen: 64 } as const;
+
+export function hashSenha(senha: string): string {
+  const salt = randomBytes(16);
+  const hash = scryptSync(senha, salt, SCRYPT.keylen, SCRYPT);
+  return ["scrypt", SCRYPT.N, SCRYPT.r, SCRYPT.p, salt.toString("base64"), hash.toString("base64")].join("$");
+}
+
+export function verificarSenha(senha: string, guardado: string): boolean {
+  try {
+    const [alg, n, r, p, saltB64, hashB64] = guardado.split("$");
+    if (alg !== "scrypt") return false;
+    const esperado = Buffer.from(hashB64, "base64");
+    const calculado = scryptSync(senha, Buffer.from(saltB64, "base64"), esperado.length, {
+      N: Number(n),
+      r: Number(r),
+      p: Number(p),
+    });
+    return calculado.length === esperado.length && timingSafeEqual(calculado, esperado);
+  } catch {
+    return false;
+  }
+}
+
+// Hash descartável para gastar o mesmo tempo quando o login não existe
+// (evita descobrir quais logins existem pelo tempo de resposta).
+export const HASH_DUMMY = hashSenha(randomBytes(18).toString("base64"));
+
+// Política de senha para contas reais (o seed demo é a única exceção, e só
+// existe com SEED_DEMO=1): mínimo 10 caracteres, com letras e números.
+export function senhaAceitavel(senha: unknown): string | null {
+  if (typeof senha !== "string" || senha.length < 10 || senha.length > 128) {
+    return "A senha precisa ter entre 10 e 128 caracteres";
+  }
+  if (!/[A-Za-zÀ-ÿ]/.test(senha) || !/[0-9]/.test(senha)) {
+    return "A senha precisa misturar letras e números";
+  }
+  return null;
+}
+
+// ------------------------------------------------- criptografia em repouso
+// Campos sensíveis (CPF, localizador do iFood, código do cliente, código de
+// devolução) são guardados cifrados com AES-256-GCM. A chave vem da variável
+// DATA_ENCRYPTION_KEY (32 bytes em base64). Sem ela, deriva de SESSION_SECRET;
+// em produção as duas são obrigatórias (o servidor recusa subir sem).
+let chaveCache: Buffer | null = null;
+function chaveDados(): Buffer {
+  if (chaveCache) return chaveCache;
+  const bruta = process.env.DATA_ENCRYPTION_KEY;
+  if (bruta) {
+    const buf = Buffer.from(bruta, "base64");
+    if (buf.length !== 32) throw new Error("DATA_ENCRYPTION_KEY deve ser 32 bytes em base64");
+    chaveCache = buf;
+  } else {
+    const segredo = process.env.SESSION_SECRET ?? "dev-apenas-nao-usar-em-producao";
+    chaveCache = createHash("sha256").update(`rotacerta-dados:${segredo}`).digest();
+  }
+  return chaveCache;
+}
+// Só para testes trocarem o ambiente entre cenários.
+export function _resetChaveDados(): void {
+  chaveCache = null;
+}
+
+export function cifrar(texto: string): string {
+  if (!texto) return "";
+  const iv = randomBytes(12);
+  const cipher = createCipheriv("aes-256-gcm", chaveDados(), iv);
+  const dados = Buffer.concat([cipher.update(texto, "utf8"), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  return ["v1", iv.toString("base64"), tag.toString("base64"), dados.toString("base64")].join(".");
+}
+
+export function decifrar(guardado: string | null | undefined): string {
+  if (!guardado) return "";
+  const [versao, ivB64, tagB64, dadosB64] = guardado.split(".");
+  if (versao !== "v1") return "";
+  const decipher = createDecipheriv("aes-256-gcm", chaveDados(), Buffer.from(ivB64, "base64"));
+  decipher.setAuthTag(Buffer.from(tagB64, "base64"));
+  return Buffer.concat([
+    decipher.update(Buffer.from(dadosB64, "base64")),
+    decipher.final(),
+  ]).toString("utf8");
+}
+
+// ------------------------------------------------------------ sessões
+// Token opaco aleatório entregue ao cliente; no banco fica só o SHA-256 dele
+// (vazamento do banco não entrega sessões válidas).
+export const novoTokenSessao = (): string => randomBytes(32).toString("base64url");
+export const hashToken = (token: string): string =>
+  createHash("sha256").update(token).digest("hex");
+
+// ------------------------------------------------------- webhook iFood
+// Assinatura HMAC-SHA256 do corpo bruto com o segredo do webhook.
+export function assinaturaValida(corpoBruto: Buffer, assinatura: string, segredo: string): boolean {
+  if (!assinatura || !segredo) return false;
+  const esperado = createHmac("sha256", segredo).update(corpoBruto).digest("hex");
+  const a = Buffer.from(esperado);
+  const b = Buffer.from(assinatura.trim().toLowerCase());
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+
+// ---------------------------------------------------------- rate limiting
+// Janela fixa em memória por chave (IP, login...). Numa instância só (plano
+// de teste) é suficiente; com várias instâncias, mover para o banco/Redis.
+export class Limitador {
+  private janelas = new Map<string, { inicio: number; contagem: number }>();
+  constructor(
+    private limite: number,
+    private janelaMs: number,
+  ) {}
+  /** true = pode passar; false = estourou o limite. */
+  permitir(chave: string, agoraMs = Date.now()): boolean {
+    const atual = this.janelas.get(chave);
+    if (!atual || agoraMs - atual.inicio >= this.janelaMs) {
+      this.janelas.set(chave, { inicio: agoraMs, contagem: 1 });
+      return true;
+    }
+    atual.contagem += 1;
+    return atual.contagem <= this.limite;
+  }
+  limpar(): void {
+    this.janelas.clear();
+  }
+}
+
+// ------------------------------------------------------------ validação
+export class ErroValidacao extends Error {}
+
+export function textoValido(
+  valor: unknown,
+  campo: string,
+  { min = 1, max = 200, obrigatorio = true }: { min?: number; max?: number; obrigatorio?: boolean } = {},
+): string {
+  if (valor === undefined || valor === null || valor === "") {
+    if (!obrigatorio) return "";
+    throw new ErroValidacao(`Campo obrigatório: ${campo}`);
+  }
+  if (typeof valor !== "string") throw new ErroValidacao(`Campo inválido: ${campo}`);
+  const t = valor.trim();
+  if (t.length < min || t.length > max) {
+    throw new ErroValidacao(`Campo ${campo} deve ter entre ${min} e ${max} caracteres`);
+  }
+  return t;
+}
+
+export function numeroValido(
+  valor: unknown,
+  campo: string,
+  { min = -1e9, max = 1e9, obrigatorio = true }: { min?: number; max?: number; obrigatorio?: boolean } = {},
+): number {
+  if (valor === undefined || valor === null || valor === "") {
+    if (!obrigatorio) return 0;
+    throw new ErroValidacao(`Campo obrigatório: ${campo}`);
+  }
+  const n = Number(valor);
+  if (!Number.isFinite(n) || n < min || n > max) {
+    throw new ErroValidacao(`Campo inválido: ${campo}`);
+  }
+  return n;
+}
+
+export function opcaoValida<T extends string>(valor: unknown, campo: string, opcoes: readonly T[]): T {
+  if (typeof valor !== "string" || !(opcoes as readonly string[]).includes(valor)) {
+    throw new ErroValidacao(`Campo inválido: ${campo}`);
+  }
+  return valor as T;
+}
+
+export function listaIdsValida(valor: unknown, campo: string, maxItens = 50): string[] {
+  if (!Array.isArray(valor) || valor.length === 0 || valor.length > maxItens) {
+    throw new ErroValidacao(`Campo inválido: ${campo}`);
+  }
+  for (const item of valor) {
+    if (typeof item !== "string" || item.length < 1 || item.length > 64) {
+      throw new ErroValidacao(`Campo inválido: ${campo}`);
+    }
+  }
+  return valor as string[];
+}
+
+// Corpo JSON precisa ser um objeto simples (nada de arrays, números soltos
+// ou chaves de protótipo tentando poluir objetos).
+export function corpoObjeto(valor: unknown): Record<string, unknown> {
+  if (!valor || typeof valor !== "object" || Array.isArray(valor)) {
+    throw new ErroValidacao("Corpo da requisição inválido");
+  }
+  for (const chave of Object.keys(valor)) {
+    if (chave === "__proto__" || chave === "constructor" || chave === "prototype") {
+      throw new ErroValidacao("Corpo da requisição inválido");
+    }
+  }
+  return valor as Record<string, unknown>;
+}
