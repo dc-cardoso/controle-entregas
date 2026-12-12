@@ -22,11 +22,15 @@ services:
       # Banco PostgreSQL (Neon): colar a connection string do Neon.
       - key: DATABASE_URL
         sync: false
-      # Segredos gerados pelo Daniel (comandos no README).
+      # Segredos gerados pelo próprio Render (base64, 256 bits) na
+      # criação do serviço — ninguém precisa gerar no computador nem
+      # digitar valor nenhum. Depois do deploy, copie os dois valores
+      # do painel do Render para um gerenciador de senhas (backup) e
+      # nunca troque a DATA_ENCRYPTION_KEY com dados reais gravados.
       - key: SESSION_SECRET
-        sync: false
+        generateValue: true
       - key: DATA_ENCRYPTION_KEY
-        sync: false
+        generateValue: true
       # Integração iFood (sandbox). Vazias = desligada (modo manual).
       - key: IFOOD_CLIENT_ID
         sync: false

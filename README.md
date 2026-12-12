@@ -89,18 +89,18 @@ Postgres do Render para o banco — o que importa é `DATABASE_URL` válida.
    `sslmode=require`). Ela é um segredo: vai direto para o Render, nunca
    para chat, e-mail ou repositório.
 
-### 2. Gerar os segredos do servidor
+### 2. Segredos do servidor (automáticos)
 
-No seu computador (terminal), gere dois valores aleatórios:
+Não precisa gerar nada: o `render.yaml` usa `generateValue: true`, então o
+próprio Render gera `SESSION_SECRET` e `DATA_ENCRYPTION_KEY` (base64,
+256 bits) na criação do serviço. Isso permite hospedar só pelo celular,
+sem terminal.
 
-```bash
-openssl rand -base64 48   # SESSION_SECRET
-openssl rand -base64 32   # DATA_ENCRYPTION_KEY
-```
-
-Guarde num gerenciador de senhas. Perder a `DATA_ENCRYPTION_KEY` torna os
-campos cifrados (CPF, localizador, códigos) ilegíveis — não troque depois
-que houver dados reais sem plano de migração.
+Depois do primeiro deploy, abra **Environment** no Render, copie os dois
+valores para um gerenciador de senhas (backup) e não os altere. Perder ou
+trocar a `DATA_ENCRYPTION_KEY` torna os campos cifrados (CPF, localizador,
+códigos) ilegíveis — não troque depois que houver dados reais sem plano
+de migração.
 
 ### 3. Criar o serviço no Render
 
@@ -110,7 +110,8 @@ que houver dados reais sem plano de migração.
    `dc-cardoso/controle-entregas` e aplique o `render.yaml`.
 3. Em **Environment**, preencha (colando direto no painel do Render):
    - `DATABASE_URL` — connection string do Neon;
-   - `SESSION_SECRET` e `DATA_ENCRYPTION_KEY` — gerados no passo 2;
+   - `SESSION_SECRET` e `DATA_ENCRYPTION_KEY` — já vêm gerados pelo
+     Render (passo 2), não digite nada neles;
    - `IFOOD_CLIENT_ID` / `IFOOD_CLIENT_SECRET` — do app de teste no Portal
      do Desenvolvedor do iFood (**Meus Apps**), para ligar o sandbox;
    - `IFOOD_WEBHOOK_SECRET` — opcional por enquanto (webhook).
