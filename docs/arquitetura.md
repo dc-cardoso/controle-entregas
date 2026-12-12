@@ -40,7 +40,19 @@ renovação silenciosa a cada uso e rotação diária do token (cookie httpOnly
 na web; token Bearer no APK, renovado via header `X-RotaCerta-Novo-Token`).
 Reuso de token antigo após 60s de graça derruba a sessão. `POST /api/logout`
 e `/api/logout/todos` revogam no servidor na hora. Ver `docs/seguranca.md`.
-Cadastro de loja nova: `POST /api/lojas/cadastro` (loja + administrador).
+Cadastro de loja nova: `POST /api/lojas/cadastro` (loja + administrador),
+aberto só até existir o superadministrador da plataforma
+(`CADASTRO_PUBLICO_LOJAS=auto|sempre|nunca`); `GET /api/config-publica`
+informa se está aberto. Painel da plataforma (`/plataforma`, login em
+`POST /api/plataforma/login`, cookie próprio): `GET /api/plataforma/estado`
+(lojas + administradores, sem operação interna),
+`POST /api/plataforma/lojas` (provisiona com senha temporária),
+`POST /api/plataforma/lojas/:id/desativar|reativar` (desativar exige
+confirmação + senha e revoga as sessões da loja),
+`GET|POST /api/plataforma/lojas/:id/administradores` e
+`POST .../administradores/:usuarioId/redefinir-senha|desativar|reativar`,
+`POST /api/plataforma/minha-senha|logout|logout/todos`. Senha temporária
+bloqueia o uso até a troca (`trocarSenhaObrigatoria`).
 
 | Método e rota | Perfil | O que faz |
 |---|---|---|

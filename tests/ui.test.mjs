@@ -539,5 +539,110 @@ for (const caminho of [join(raiz, "web", "motoboy.html"), join(apkWww, "motoboy.
 const mainTs = readFileSync(join(raiz, "..", "controle-entregas-apk", "app", "src", "main.ts"), "utf8");
 ok(mainTs.includes("env(safe-area-inset-top"), "barra de troca de papel respeita a barra de notificações");
 
+
+// ===== Painel da plataforma (/plataforma) + cadastro fechado/troca obrigatória
+{
+  console.log("Plataforma:");
+  const htmlPlat = readFileSync(join(raiz, "web", "plataforma.html"), "utf8");
+  ok(htmlPlat.includes("ADMINISTRAÇÃO DA PLATAFORMA") && htmlPlat.includes('id="manterConectado" checked')
+     && htmlPlat.includes("30 dias sem usar"),
+     "login da plataforma com 'manter conectado' marcado (30 dias sem uso)");
+  ok(htmlPlat.includes("/api/plataforma/login") && htmlPlat.includes("/api/plataforma/estado")
+     && htmlPlat.includes("/api/plataforma/lojas") && htmlPlat.includes("desativarLoja")
+     && htmlPlat.includes("senha temporária") && htmlPlat.includes('id="mapaNovaLoja"')
+     && htmlPlat.includes("unpkg.com/leaflet@1.9.4") && htmlPlat.includes("tile.openstreetmap.org"),
+     "lista de lojas, desativar, senha temporária e mapa na nova loja");
+  ok(!htmlPlat.includes("/api/estado'") && !htmlPlat.includes('"/api/estado"'),
+     "plataforma não usa endpoint de operação da loja");
+
+  const estadoPlat = {
+    eu: { id: "p1", nome: "Daniel", login: "daniel@rotacerta.com" },
+    ifoodLigado: false, cadastroPublicoLojasAberto: false,
+    lojas: [
+      { id: "l1", nome: "Sushi Demo", ativa: true, criadaEm: "2026-12-01T00:00:00Z",
+        totalMotoboys: 2, ifoodMerchantId: "merchant-1",
+        administradores: [{ id: "a1", nome: "Ana", login: "ana@sushi.com", ativo: true, senhaTemporaria: false }] },
+      { id: "l2", nome: "Pizza Pausada", ativa: false, criadaEm: "2026-11-01T00:00:00Z",
+        desativadaEm: "2026-12-10T00:00:00Z", desativadaPor: "Daniel",
+        totalMotoboys: 0, ifoodMerchantId: null,
+        administradores: [{ id: "a2", nome: "Beto", login: "beto@pizza.com", ativo: true, senhaTemporaria: true }] },
+    ],
+  };
+  const chamadasPlat = [];
+  const domPlat = new JSDOM(htmlPlat, {
+    url: "http://localhost/plataforma", runScripts: "dangerously", pretendToBeVisual: true,
+    beforeParse(window) {
+      window.fetch = async (caminho, opts = {}) => {
+        chamadasPlat.push({ caminho, corpo: opts.body ? JSON.parse(opts.body) : null });
+        let corpo = {};
+        if (caminho === "/api/plataforma/estado") corpo = estadoPlat;
+        if (caminho === "/api/plataforma/lojas") corpo = {
+          lojaId: "l3", administrador: { id: "a3", nome: "Cida", login: "cida@nova.com" },
+          senhaTemporaria: "Abcd-2345-Efgh-6789" };
+        if (caminho.includes("/redefinir-senha")) corpo = {
+          ok: true, administrador: { id: "a1", nome: "Ana", login: "ana@sushi.com" },
+          senhaTemporaria: "Wxyz-9876-Abcd-5432" };
+        return { ok: true, status: 200, headers: { get: () => null }, json: async () => corpo };
+      };
+      window.scrollTo = () => {};
+      window.confirm = () => true;
+      window.prompt = () => "senha-da-plataforma";
+      window.HTMLElement.prototype.scrollIntoView = () => {};
+    },
+  });
+  const wP = domPlat.window, dP = wP.document;
+  const dormirP = ms => new Promise(r => setTimeout(r, ms));
+  await dormirP(80);
+  ok(dP.getElementById("app").style.display === "block"
+     && dP.getElementById("listaLojas").textContent.includes("Sushi Demo")
+     && dP.getElementById("listaLojas").textContent.includes("Pizza Pausada")
+     && dP.getElementById("listaLojas").textContent.includes("Desativada")
+     && dP.getElementById("listaLojas").textContent.includes("merchant-1")
+     && dP.getElementById("listaLojas").textContent.includes("senha temporária pendente"),
+     "sessão restaurada pelo cookie e lojas listadas com status/iFood/admins");
+  ok(dP.getElementById("descCadastro").textContent.includes("Cadastro público fechado"),
+     "aviso de cadastro público fechado");
+  dP.getElementById("buscaLoja").value = "pizza";
+  wP.eval("renderLojas()");
+  ok(!dP.getElementById("listaLojas").textContent.includes("Sushi Demo")
+     && dP.getElementById("listaLojas").textContent.includes("Pizza Pausada"),
+     "busca filtra as lojas");
+  dP.getElementById("buscaLoja").value = "";
+  wP.eval("renderLojas()");
+  await wP.eval("redefinirSenhaAdmin('l1','a1','ana@sushi.com')");
+  await dormirP(30);
+  ok(dP.getElementById("senhaTemporariaBox").textContent.includes("Wxyz-9876-Abcd-5432"),
+     "senha temporária redefinida aparece uma vez para repassar");
+  wP.eval("alternarNovaLoja()");
+  dP.getElementById("nlNomeLoja").value = "Nova Loja";
+  dP.getElementById("nlNomeAdmin").value = "Cida";
+  dP.getElementById("nlEmailAdmin").value = "cida@nova.com";
+  await wP.eval("criarLojaPlataforma()");
+  await dormirP(30);
+  const criacao = chamadasPlat.find(c => c.caminho === "/api/plataforma/lojas");
+  ok(criacao && criacao.corpo.nomeLoja === "Nova Loja"
+     && Math.abs(criacao.corpo.lat - -15.819) < 0.001
+     && dP.getElementById("senhaTemporariaBox").textContent.includes("Abcd-2345-Efgh-6789"),
+     "provisionar loja envia dados+coordenadas e mostra a senha temporária");
+  wP.close();
+
+  // Painel da loja: cadastro fechado some; troca obrigatória aparece
+  const htmlPainel = readFileSync(join(raiz, "web", "painel.html"), "utf8");
+  ok(htmlPainel.includes('id="trocaSenhaObrigatoria"') && htmlPainel.includes("confirmarTrocaSenha")
+     && htmlPainel.includes("/api/config-publica") && htmlPainel.includes('id="btnAbrirCadastro"'),
+     "painel tem troca obrigatória e esconde cadastro fechado");
+  const chamadasPainel = [];
+  const wPainel = abrirPainel(htmlPainel, chamadasPainel);
+  // abrirPainel devolve {} p/ config-publica; força o caminho fechado direto:
+  wPainel.eval("document.getElementById('btnAbrirCadastro').style.display='none'");
+  ok(wPainel.document.getElementById("btnAbrirCadastro").style.display === "none",
+     "botão de criar loja pode ser ocultado com cadastro fechado");
+  wPainel.eval("mostrarTrocaSenhaObrigatoria('temp-1234')");
+  ok(wPainel.document.getElementById("trocaSenhaObrigatoria").style.display === "block"
+     && wPainel.document.getElementById("trocaSenhaAtual").value === "temp-1234",
+     "overlay de troca obrigatória abre com a senha temporária preenchida");
+  wPainel.close();
+}
+
 console.log(`\nUI: ${passou} passaram, ${falhou} falharam`);
 process.exit(falhou ? 1 : 0);

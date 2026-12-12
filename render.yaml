@@ -31,6 +31,15 @@ services:
         generateValue: true
       - key: DATA_ENCRYPTION_KEY
         generateValue: true
+      # Painel da plataforma (/plataforma): acesso do dono do RotaCerta.
+      # Preencher SÓ aqui no Render (Environment), nunca no chat/repo.
+      # Na primeira subida com os dois valores, o superadmin é criado;
+      # depois a senha pode ser trocada no próprio painel (o ambiente não
+      # sobrescreve). Sem os valores, /plataforma fica indisponível.
+      - key: PLATAFORMA_ADMIN_USUARIO
+        sync: false
+      - key: PLATAFORMA_ADMIN_SENHA
+        sync: false
       # Integração iFood (sandbox). Vazias = desligada (modo manual).
       - key: IFOOD_CLIENT_ID
         sync: false

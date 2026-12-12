@@ -242,6 +242,49 @@ CREATE INDEX IF NOT EXISTS idx_sessoes_anterior2 ON sessoes(token_anterior2_hash
 CREATE INDEX IF NOT EXISTS idx_sessoes_expira ON sessoes(expira_em);
 `,
   },
+  {
+    // Painel da plataforma (superadministrador): tabelas SEPARADAS das lojas
+    // (isolamento total — superadmin não pertence a loja nenhuma), loja
+    // ativável/desativável e senha temporária com troca obrigatória.
+    versao: 3,
+    sql: `
+ALTER TABLE lojas ADD COLUMN IF NOT EXISTS ativa BOOLEAN NOT NULL DEFAULT true;
+ALTER TABLE lojas ADD COLUMN IF NOT EXISTS desativada_em TEXT;
+ALTER TABLE lojas ADD COLUMN IF NOT EXISTS desativada_por TEXT;
+ALTER TABLE usuarios ADD COLUMN IF NOT EXISTS senha_temporaria BOOLEAN NOT NULL DEFAULT false;
+CREATE TABLE IF NOT EXISTS plataforma_admins (
+  id TEXT PRIMARY KEY,
+  nome TEXT NOT NULL,
+  login TEXT NOT NULL UNIQUE,
+  senha_hash TEXT NOT NULL,
+  criado_em TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS plataforma_sessoes (
+  token_hash TEXT PRIMARY KEY,
+  id TEXT,
+  familia_id TEXT,
+  admin_id TEXT NOT NULL REFERENCES plataforma_admins(id),
+  criada_em TEXT NOT NULL,
+  expira_em TEXT NOT NULL,
+  ultimo_uso_em TEXT NOT NULL,
+  manter_conectado BOOLEAN NOT NULL DEFAULT true,
+  token_emitido_em TEXT,
+  token_anterior_hash TEXT,
+  anterior_valido_ate TEXT,
+  token_anterior2_hash TEXT,
+  anterior2_valido_ate TEXT,
+  revogada_em TEXT,
+  revogacao_motivo TEXT,
+  aparelho_id_hash TEXT,
+  aparelho_nome TEXT,
+  autenticado_em TEXT
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_plataforma_sessoes_id ON plataforma_sessoes(id);
+CREATE INDEX IF NOT EXISTS idx_plataforma_sessoes_admin ON plataforma_sessoes(admin_id);
+CREATE INDEX IF NOT EXISTS idx_plataforma_sessoes_anterior ON plataforma_sessoes(token_anterior_hash);
+CREATE INDEX IF NOT EXISTS idx_plataforma_sessoes_anterior2 ON plataforma_sessoes(token_anterior2_hash);
+`,
+  },
 ];
 
 export async function migrar(pool: Consultavel): Promise<void> {
@@ -309,6 +352,10 @@ export async function carregarLoja(tx: Consultavel, lojaId: string): Promise<Ban
       lat: loja.lat,
       lng: loja.lng,
       ifoodMerchantId: loja.ifood_merchant_id ?? undefined,
+      ativa: loja.ativa !== false,
+      desativadaEm: loja.desativada_em ?? undefined,
+      desativadaPor: loja.desativada_por ?? undefined,
+      criadaEm: loja.criada_em ?? undefined,
     },
     usuarios: usuarios.rows.map((u) => ({
       id: u.id,
@@ -321,6 +368,7 @@ export async function carregarLoja(tx: Consultavel, lojaId: string): Promise<Ban
       ativo: u.ativo !== false,
       desativadoEm: u.desativado_em ?? undefined,
       desativadoPor: u.desativado_por ?? undefined,
+      senhaTemporaria: u.senha_temporaria === true,
     })),
     motoboys: motoboys.rows.map((m) => ({
       id: m.id,
@@ -430,13 +478,14 @@ export async function salvarLoja(tx: Consultavel, b: Banco): Promise<void> {
   for (const u of b.usuarios) {
     await tx.query(
       `INSERT INTO usuarios (id, loja_id, nome, login, senha_hash, perfil, motoboy_id, criado_em,
-                             ativo, desativado_em, desativado_por)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
+                             ativo, desativado_em, desativado_por, senha_temporaria)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
        ON CONFLICT (id) DO UPDATE SET nome=$3, senha_hash=$5, perfil=$6, motoboy_id=$7,
-         ativo=$9, desativado_em=$10, desativado_por=$11`,
+         ativo=$9, desativado_em=$10, desativado_por=$11, senha_temporaria=$12`,
       [
         u.id, lojaId, u.nome, u.login, u.senhaHash, u.perfil, u.motoboyId ?? null, agora(),
         u.ativo !== false, u.desativadoEm ?? null, u.desativadoPor ?? null,
+        u.senhaTemporaria === true,
       ],
     );
   }
@@ -585,7 +634,14 @@ export async function buscarUsuarioPorLogin(
     ativo: u.ativo !== false,
     desativadoEm: u.desativado_em ?? undefined,
     desativadoPor: u.desativado_por ?? undefined,
+    senhaTemporaria: u.senha_temporaria === true,
   };
+}
+
+// Loja do usuário está ativa na plataforma? (loja desativada = ninguém entra)
+export async function lojaEstaAtiva(pool: Consultavel, lojaId: string): Promise<boolean> {
+  const { rows } = await pool.query("SELECT ativa FROM lojas WHERE id = $1", [lojaId]);
+  return rows.length > 0 && rows[0].ativa !== false;
 }
 
 // Vínculo loja <-> iFood: cada loja guarda só o seu merchantId (os segredos
@@ -600,6 +656,17 @@ export async function buscarLojaIdPorMerchantId(
     [merchantId],
   );
   return rows[0]?.id ?? null;
+}
+
+export async function buscarLojaPorMerchantId(
+  pool: Consultavel,
+  merchantId: string,
+): Promise<{ id: string; ativa: boolean } | null> {
+  const { rows } = await pool.query(
+    "SELECT id, ativa FROM lojas WHERE ifood_merchant_id = $1",
+    [merchantId],
+  );
+  return rows[0] ? { id: rows[0].id, ativa: rows[0].ativa !== false } : null;
 }
 
 // ------------------------------------------------- política de sessões
@@ -705,6 +772,8 @@ interface LinhaSessao {
   ativo: boolean;
   desativado_em: string | null;
   desativado_por: string | null;
+  senha_temporaria: boolean;
+  loja_ativa: boolean;
 }
 
 const usuarioDaLinha = (r: LinhaSessao): Usuario => ({
@@ -718,6 +787,7 @@ const usuarioDaLinha = (r: LinhaSessao): Usuario => ({
   ativo: r.ativo !== false,
   desativadoEm: r.desativado_em ?? undefined,
   desativadoPor: r.desativado_por ?? undefined,
+  senhaTemporaria: r.senha_temporaria === true,
 });
 
 // Autentica e, de quebra, renova: desliza a expiração por inatividade e
@@ -738,8 +808,10 @@ export async function autenticarSessao(
               s.token_hash, s.token_anterior_hash, s.anterior_valido_ate,
               s.token_anterior2_hash, s.anterior2_valido_ate,
               u.id AS usuario_id, u.loja_id, u.nome, u.login, u.senha_hash,
-              u.perfil, u.motoboy_id, u.ativo, u.desativado_em, u.desativado_por
+              u.perfil, u.motoboy_id, u.ativo, u.desativado_em, u.desativado_por,
+              u.senha_temporaria, l.ativa AS loja_ativa
          FROM sessoes s JOIN usuarios u ON u.id = s.usuario_id
+         JOIN lojas l ON l.id = s.loja_id
         WHERE s.token_hash = $1 OR s.token_anterior_hash = $1 OR s.token_anterior2_hash = $1
         FOR UPDATE`,
       [hash],
@@ -756,6 +828,11 @@ export async function autenticarSessao(
 
     if (r.ativo === false) {
       await revogar("usuario_desativado");
+      return null;
+    }
+    if (r.loja_ativa === false) {
+      // Loja desativada pela plataforma: sessão morre na hora.
+      await revogar("loja_desativada");
       return null;
     }
     if (Date.parse(r.expira_em) <= agoraMs) {
@@ -1010,6 +1087,7 @@ export interface NovaLoja {
   lat: number;
   lng: number;
   ifoodMerchantId?: string;
+  senhaAdminTemporaria?: boolean; // provisionada pela plataforma: troca no 1º login
 }
 
 export async function criarLoja(pool: PoolMinimo, dados: NovaLoja): Promise<{ lojaId: string; admin: Usuario }> {
@@ -1022,6 +1100,7 @@ export async function criarLoja(pool: PoolMinimo, dados: NovaLoja): Promise<{ lo
     senhaHash: hashSenha(dados.senhaAdmin),
     perfil: "administrador",
     ativo: true,
+    senhaTemporaria: dados.senhaAdminTemporaria === true,
   };
   const estado: Banco = {
     loja: {
@@ -1089,6 +1168,314 @@ export async function expurgarDadosAntigos(
     "DELETE FROM sessoes WHERE revogada_em IS NOT NULL AND revogada_em < $1",
     [corteRevogadas],
   );
+  await pool.query("DELETE FROM plataforma_sessoes WHERE expira_em < $1", [agora()]);
+  await pool.query(
+    "DELETE FROM plataforma_sessoes WHERE revogada_em IS NOT NULL AND revogada_em < $1",
+    [corteRevogadas],
+  );
   await pool.query("DELETE FROM login_falhas WHERE atualizado_em < $1", [corteMensagens]);
   return { pedidosAnonimizados: anon.rows.length, mensagensApagadas: msgs.rows.length };
+}
+
+// ------------------------------------------- painel da plataforma
+// Superadministrador (o dono do RotaCerta): tabelas separadas, sem vínculo
+// com loja nenhuma. Ele gere as lojas (ativar/desativar, administradores,
+// provisionamento), mas NÃO enxerga pedidos/faturamento das lojas.
+export interface AdminPlataforma {
+  id: string;
+  nome: string;
+  login: string;
+  senhaHash: string;
+}
+
+export async function existeAdminPlataforma(pool: Consultavel): Promise<boolean> {
+  const { rows } = await pool.query("SELECT id FROM plataforma_admins LIMIT 1");
+  return rows.length > 0;
+}
+
+export async function buscarAdminPlataformaPorLogin(
+  pool: Consultavel,
+  login: string,
+): Promise<AdminPlataforma | null> {
+  const { rows } = await pool.query("SELECT * FROM plataforma_admins WHERE login = $1", [login]);
+  const a = rows[0];
+  return a ? { id: a.id, nome: a.nome, login: a.login, senhaHash: a.senha_hash } : null;
+}
+
+// Bootstrap do superadmin pelas variáveis de ambiente (Render). Regras:
+//  - sem as variáveis: nada é criado e /plataforma fica indisponível;
+//  - com as variáveis e nenhum admin com esse login: cria (só hash no banco);
+//  - admin já existe: NÃO sobrescreve a senha (troca feita no painel vale);
+//    recuperação só com PLATAFORMA_ADMIN_REDEFINIR=1 (remover depois do uso).
+export async function garantirAdminPlataforma(
+  pool: PoolMinimo,
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<"criado" | "existente" | "redefinido" | "sem-variaveis"> {
+  const login = (env.PLATAFORMA_ADMIN_USUARIO ?? "").trim().toLowerCase();
+  const senha = env.PLATAFORMA_ADMIN_SENHA ?? "";
+  if (!login || !senha) return "sem-variaveis";
+  const nome = (env.PLATAFORMA_ADMIN_NOME ?? "Administrador da plataforma").trim().slice(0, 120);
+  const existente = await buscarAdminPlataformaPorLogin(pool, login);
+  if (existente) {
+    if (env.PLATAFORMA_ADMIN_REDEFINIR !== "1") return "existente";
+    await emTransacao(pool, async (tx) => {
+      await tx.query("UPDATE plataforma_admins SET senha_hash = $2, nome = $3 WHERE id = $1", [
+        existente.id, hashSenha(senha), nome,
+      ]);
+      await tx.query(
+        `UPDATE plataforma_sessoes SET revogada_em = $2, revogacao_motivo = 'redefinida_pelo_ambiente'
+          WHERE admin_id = $1 AND revogada_em IS NULL`,
+        [existente.id, agora()],
+      );
+      await auditar(tx, null, existente.id, "plataforma.senha_redefinida_ambiente", {});
+    });
+    return "redefinido";
+  }
+  if (await buscarUsuarioPorLogin(pool, login)) {
+    throw new Error(
+      "PLATAFORMA_ADMIN_USUARIO já é login de uma loja/motoboy. Escolha outro usuário para a plataforma.",
+    );
+  }
+  const id = novoId();
+  await emTransacao(pool, async (tx) => {
+    await tx.query(
+      "INSERT INTO plataforma_admins (id, nome, login, senha_hash, criado_em) VALUES ($1,$2,$3,$4,$5)",
+      [id, nome, login, hashSenha(senha), agora()],
+    );
+    await auditar(tx, null, id, "plataforma.admin_criado", {});
+  });
+  return "criado";
+}
+
+// Sessões da plataforma: MESMA política das lojas (30 dias de inatividade
+// com "manter conectado", rotação diária, detecção de reuso, revogação).
+export async function criarSessaoPlataforma(
+  pool: Consultavel,
+  token: string,
+  admin: AdminPlataforma,
+  opcoes: OpcoesNovaSessao = {},
+): Promise<SessaoCriada> {
+  const manterConectado = opcoes.manterConectado !== false;
+  const agoraMs = Date.now();
+  const expiraEm = iso(agoraMs + prazoInatividade(manterConectado));
+  const sessaoId = novoId();
+  await pool.query(
+    `INSERT INTO plataforma_sessoes (token_hash, id, familia_id, admin_id, criada_em, expira_em,
+       ultimo_uso_em, manter_conectado, token_emitido_em, autenticado_em,
+       aparelho_id_hash, aparelho_nome)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
+    [
+      hashToken(token), sessaoId, sessaoId, admin.id, iso(agoraMs), expiraEm, iso(agoraMs),
+      manterConectado, iso(agoraMs), iso(agoraMs),
+      opcoes.aparelhoId ? hashToken(opcoes.aparelhoId) : null,
+      opcoes.aparelhoNome?.slice(0, 80) || null,
+    ],
+  );
+  return { sessaoId, familiaId: sessaoId, manterConectado, expiraEm };
+}
+
+export interface SessaoPlataformaAutenticada {
+  admin: AdminPlataforma;
+  sessaoId: string;
+  familiaId: string;
+  manterConectado: boolean;
+  expiraEm: string;
+  novoToken?: string;
+}
+
+export async function autenticarSessaoPlataforma(
+  pool: PoolMinimo,
+  token: string,
+  agoraMs: number = Date.now(),
+  opcoes: { forcarRotacaoSemGraca?: boolean } = {},
+): Promise<SessaoPlataformaAutenticada | null> {
+  if (!token) return null;
+  const hash = hashToken(token);
+  return emTransacao(pool, async (tx) => {
+    const { rows } = await tx.query(
+      `SELECT s.id AS sessao_id, s.familia_id, s.manter_conectado, s.expira_em,
+              s.ultimo_uso_em, s.token_emitido_em, s.revogada_em, s.token_hash,
+              s.token_anterior_hash, s.anterior_valido_ate,
+              s.token_anterior2_hash, s.anterior2_valido_ate,
+              a.id AS admin_id, a.nome, a.login, a.senha_hash
+         FROM plataforma_sessoes s JOIN plataforma_admins a ON a.id = s.admin_id
+        WHERE s.token_hash = $1 OR s.token_anterior_hash = $1 OR s.token_anterior2_hash = $1
+        FOR UPDATE`,
+      [hash],
+    );
+    const r = rows[0];
+    if (!r || r.revogada_em) return null;
+    const revogar = async (motivo: string) => {
+      await tx.query(
+        "UPDATE plataforma_sessoes SET revogada_em = $2, revogacao_motivo = $3 WHERE id = $1 AND revogada_em IS NULL",
+        [r.sessao_id, iso(agoraMs), motivo],
+      );
+    };
+    if (Date.parse(r.expira_em) <= agoraMs) {
+      await revogar("expirada_inatividade");
+      return null;
+    }
+    const ehAtual = r.token_hash === hash;
+    const ehAnterior = !ehAtual && r.token_anterior_hash === hash;
+    const ehAnterior2 = !ehAtual && !ehAnterior && r.token_anterior2_hash === hash;
+    const gracaAte = ehAnterior ? r.anterior_valido_ate : ehAnterior2 ? r.anterior2_valido_ate : null;
+    if (!ehAtual && !gracaAte) return null;
+    if (!ehAtual && Date.parse(gracaAte) <= agoraMs) {
+      await revogar("reuso_token_anterior");
+      await auditar(tx, null, r.admin_id, "plataforma.sessao_reuso_token", { familiaId: r.familia_id });
+      return null;
+    }
+    const manterConectado = r.manter_conectado !== false;
+    const expiraEm = iso(agoraMs + prazoInatividade(manterConectado));
+    const emitidoMs = Date.parse(r.token_emitido_em || r.ultimo_uso_em);
+    const deveRotacionar =
+      opcoes.forcarRotacaoSemGraca === true ||
+      !ehAtual ||
+      agoraMs - emitidoMs >= POLITICA_SESSAO.rotacaoTokenMs;
+    let novoToken: string | undefined;
+    if (deveRotacionar) {
+      novoToken = novoTokenSessao();
+      const graca = opcoes.forcarRotacaoSemGraca
+        ? null
+        : iso(agoraMs + POLITICA_SESSAO.gracaTokenAnteriorMs);
+      const gracaAnterior2 = opcoes.forcarRotacaoSemGraca ? null : r.anterior_valido_ate;
+      await tx.query(
+        `UPDATE plataforma_sessoes
+            SET token_anterior2_hash = token_anterior_hash, anterior2_valido_ate = $6,
+                token_anterior_hash = token_hash, anterior_valido_ate = $2,
+                token_hash = $3, token_emitido_em = $4, ultimo_uso_em = $4, expira_em = $5
+          WHERE id = $1`,
+        [r.sessao_id, graca, hashToken(novoToken), iso(agoraMs), expiraEm, gracaAnterior2],
+      );
+    } else if (agoraMs - Date.parse(r.ultimo_uso_em) >= POLITICA_SESSAO.atualizarUsoMs) {
+      await tx.query(
+        "UPDATE plataforma_sessoes SET ultimo_uso_em = $2, expira_em = $3 WHERE id = $1",
+        [r.sessao_id, iso(agoraMs), expiraEm],
+      );
+    }
+    return {
+      admin: { id: r.admin_id, nome: r.nome, login: r.login, senhaHash: r.senha_hash },
+      sessaoId: r.sessao_id,
+      familiaId: r.familia_id,
+      manterConectado,
+      expiraEm,
+      novoToken,
+    };
+  });
+}
+
+export async function revogarSessaoPlataformaPorToken(
+  pool: Consultavel,
+  token: string,
+  motivo = "logout",
+): Promise<number> {
+  if (!token) return 0;
+  const { rows } = await pool.query(
+    `UPDATE plataforma_sessoes SET revogada_em = $2, revogacao_motivo = $3
+      WHERE revogada_em IS NULL
+        AND (token_hash = $1 OR token_anterior_hash = $1 OR token_anterior2_hash = $1)
+      RETURNING id`,
+    [hashToken(token), agora(), motivo],
+  );
+  return rows.length;
+}
+
+export async function revogarSessoesPlataforma(
+  pool: Consultavel,
+  adminId: string,
+  opcoes: { excetoFamiliaId?: string; motivo?: string } = {},
+): Promise<number> {
+  const { rows } = opcoes.excetoFamiliaId
+    ? await pool.query(
+        `UPDATE plataforma_sessoes SET revogada_em = $3, revogacao_motivo = $4
+          WHERE admin_id = $1 AND familia_id <> $2 AND revogada_em IS NULL RETURNING id`,
+        [adminId, opcoes.excetoFamiliaId, agora(), opcoes.motivo ?? "revogada"],
+      )
+    : await pool.query(
+        `UPDATE plataforma_sessoes SET revogada_em = $2, revogacao_motivo = $3
+          WHERE admin_id = $1 AND revogada_em IS NULL RETURNING id`,
+        [adminId, agora(), opcoes.motivo ?? "revogada"],
+      );
+  return rows.length;
+}
+
+// ------------------------------------------------ gestão de lojas (plataforma)
+export interface LojaPlataforma {
+  id: string;
+  nome: string;
+  ativa: boolean;
+  desativadaEm: string | null;
+  desativadaPor: string | null;
+  criadaEm: string;
+  lat: number;
+  lng: number;
+  ifoodMerchantId: string | null;
+  totalMotoboys: number;
+  administradores: {
+    id: string; nome: string; login: string; ativo: boolean; senhaTemporaria: boolean;
+  }[];
+}
+
+// Só dados de gestão — nada de pedidos/faturamento das lojas.
+export async function listarLojasPlataforma(pool: Consultavel): Promise<LojaPlataforma[]> {
+  const lojas = (await pool.query("SELECT * FROM lojas ORDER BY criada_em")).rows;
+  const admins = (
+    await pool.query(
+      "SELECT id, loja_id, nome, login, ativo, senha_temporaria FROM usuarios WHERE perfil = 'administrador' ORDER BY criado_em",
+    )
+  ).rows;
+  const motoboys = (
+    await pool.query("SELECT loja_id, COUNT(*) AS total FROM motoboys GROUP BY loja_id")
+  ).rows;
+  const totalPorLoja = new Map(motoboys.map((m) => [m.loja_id, Number(m.total)]));
+  return lojas.map((l) => ({
+    id: l.id,
+    nome: l.nome,
+    ativa: l.ativa !== false,
+    desativadaEm: l.desativada_em ?? null,
+    desativadaPor: l.desativada_por ?? null,
+    criadaEm: l.criada_em,
+    lat: l.lat,
+    lng: l.lng,
+    ifoodMerchantId: l.ifood_merchant_id ?? null,
+    totalMotoboys: totalPorLoja.get(l.id) ?? 0,
+    administradores: admins
+      .filter((a) => a.loja_id === l.id)
+      .map((a) => ({
+        id: a.id, nome: a.nome, login: a.login,
+        ativo: a.ativo !== false, senhaTemporaria: a.senha_temporaria === true,
+      })),
+  }));
+}
+
+// Ativar/desativar loja. Desativar derruba TODAS as sessões da loja na hora
+// (administradores, despachantes e motoboys); dados ficam preservados.
+export async function definirLojaAtiva(
+  pool: PoolMinimo,
+  lojaId: string,
+  ativa: boolean,
+  autor: AdminPlataforma,
+): Promise<{ encontrada: boolean; sessoesRevogadas: number }> {
+  return emTransacao(pool, async (tx) => {
+    const { rows } = await tx.query("SELECT id, nome FROM lojas WHERE id = $1 FOR UPDATE", [lojaId]);
+    if (!rows.length) return { encontrada: false, sessoesRevogadas: 0 };
+    await tx.query(
+      "UPDATE lojas SET ativa = $2, desativada_em = $3, desativada_por = $4 WHERE id = $1",
+      [lojaId, ativa, ativa ? null : agora(), ativa ? null : autor.nome],
+    );
+    let sessoesRevogadas = 0;
+    if (!ativa) {
+      const rev = await tx.query(
+        `UPDATE sessoes SET revogada_em = $2, revogacao_motivo = 'loja_desativada'
+          WHERE loja_id = $1 AND revogada_em IS NULL RETURNING id`,
+        [lojaId, agora()],
+      );
+      sessoesRevogadas = rev.rows.length;
+    }
+    await auditar(tx, lojaId, autor.id, ativa ? "plataforma.loja_reativada" : "plataforma.loja_desativada", {
+      nomeLoja: rows[0].nome,
+      sessoesRevogadas,
+    });
+    return { encontrada: true, sessoesRevogadas };
+  });
 }

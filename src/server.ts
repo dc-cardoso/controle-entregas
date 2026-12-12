@@ -29,6 +29,7 @@ import {
   Limitador,
   assinaturaValida,
   corpoObjeto,
+  gerarSenhaTemporaria,
   hashSenha,
   listaIdsValida,
   novoTokenSessao,
@@ -144,13 +145,16 @@ async function lerCorpo(req: IncomingMessage): Promise<Record<string, unknown>> 
   }
 }
 
-function tokenDaRequisicao(req: IncomingMessage): { token: string; viaCookie: boolean } {
+function tokenDaRequisicao(
+  req: IncomingMessage,
+  nomeCookie = "rotacerta_sessao",
+): { token: string; viaCookie: boolean } {
   const auth = req.headers.authorization ?? "";
   if (auth.startsWith("Bearer ") && auth.length > 7) {
     return { token: auth.slice(7).trim(), viaCookie: false };
   }
   const cookie = req.headers.cookie ?? "";
-  const m = cookie.match(/(?:^|;\s*)rotacerta_sessao=([^;]+)/);
+  const m = cookie.match(new RegExp(`(?:^|;\\s*)${nomeCookie}=([^;]+)`));
   return { token: m ? decodeURIComponent(m[1]) : "", viaCookie: true };
 }
 
@@ -173,6 +177,7 @@ const usuarioPublico = (u: Usuario) => ({
   motoboyId: u.motoboyId,
   lojaId: u.lojaId,
   ativo: u.ativo !== false,
+  senhaTemporaria: u.senhaTemporaria === true,
 });
 
 // Cookie da sessão web. Com "manter conectado", Max-Age de 30 dias (renovado
@@ -182,21 +187,33 @@ function definirCookieSessao(
   res: ServerResponse,
   token: string,
   manterConectado: boolean,
+  nomeCookie = "rotacerta_sessao",
 ): void {
   const seguro = PRODUCAO || req.headers["x-forwarded-proto"] === "https";
   res.setHeader(
     "Set-Cookie",
-    `rotacerta_sessao=${encodeURIComponent(token)}; HttpOnly; SameSite=Strict; Path=/` +
+    `${nomeCookie}=${encodeURIComponent(token)}; HttpOnly; SameSite=Strict; Path=/` +
       (manterConectado ? `; Max-Age=${30 * 24 * 3600}` : "") +
       (seguro ? "; Secure" : ""),
   );
 }
-const limparCookieSessao = (res: ServerResponse): void => {
+const limparCookieSessao = (res: ServerResponse, nomeCookie = "rotacerta_sessao"): void => {
   res.setHeader(
     "Set-Cookie",
-    "rotacerta_sessao=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0",
+    `${nomeCookie}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0`,
   );
 };
+
+// Cadastro público de lojas: "auto" (padrão) = aberto até existir o
+// superadministrador da plataforma; depois, novas lojas só pelo painel da
+// plataforma (provisionamento na venda). CADASTRO_PUBLICO_LOJAS=sempre|nunca
+// força o comportamento; PERMITIR_CADASTRO_LOJAS=0/1 é o nome antigo.
+async function cadastroPublicoLojasAberto(pool: db.PoolMinimo): Promise<boolean> {
+  const modo = (process.env.CADASTRO_PUBLICO_LOJAS ?? "").toLowerCase();
+  if (modo === "sempre" || process.env.PERMITIR_CADASTRO_LOJAS === "1") return true;
+  if (modo === "nunca" || process.env.PERMITIR_CADASTRO_LOJAS === "0") return false;
+  return !(await db.existeAdminPlataforma(pool));
+}
 
 // URL pública deste serviço (para mostrar a URL do webhook nas
 // Configurações). Host validado para não refletir header forjado.
@@ -240,6 +257,15 @@ export function criarServidor({ pool }: OpcoesServidor) {
         res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
         return res.end(readFileSync(join(pastaWeb, "painel.html")));
       }
+      if (metodo === "GET" && caminho === "/plataforma") {
+        res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+        return res.end(readFileSync(join(pastaWeb, "plataforma.html")));
+      }
+      if (metodo === "GET" && caminho === "/api/config-publica") {
+        return responder(res, 200, {
+          cadastroLojasAberto: await cadastroPublicoLojasAberto(pool),
+        });
+      }
       if (metodo === "GET" && caminho === "/motoboy") {
         res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
         return res.end(readFileSync(join(pastaWeb, "motoboy.html")));
@@ -271,20 +297,25 @@ export function criarServidor({ pool }: OpcoesServidor) {
         const merchantId =
           typeof evento.merchantId === "string" ? evento.merchantId.slice(0, 80) : null;
         const lojaDoEvento = merchantId
-          ? await db.buscarLojaIdPorMerchantId(pool, merchantId)
+          ? await db.buscarLojaPorMerchantId(pool, merchantId)
           : null;
-        await db.auditar(pool, lojaDoEvento, null, "ifood.webhook", {
+        // Loja desativada pela plataforma: evento só é registrado/auditado,
+        // nenhum despacho/processamento acontece para ela.
+        await db.auditar(pool, lojaDoEvento?.id ?? null, null, "ifood.webhook", {
           code: typeof evento.code === "string" ? evento.code.slice(0, 40) : null,
           orderId: typeof evento.orderId === "string" ? evento.orderId.slice(0, 64) : null,
           merchantReconhecido: Boolean(lojaDoEvento),
+          lojaDesativada: lojaDoEvento ? !lojaDoEvento.ativa : false,
         });
         return responder(res, 202, { ok: true });
       }
 
       // ---- cadastro de loja nova (loja + administrador) ----
       if (metodo === "POST" && caminho === "/api/lojas/cadastro") {
-        if (process.env.PERMITIR_CADASTRO_LOJAS === "0") {
-          return responder(res, 403, { erro: "Cadastro de lojas fechado" });
+        if (!(await cadastroPublicoLojasAberto(pool))) {
+          return responder(res, 403, {
+            erro: "Cadastro público fechado: novas lojas são criadas pelo painel da plataforma.",
+          });
         }
         if (!limiteCadastro.permitir(ip)) return responder(res, 429, { erro: "Muitas tentativas" });
         const corpo = await lerCorpo(req);
@@ -292,7 +323,10 @@ export function criarServidor({ pool }: OpcoesServidor) {
         if (senhaErro) throw new ErroValidacao(senhaErro);
         const email = textoValido(corpo.emailAdmin, "e-mail do administrador", { max: 160 }).toLowerCase();
         if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) throw new ErroValidacao("E-mail inválido");
-        if (await db.buscarUsuarioPorLogin(pool, email)) {
+        if (
+          (await db.buscarUsuarioPorLogin(pool, email)) ||
+          (await db.buscarAdminPlataformaPorLogin(pool, email))
+        ) {
           return responder(res, 409, { erro: "Já existe conta com este e-mail" });
         }
         const { lojaId, admin } = await db.criarLoja(pool, {
@@ -348,6 +382,12 @@ export function criarServidor({ pool }: OpcoesServidor) {
           await db.auditar(pool, u?.lojaId ?? null, null, "login.falha", {});
           return responder(res, 401, { erro: "Login ou senha incorretos" });
         }
+        if (!(await db.lojaEstaAtiva(pool, u.lojaId))) {
+          await db.auditar(pool, u.lojaId, u.id, "login.loja_desativada", {});
+          return responder(res, 403, {
+            erro: "Esta loja está desativada no RotaCerta. Fale com a administração da plataforma.",
+          });
+        }
         await db.limparFalhasLogin(pool, login, ip);
         // "Manter conectado" é o padrão (APK sempre; painel vem marcado):
         // só expira após 30 dias SEM uso. Desmarcar = 12h sem uso e cookie
@@ -376,10 +416,289 @@ export function criarServidor({ pool }: OpcoesServidor) {
             expiraAposInatividade: manterConectado ? "30 dias" : "12 horas",
           },
           usuario: usuarioPublico(u),
+          trocarSenhaObrigatoria: u.senhaTemporaria === true,
         });
       }
 
-      // ---- daqui em diante exige sessão válida ----
+      // ---- painel da plataforma (superadministrador) ----
+      // Acesso separado das lojas: cookie próprio, tabelas próprias. Quem é
+      // de uma loja NÃO entra aqui; o superadmin NÃO usa endpoints de loja.
+      if (metodo === "POST" && caminho === "/api/plataforma/login") {
+        if (!limiteLogin.permitir(ip)) return responder(res, 429, { erro: "Muitas tentativas de login" });
+        const corpo = await lerCorpo(req);
+        const login = textoValido(corpo.login, "login", { max: 160 }).toLowerCase();
+        const senha = typeof corpo.senha === "string" ? corpo.senha : "";
+        const chaveFalha = `plataforma:${login}`;
+        if (await db.loginBloqueado(pool, chaveFalha, ip)) {
+          return responder(res, 429, {
+            erro: "Login temporariamente bloqueado por tentativas. Tente em 15 minutos.",
+          });
+        }
+        const admin = await db.buscarAdminPlataformaPorLogin(pool, login);
+        const ok = verificarSenha(senha, admin?.senhaHash ?? HASH_DUMMY) && Boolean(admin);
+        if (!ok || !admin) {
+          await db.registrarFalhaLogin(pool, chaveFalha, ip);
+          await db.auditar(pool, null, null, "plataforma.login_falha", {});
+          return responder(res, 401, { erro: "Login ou senha incorretos" });
+        }
+        await db.limparFalhasLogin(pool, chaveFalha, ip);
+        const manterConectado = corpo.manterConectado !== false;
+        const token = novoTokenSessao();
+        const sessao = await db.criarSessaoPlataforma(pool, token, admin, {
+          manterConectado,
+          aparelhoId:
+            typeof corpo.aparelhoId === "string" ? corpo.aparelhoId.slice(0, 128) : undefined,
+          aparelhoNome: "Painel da plataforma",
+        });
+        await db.auditar(pool, null, admin.id, "plataforma.login_sucesso", { manterConectado });
+        definirCookieSessao(req, res, token, manterConectado, "rotacerta_plataforma");
+        return responder(res, 200, {
+          token,
+          expiraEm: sessao.expiraEm,
+          sessao: {
+            manterConectado,
+            expiraEm: sessao.expiraEm,
+            expiraAposInatividade: manterConectado ? "30 dias" : "12 horas",
+          },
+          admin: { id: admin.id, nome: admin.nome, login: admin.login },
+        });
+      }
+      if (caminho.startsWith("/api/plataforma/")) {
+        const { token: tokenPlat, viaCookie: viaCookiePlat } = tokenDaRequisicao(
+          req,
+          "rotacerta_plataforma",
+        );
+        const sessaoPlat = await db.autenticarSessaoPlataforma(pool, tokenPlat);
+        if (!sessaoPlat) return responder(res, 401, { erro: "Faça login na plataforma" });
+        const adminPlat = sessaoPlat.admin;
+        const tokenPlatAtual = sessaoPlat.novoToken ?? tokenPlat;
+        if (sessaoPlat.novoToken) {
+          if (viaCookiePlat)
+            definirCookieSessao(req, res, sessaoPlat.novoToken, sessaoPlat.manterConectado, "rotacerta_plataforma");
+          else res.setHeader("X-RotaCerta-Novo-Token", sessaoPlat.novoToken);
+        }
+        res.setHeader("X-RotaCerta-Sessao-Expira", sessaoPlat.expiraEm);
+        if (viaCookiePlat && metodo === "POST" && req.headers["x-rotacerta"] !== "1") {
+          return responder(res, 403, { erro: "Requisição recusada (CSRF)" });
+        }
+        const corpo = metodo === "POST" ? await lerCorpo(req) : {};
+        const confirmarSenhaPlataforma = () => {
+          if (!verificarSenha(String(corpo.senhaConfirmacao ?? ""), adminPlat.senhaHash)) {
+            throw new ErroHttp(401, "Confirme sua senha para continuar");
+          }
+        };
+        const validarMerchantId = async (valor: unknown): Promise<string | undefined> => {
+          if (valor === undefined) return undefined;
+          const merchantId = textoValido(valor, "ID da loja no iFood (merchantId)", {
+            max: 80,
+            obrigatorio: false,
+          });
+          if (!merchantId) return undefined;
+          if (!/^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(merchantId))
+            throw new ErroValidacao(
+              "ID da loja no iFood inválido: copie o merchantId exatamente como aparece no portal.",
+            );
+          if (await db.buscarLojaIdPorMerchantId(pool, merchantId))
+            throw new ErroHttp(409, "Este merchantId já está vinculado a outra loja no RotaCerta.");
+          return merchantId;
+        };
+        const validarEmailAdminLoja = async (valor: unknown): Promise<string> => {
+          const email = textoValido(valor, "e-mail do administrador", { max: 160 }).toLowerCase();
+          if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) throw new ErroValidacao("E-mail inválido");
+          if (
+            (await db.buscarUsuarioPorLogin(pool, email)) ||
+            (await db.buscarAdminPlataformaPorLogin(pool, email))
+          )
+            throw new ErroHttp(409, "Já existe conta com este e-mail");
+          return email;
+        };
+
+        if (metodo === "GET" && caminho === "/api/plataforma/estado") {
+          return responder(res, 200, {
+            eu: { id: adminPlat.id, nome: adminPlat.nome, login: adminPlat.login },
+            lojas: await db.listarLojasPlataforma(pool),
+            ifoodLigado: ifoodLigado(),
+            cadastroPublicoLojasAberto: await cadastroPublicoLojasAberto(pool),
+          });
+        }
+        if (metodo === "POST" && caminho === "/api/plataforma/logout") {
+          await db.revogarSessaoPlataformaPorToken(pool, tokenPlatAtual, "logout");
+          limparCookieSessao(res, "rotacerta_plataforma");
+          return responder(res, 200, { ok: true });
+        }
+        if (metodo === "POST" && caminho === "/api/plataforma/logout/todos") {
+          const revogadas = await db.revogarSessoesPlataforma(pool, adminPlat.id, {
+            motivo: "logout_todos_aparelhos",
+          });
+          await db.auditar(pool, null, adminPlat.id, "plataforma.logout_todos", { revogadas });
+          limparCookieSessao(res, "rotacerta_plataforma");
+          return responder(res, 200, { ok: true, revogadas });
+        }
+        if (metodo === "POST" && caminho === "/api/plataforma/minha-senha") {
+          const senhaErro = senhaAceitavel(corpo.novaSenha);
+          if (senhaErro) throw new ErroValidacao(senhaErro);
+          if (!verificarSenha(String(corpo.senhaAtual ?? ""), adminPlat.senhaHash)) {
+            return responder(res, 401, { erro: "Senha atual incorreta" });
+          }
+          await pool.query("UPDATE plataforma_admins SET senha_hash = $2 WHERE id = $1", [
+            adminPlat.id,
+            hashSenha(String(corpo.novaSenha)),
+          ]);
+          await db.auditar(pool, null, adminPlat.id, "plataforma.senha_alterada", {});
+          await db.revogarSessoesPlataforma(pool, adminPlat.id, {
+            excetoFamiliaId: sessaoPlat.familiaId,
+            motivo: "troca_senha",
+          });
+          const renovada = await db.autenticarSessaoPlataforma(pool, tokenPlatAtual, Date.now(), {
+            forcarRotacaoSemGraca: true,
+          });
+          if (renovada?.novoToken) {
+            if (viaCookiePlat)
+              definirCookieSessao(req, res, renovada.novoToken, renovada.manterConectado, "rotacerta_plataforma");
+            else res.setHeader("X-RotaCerta-Novo-Token", renovada.novoToken);
+          }
+          return responder(res, 200, { ok: true, token: renovada?.novoToken, expiraEm: renovada?.expiraEm });
+        }
+        // Provisionamento: criar loja já com administrador inicial e senha
+        // temporária (mostrada uma única vez, troca obrigatória no 1º login).
+        if (metodo === "POST" && caminho === "/api/plataforma/lojas") {
+          const email = await validarEmailAdminLoja(corpo.emailAdmin);
+          const merchantId = await validarMerchantId(corpo.ifoodMerchantId);
+          const senhaTemporaria = gerarSenhaTemporaria();
+          const { lojaId, admin } = await db.criarLoja(pool, {
+            nomeLoja: textoValido(corpo.nomeLoja, "nome da loja", { max: 120 }),
+            nomeAdmin: textoValido(corpo.nomeAdmin, "nome do administrador", { max: 120 }),
+            emailAdmin: email,
+            senhaAdmin: senhaTemporaria,
+            senhaAdminTemporaria: true,
+            lat: numeroValido(corpo.lat, "latitude da loja", { min: -90, max: 90 }),
+            lng: numeroValido(corpo.lng, "longitude da loja", { min: -180, max: 180 }),
+            ifoodMerchantId: merchantId,
+          });
+          await db.auditar(pool, lojaId, adminPlat.id, "plataforma.loja_criada", {
+            adminLogin: email,
+            merchantIdDefinido: Boolean(merchantId),
+          });
+          return responder(res, 201, {
+            lojaId,
+            administrador: { id: admin.id, nome: admin.nome, login: admin.login },
+            senhaTemporaria,
+            aviso: "Anote e repasse a senha temporária: ela só aparece agora e a loja troca no primeiro login.",
+          });
+        }
+        const rotaLojaPlat = caminho.match(/^\/api\/plataforma\/lojas\/([^/]+)\/(desativar|reativar)$/);
+        if (metodo === "POST" && rotaLojaPlat) {
+          const [, lojaAlvoId, acao] = rotaLojaPlat;
+          if (acao === "desativar") {
+            if (corpo.confirmar !== true)
+              throw new ErroValidacao("Confirme a desativação da loja para continuar");
+            confirmarSenhaPlataforma();
+          }
+          const resultado = await db.definirLojaAtiva(pool, lojaAlvoId, acao === "reativar", adminPlat);
+          if (!resultado.encontrada) return responder(res, 404, { erro: "Loja não encontrada" });
+          return responder(res, 200, { ok: true, ...resultado });
+        }
+        const rotaAdminsPlat = caminho.match(/^\/api\/plataforma\/lojas\/([^/]+)\/administradores$/);
+        if (metodo === "GET" && rotaAdminsPlat) {
+          const lojas = await db.listarLojasPlataforma(pool);
+          const loja = lojas.find((l) => l.id === rotaAdminsPlat[1]);
+          if (!loja) return responder(res, 404, { erro: "Loja não encontrada" });
+          return responder(res, 200, { administradores: loja.administradores });
+        }
+        if (metodo === "POST" && rotaAdminsPlat) {
+          const lojaAlvoId = rotaAdminsPlat[1];
+          const { rows: lojaRows } = await pool.query("SELECT id FROM lojas WHERE id = $1", [lojaAlvoId]);
+          if (!lojaRows.length) return responder(res, 404, { erro: "Loja não encontrada" });
+          const email = await validarEmailAdminLoja(corpo.login);
+          const senhaTemporaria = gerarSenhaTemporaria();
+          const novoAdmin: Usuario = {
+            id: novoId(),
+            lojaId: lojaAlvoId,
+            nome: textoValido(corpo.nome, "nome", { max: 120 }),
+            login: email,
+            senhaHash: hashSenha(senhaTemporaria),
+            perfil: "administrador",
+            ativo: true,
+            senhaTemporaria: true,
+          };
+          await db.emTransacao(pool, async (tx) => {
+            await tx.query(
+              `INSERT INTO usuarios (id, loja_id, nome, login, senha_hash, perfil, motoboy_id,
+                 criado_em, ativo, senha_temporaria)
+               VALUES ($1,$2,$3,$4,$5,'administrador',NULL,$6,true,true)`,
+              [novoAdmin.id, lojaAlvoId, novoAdmin.nome, email, novoAdmin.senhaHash, agora()],
+            );
+            await db.auditar(tx, lojaAlvoId, adminPlat.id, "plataforma.admin_loja_criado", {
+              adminLogin: email,
+            });
+          });
+          return responder(res, 201, {
+            administrador: { id: novoAdmin.id, nome: novoAdmin.nome, login: email },
+            senhaTemporaria,
+            aviso: "Anote e repasse a senha temporária: ela só aparece agora e a loja troca no primeiro login.",
+          });
+        }
+        const rotaAdminPlat = caminho.match(
+          /^\/api\/plataforma\/lojas\/([^/]+)\/administradores\/([^/]+)\/(redefinir-senha|desativar|reativar)$/,
+        );
+        if (metodo === "POST" && rotaAdminPlat) {
+          const [, lojaAlvoId, usuarioAlvoId, acao] = rotaAdminPlat;
+          const resultado = await db.emTransacao(pool, async (tx) => {
+            const { rows } = await tx.query(
+              `SELECT id, nome, login, ativo FROM usuarios
+                WHERE id = $1 AND loja_id = $2 AND perfil = 'administrador' FOR UPDATE`,
+              [usuarioAlvoId, lojaAlvoId],
+            );
+            const alvo = rows[0];
+            if (!alvo) return null;
+            if (acao === "redefinir-senha") {
+              const senhaTemporaria = gerarSenhaTemporaria();
+              await tx.query(
+                "UPDATE usuarios SET senha_hash = $2, senha_temporaria = true WHERE id = $1",
+                [usuarioAlvoId, hashSenha(senhaTemporaria)],
+              );
+              const revogadas = await db.revogarSessoesDoUsuario(tx, usuarioAlvoId, {
+                motivo: "senha_redefinida_plataforma",
+              });
+              await db.auditar(tx, lojaAlvoId, adminPlat.id, "plataforma.admin_loja_senha_redefinida", {
+                adminLogin: alvo.login,
+                revogadas,
+              });
+              return {
+                administrador: { id: alvo.id, nome: alvo.nome, login: alvo.login },
+                senhaTemporaria,
+                aviso: "Anote e repasse a senha temporária: ela só aparece agora e a loja troca no primeiro login.",
+              };
+            }
+            const ativar = acao === "reativar";
+            await tx.query(
+              "UPDATE usuarios SET ativo = $2, desativado_em = $3, desativado_por = $4 WHERE id = $1",
+              [usuarioAlvoId, ativar, ativar ? null : agora(), ativar ? null : adminPlat.nome],
+            );
+            const revogadas = ativar
+              ? 0
+              : await db.revogarSessoesDoUsuario(tx, usuarioAlvoId, {
+                  motivo: "admin_desativado_plataforma",
+                });
+            await db.auditar(
+              tx,
+              lojaAlvoId,
+              adminPlat.id,
+              ativar ? "plataforma.admin_loja_reativado" : "plataforma.admin_loja_desativado",
+              { adminLogin: alvo.login, revogadas },
+            );
+            return {
+              administrador: { id: alvo.id, nome: alvo.nome, login: alvo.login, ativo: ativar },
+              revogadas,
+            };
+          });
+          if (!resultado) return responder(res, 404, { erro: "Administrador não encontrado nesta loja" });
+          return responder(res, 200, { ok: true, ...resultado });
+        }
+        return responder(res, 404, { erro: "Rota não encontrada" });
+      }
+
+      // ---- daqui em diante exige sessão de loja/motoboy ----
       // autenticarSessao já renova em silêncio: desliza a expiração por
       // inatividade e gira o token 1x/dia. O token novo vai no cookie (web)
       // ou no header X-RotaCerta-Novo-Token (APK) — ninguém reloga no uso
@@ -398,6 +717,17 @@ export function criarServidor({ pool }: OpcoesServidor) {
       // (site malicioso não consegue mandar header customizado sem CORS).
       if (viaCookie && metodo === "POST" && req.headers["x-rotacerta"] !== "1") {
         return responder(res, 403, { erro: "Requisição recusada (CSRF)" });
+      }
+      // Senha temporária (gerada pela plataforma): troca obrigatória antes
+      // de qualquer uso — só trocar a senha e sair são permitidos.
+      if (
+        usuario.senhaTemporaria === true &&
+        !(metodo === "POST" && ["/api/minha-senha", "/api/logout", "/api/logout/todos"].includes(caminho))
+      ) {
+        return responder(res, 403, {
+          erro: "Troque a senha temporária para continuar.",
+          trocarSenhaObrigatoria: true,
+        });
       }
       const ehLoja = usuario.perfil !== "motoboy";
       const ehAdmin = usuario.perfil === "administrador";
@@ -432,6 +762,7 @@ export function criarServidor({ pool }: OpcoesServidor) {
         await naLoja(async (b, tx) => {
           const eu = b.usuarios.find((x) => x.id === usuario.id)!;
           eu.senhaHash = hashSenha(String(corpo.novaSenha));
+          eu.senhaTemporaria = false;
           await db.auditar(tx, lojaId, usuario.id, "usuario.senha_alterada", {});
         });
         // Trocar a senha derruba as outras sessões na hora e gira o token
@@ -571,7 +902,10 @@ export function criarServidor({ pool }: OpcoesServidor) {
         if (senhaErro) throw new ErroValidacao(senhaErro);
         const perfil = opcaoValida(corpo.perfil, "perfil", ["administrador", "despachante"] as const);
         const login = textoValido(corpo.login, "login", { max: 160 }).toLowerCase();
-        if (await db.buscarUsuarioPorLogin(pool, login)) {
+        if (
+          (await db.buscarUsuarioPorLogin(pool, login)) ||
+          (await db.buscarAdminPlataformaPorLogin(pool, login))
+        ) {
           return responder(res, 409, { erro: "Já existe conta com este login" });
         }
         const novo = await naLoja(async (b, tx) => {
@@ -1136,12 +1470,18 @@ async function principal(): Promise<void> {
   conferirAmbienteProducao();
   const pool = db.criarPool();
   await db.migrar(pool);
+  const plataforma = await db.garantirAdminPlataforma(pool);
+  if (plataforma === "criado") console.log("Administrador da plataforma criado pelas variáveis de ambiente (/plataforma)");
+  if (plataforma === "redefinido")
+    console.log("Senha do administrador da plataforma redefinida pelas variáveis — remova PLATAFORMA_ADMIN_REDEFINIR");
+  if (plataforma === "sem-variaveis" && PRODUCAO)
+    console.log("Painel da plataforma indisponível: defina PLATAFORMA_ADMIN_USUARIO e PLATAFORMA_ADMIN_SENHA no ambiente");
   if (await db.semearDemoSePedido(pool)) console.log("Seed de demonstração criado (SEED_DEMO=1)");
   await db.expurgarDadosAntigos(pool).catch(() => undefined);
   setInterval(() => void db.expurgarDadosAntigos(pool).catch(() => undefined), 24 * 3600_000).unref();
   const porta = Number(process.env.PORT ?? 3333);
   criarServidor({ pool }).listen(porta, () => {
-    console.log(`RotaCerta em http://localhost:${porta} (painel /painel, motoboy /motoboy)`);
+    console.log(`RotaCerta em http://localhost:${porta} (painel /painel, motoboy /motoboy, plataforma /plataforma)`);
     console.log(`Integração iFood: ${ifoodLigado() ? "LIGADA" : "desligada (modo manual/simulador)"}`);
     if (!existsSync(join(pastaWeb, "painel.html"))) console.warn("Aviso: web/painel.html não encontrado");
   });

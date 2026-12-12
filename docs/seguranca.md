@@ -95,6 +95,37 @@ O que continua protegendo, mesmo sem relogar:
 O motoboy só enxerga os próprios pedidos, extrato e conversas — sempre
 filtrado no servidor, nunca confiando na tela.
 
+### Superadministrador da plataforma (`/plataforma`)
+
+Papel separado, acima das lojas, em tabelas próprias
+(`plataforma_admins`/`plataforma_sessoes`) e cookie próprio
+(`rotacerta_plataforma`) — isolamento total nos dois sentidos, provado em
+teste: token/cookie de loja não abre a plataforma, e o superadmin não usa
+endpoint de operação de loja nenhuma. Ele gere apenas as lojas (listar,
+ativar/desativar, administradores, provisionar); **não** enxerga pedidos,
+faturamento ou conversas das lojas.
+
+- **Bootstrap sem senha no código**: `PLATAFORMA_ADMIN_USUARIO` e
+  `PLATAFORMA_ADMIN_SENHA` no ambiente (Render). Sem as variáveis, nenhum
+  superadmin é criado e `/plataforma` fica indisponível. A senha é
+  guardada só como hash scrypt; o ambiente não sobrescreve depois de
+  criada (recuperação só com `PLATAFORMA_ADMIN_REDEFINIR=1`, removido após
+  o uso, derrubando as sessões). Login com o mesmo rate limit e bloqueio
+  por falhas das lojas; mesma política de sessão longa (30 dias de
+  inatividade, rotação diária, detecção de reuso, revogação imediata).
+- **Loja desativada**: ninguém da loja loga (resposta clara só após a
+  senha correta), sessões existentes são revogadas na hora, eventos do
+  iFood são apenas registrados/auditados sem processamento e os dados
+  ficam preservados. Desativar exige confirmação + senha do superadmin.
+- **Senha temporária**: administrador de loja criado/redefinido pela
+  plataforma recebe senha forte gerada, mostrada **uma única vez** (nunca
+  vai para auditoria/log). No primeiro login, o servidor bloqueia tudo
+  exceto trocar a senha e sair — troca obrigatória de verdade, não só na
+  tela.
+- **Cadastro público de lojas**: aberto só até o superadmin existir
+  (`CADASTRO_PUBLICO_LOJAS=auto`, padrão); depois, loja nova só pelo
+  provisionamento na plataforma. `sempre`/`nunca` forçam o comportamento.
+
 ## Banco de dados (PostgreSQL)
 
 - Todas as consultas **parametrizadas** (sem concatenar texto do usuário em

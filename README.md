@@ -27,7 +27,12 @@ como a loja já faz hoje — o RotaCerta é **só logística**, do despacho em d
   **desligada por padrão**; liga com as credenciais do sandbox no ambiente.
   Webhook com assinatura HMAC pronto.
 - Seed de demonstração **só** com `SEED_DEMO=1` (proibido em produção).
-  Loja real nasce pelo cadastro na tela do painel.
+  Loja real nasce pelo cadastro na tela do painel — até o superadmin da
+  plataforma existir; depois, só pelo provisionamento (ver abaixo).
+- **Painel da plataforma** (`/plataforma`): acesso do dono do RotaCerta,
+  separado das lojas. Vê todas as lojas, ativa/desativa cada uma,
+  configura os administradores de cada loja e provisiona loja nova com
+  senha temporária. Não enxerga pedidos nem faturamento das lojas.
 - APK de teste (projeto irmão `controle-entregas-apk`): demonstração offline
   ou conectado nesta API pelo card "Servidor de teste" — login digitado,
   multi-loja transparente para o motoboy.
@@ -138,7 +143,36 @@ de migração.
 4. No APK, card **Servidor de teste**: cole a URL do Render e salve. Painel
    e motoboy passam a usar a API hospedada, com login digitado.
 
-### 5. Sandbox do iFood
+### 5. Seu acesso de administrador da plataforma (`/plataforma`)
+
+É o seu painel de dono: todas as lojas, ativar/desativar, administradores
+de cada loja e criação de loja nova quando vender. As lojas continuam
+entrando pelo painel delas (`/painel`); você não usa o login de loja nenhuma.
+
+1. No Render: serviço **rotacerta-teste** → **Environment** → preencha
+   `PLATAFORMA_ADMIN_USUARIO` (um e-mail/usuário só seu, diferente dos
+   logins das lojas) e `PLATAFORMA_ADMIN_SENHA` (senha forte, 10+
+   caracteres com letras e números). **Só lá** — nunca no chat, nunca no
+   repositório. Salve; o Render reinicia o serviço.
+2. Na subida, o sistema cria o seu acesso (a senha fica guardada só como
+   hash forte). Abra `https://<seu-servico>.onrender.com/plataforma` e
+   entre. "Manter conectado" funciona igual ao painel: 30 dias sem uso.
+3. A partir daí o **cadastro público de lojas fecha sozinho**: loja nova
+   só nasce no seu painel, em **+ Nova loja** (nome, localização no mapa,
+   administrador inicial e merchantId opcional). O sistema gera uma
+   **senha temporária** mostrada uma única vez para você repassar; no
+   primeiro login a loja é obrigada a trocar.
+4. **Desativar uma loja** (inadimplência, pausa): botão na loja, com
+   confirmação e a sua senha. Ninguém da loja entra (sessões caem na
+   hora), nenhum despacho/evento é processado para ela e os dados ficam
+   preservados. **Reativar** restaura tudo.
+5. Trocar a sua senha: **Minha senha** no topo do painel da plataforma
+   (derruba suas outras sessões). O ambiente **não** sobrescreve a senha
+   depois de criada. Se esquecer: no Render, ajuste `PLATAFORMA_ADMIN_SENHA`
+   e adicione `PLATAFORMA_ADMIN_REDEFINIR=1`, salve, entre com a nova e
+   **remova** a variável de redefinição em seguida.
+
+### 6. Sandbox do iFood
 
 Na aba **Configurações** do painel ficam os dados da loja, o mapa de
 localização e a **Integração iFood**: status (ligado/desligado), campo do
@@ -166,3 +200,8 @@ confirmação oficial. Detalhes em `docs/ifood-sandbox.md`.
 Ver `.env.example`. Obrigatórias em produção (`NODE_ENV=production`, o
 servidor recusa subir sem): `DATABASE_URL`, `SESSION_SECRET` (32+
 caracteres), `DATA_ENCRYPTION_KEY`. `SEED_DEMO=1` é proibido em produção.
+`PLATAFORMA_ADMIN_USUARIO`/`PLATAFORMA_ADMIN_SENHA` criam o acesso do dono
+em `/plataforma` (sem elas, o painel da plataforma fica indisponível e o
+cadastro público de lojas continua aberto).
+`CADASTRO_PUBLICO_LOJAS=auto|sempre|nunca` controla o cadastro público
+(padrão `auto`: aberto até o superadmin existir).

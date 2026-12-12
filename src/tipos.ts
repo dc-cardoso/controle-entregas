@@ -12,6 +12,7 @@ export interface Usuario {
   perfil: Perfil;
   motoboyId?: string; // quando perfil = motoboy
   ativo?: boolean; // false = conta desativada pelo administrador (sessões revogadas)
+  senhaTemporaria?: boolean; // senha gerada pela plataforma: troca obrigatória no 1º login
   desativadoEm?: string;
   desativadoPor?: string;
 }
@@ -179,6 +180,10 @@ export interface Banco {
     lat: number;
     lng: number;
     ifoodMerchantId?: string; // loja no iFood (por loja; segredos da app ficam no servidor)
+    ativa?: boolean; // false = loja desativada pela plataforma (ninguém entra; dados preservados)
+    desativadaEm?: string;
+    desativadaPor?: string;
+    criadaEm?: string;
   };
   usuarios: Usuario[];
   motoboys: Motoboy[];

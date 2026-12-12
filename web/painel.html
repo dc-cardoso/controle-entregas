@@ -422,7 +422,7 @@
     <small>Você não precisa relogar no uso normal: a sessão só expira após 30 dias sem usar. Desmarque em computador compartilhado.</small></span></label>
   <button class="primario" onclick="entrar()">Entrar</button>
   <p id="loginErro"></p>
-  <button class="sec" style="width:100%;margin-top:6px" onclick="alternarCadastro()">Primeira vez? Criar minha loja</button>
+  <button class="sec" id="btnAbrirCadastro" style="width:100%;margin-top:6px" onclick="alternarCadastro()">Primeira vez? Criar minha loja</button>
   <div id="cadastroLoja" style="display:none;margin-top:14px">
     <h2>Criar loja</h2>
     <p class="muted">Cria a loja e o administrador. Senha com 10+ caracteres, letras e números.</p>
@@ -652,6 +652,18 @@
     </div>
   </section>
 </main>
+<div id="trocaSenhaObrigatoria" style="display:none;position:fixed;inset:0;background:rgba(14,27,24,.72);z-index:60;padding:20px;overflow:auto">
+  <div style="max-width:400px;margin:9vh auto;background:var(--cartao);padding:30px 28px;border-radius:20px;box-shadow:var(--sombra);border:1px solid var(--linha)">
+    <h2 style="margin:0 0 4px">Troque sua senha</h2>
+    <p class="muted">Você entrou com uma senha temporária. Defina sua senha definitiva para continuar — 10+ caracteres, com letras e números.</p>
+    <input id="trocaSenhaAtual" type="password" placeholder="senha temporária atual" autocomplete="current-password" style="width:100%;margin:0 0 10px">
+    <input id="trocaSenhaNova" type="password" placeholder="nova senha" autocomplete="new-password" style="width:100%;margin:0 0 10px"
+      onkeydown="if(event.key==='Enter')confirmarTrocaSenha()">
+    <button class="primario" style="width:100%;padding:13px;font-size:16px" onclick="confirmarTrocaSenha()">Salvar nova senha e entrar</button>
+    <p id="trocaSenhaErro" style="color:var(--alerta);font-weight:600;min-height:1.2em"></p>
+    <button class="sec" style="width:100%" onclick="sair()">Sair</button>
+  </div>
+</div>
 <div id="toast" role="status"></div>
 
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
@@ -962,13 +974,15 @@ async function api(caminho, metodo='GET', corpo){
     token=''; localStorage.removeItem('rotacerta_logado');
     $('login').style.display='block'; $('app').style.display='none';
   }
-  if(!r.ok) throw new Error(d.erro||('HTTP '+r.status));
+  if(!r.ok){ const e = new Error(d.erro||('HTTP '+r.status)); e.dados = d; e.status = r.status; throw e; }
   return d;
 }
 async function entrar(){
   try{
     const d = await api('/api/login','POST',{login:$('loginUsuario').value,senha:$('loginSenha').value,manterConectado:$('manterConectado').checked,aparelhoId:aparelhoId(),aparelhoNome:'Painel da loja'});
-    token = 'cookie'; localStorage.setItem('rotacerta_logado','1'); carregar();
+    token = 'cookie'; localStorage.setItem('rotacerta_logado','1');
+    if(d.trocarSenhaObrigatoria){ mostrarTrocaSenhaObrigatoria($('loginSenha').value); return; }
+    carregar();
   }catch(e){ $('loginErro').textContent = e.message; }
 }
 function alternarCadastro(){
@@ -1008,7 +1022,34 @@ async function carregar(){
   try{ estado = await api('/api/estado'); token='cookie';
     localStorage.setItem('rotacerta_logado','1'); restaurandoSessao=false;
     $('login').style.display='none'; $('app').style.display='block'; render(); }
-  catch(e){ restaurandoSessao=false; if(!estado){ token=''; $('login').style.display='block'; $('app').style.display='none'; } }
+  catch(e){ restaurandoSessao=false;
+    if(e.dados && e.dados.trocarSenhaObrigatoria){ mostrarTrocaSenhaObrigatoria(''); return; }
+    if(!estado){ token=''; $('login').style.display='block'; $('app').style.display='none'; } }
+}
+function mostrarTrocaSenhaObrigatoria(senhaAtual){
+  $('login').style.display='none'; $('app').style.display='none';
+  $('trocaSenhaObrigatoria').style.display='block';
+  if(senhaAtual) $('trocaSenhaAtual').value = senhaAtual;
+  setTimeout(()=>$('trocaSenhaNova').focus(), 60);
+}
+async function confirmarTrocaSenha(){
+  try{
+    await api('/api/minha-senha','POST',{senhaAtual:$('trocaSenhaAtual').value,novaSenha:$('trocaSenhaNova').value});
+    $('trocaSenhaObrigatoria').style.display='none';
+    toast('Senha alterada. Bem-vindo(a) ao RotaCerta!');
+    carregar();
+  }catch(e){ $('trocaSenhaErro').textContent = e.message; }
+}
+// Cadastro público pode estar fechado (lojas novas só pela plataforma):
+// nesse caso o botão some da tela de login.
+async function conferirCadastroPublico(){
+  try{
+    const c = await api('/api/config-publica');
+    if(c.cadastroLojasAberto === false){
+      $('btnAbrirCadastro').style.display='none';
+      $('cadastroLoja').style.display='none';
+    }
+  }catch(e){ /* sem resposta, mantém o botão; o servidor decide */ }
 }
 const ICO = {
   dinheiro:'<svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"><rect x="2.5" y="6" width="19" height="12" rx="2"/><circle cx="12" cy="12" r="3"/></svg>',
@@ -1595,7 +1636,7 @@ async function reiniciar(){
 // Ao abrir/recarregar, quem manda é o cookie de sessão (30 dias com
 // "manter conectado"), não uma flag local: tenta restaurar sempre. Sem
 // sessão válida, o servidor responde 401 e a tela de login aparece.
-token = 'cookie'; carregar();
+token = 'cookie'; carregar(); conferirCadastroPublico();
 setInterval(()=>{
   if(!token || !estado) return;
   if(campoEmEdicao()){ refreshPendente = true; return; }

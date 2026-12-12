@@ -54,6 +54,21 @@ export function senhaAceitavel(senha: unknown): string | null {
   return null;
 }
 
+// Senha temporária forte e legível para repassar uma única vez (admin de
+// loja criado/redefinido pela plataforma). Sem caracteres ambíguos (0/O, 1/l).
+export function gerarSenhaTemporaria(): string {
+  const letras = "ABCDEFGHJKMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz";
+  const digitos = "23456789";
+  const alfabeto = letras + digitos;
+  const bytes = randomBytes(16);
+  const chars = [...bytes].map((b) => alfabeto[b % alfabeto.length]);
+  // Garante mistura de letras e números (política de senha).
+  chars[0] = letras[bytes[0] % letras.length];
+  chars[1] = digitos[bytes[1] % digitos.length];
+  const bruto = chars.join("");
+  return [bruto.slice(0, 4), bruto.slice(4, 8), bruto.slice(8, 12), bruto.slice(12, 16)].join("-");
+}
+
 // ------------------------------------------------- criptografia em repouso
 // Campos sensíveis (CPF, localizador do iFood, código do cliente, código de
 // devolução) são guardados cifrados com AES-256-GCM. A chave vem da variável

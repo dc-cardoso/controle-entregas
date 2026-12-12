@@ -1,0 +1,621 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>RotaCerta — Administração da plataforma</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<style>
+<style>
+  /* ===== RotaCerta · design system "asfalto e sinalização" ===== */
+  :root{
+    --tinta:#0e1b18; --tinta-2:#16302a; --papel:#eef2ef; --cartao:#ffffff;
+    --linha:#d8e0da; --texto:#14211d; --suave:#5c6f68;
+    --rota:#0b7a5c; --rota-escuro:#075c45; --rota-claro:#e2f2ec;
+    --sinal:#f2a900; --sinal-fundo:#fdf0d3; --sinal-texto:#6b4a00;
+    --alerta:#c93a2a; --alerta-fundo:#fdecea;
+    --maquininha:#2456c8; --maquininha-fundo:#e4ebfc;
+    --bebida:#a62b6e; --bebida-fundo:#fbe7f1;
+    --raio:16px; --raio-p:10px;
+    --sombra:0 1px 2px rgba(14,27,24,.06),0 8px 24px -12px rgba(14,27,24,.18);
+    --fonte:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;
+    --mono:ui-monospace,"SF Mono","Roboto Mono",Consolas,monospace;
+  }
+  @media (prefers-color-scheme:dark){
+    :root{--papel:#0b1512;--cartao:#13211d;--linha:#24382f;--texto:#e8f0ec;--suave:#93a89e;
+      --rota-claro:#12352a;--sinal-fundo:#3a2d08;--sinal-texto:#ffd97a;
+      --alerta-fundo:#3a1712;--maquininha-fundo:#16294f;--bebida-fundo:#3a1226;
+      --sombra:0 1px 2px rgba(0,0,0,.4),0 8px 24px -12px rgba(0,0,0,.6)}
+  }
+  *{box-sizing:border-box}
+  html{-webkit-text-size-adjust:100%}
+  body{font-family:var(--fonte);margin:0;background:var(--papel);color:var(--texto);
+       font-size:15px;line-height:1.45}
+  button{font-family:inherit;cursor:pointer}
+  :focus-visible{outline:3px solid var(--sinal);outline-offset:2px;border-radius:6px}
+  @media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+
+  /* ---- topo ---- */
+  header.topo{background:var(--tinta);color:#eef6f2;padding:calc(14px + env(safe-area-inset-top,0px)) calc(20px + env(safe-area-inset-right,0px)) 14px calc(20px + env(safe-area-inset-left,0px));display:flex;
+    gap:14px;align-items:center;flex-wrap:wrap;position:sticky;top:0;z-index:30;
+    box-shadow:0 6px 20px -10px rgba(14,27,24,.55)}
+  .marca{display:flex;align-items:center;gap:11px;min-width:0}
+  .marca svg{flex:none}
+  .marca .nome{font-size:21px;font-weight:850;letter-spacing:-.02em;line-height:1}
+  .marca .nome em{font-style:normal;color:var(--sinal)}
+  .marca .sub{font-size:11.5px;color:#9db8ad;letter-spacing:.04em;margin-top:3px}
+  #lojaInfo{font-size:13px;color:#c9ddd3;background:rgba(255,255,255,.07);
+    border:1px solid rgba(255,255,255,.14);padding:6px 12px;border-radius:999px}
+  #lojaInfo b{color:#fff}
+  .topo .espaco{flex:1}
+  .btn-topo{background:rgba(255,255,255,.08);color:#eef6f2;border:1px solid rgba(255,255,255,.18);
+    border-radius:999px;padding:8px 16px;font-weight:650;font-size:13.5px;transition:background .15s}
+  .btn-topo:hover{background:rgba(255,255,255,.16)}
+
+  /* ---- login ---- */
+  #login{max-width:400px;margin:calc(9vh + env(safe-area-inset-top,0px)) auto calc(24px + env(safe-area-inset-bottom,0px));background:var(--cartao);padding:30px 28px;
+    border-radius:20px;box-shadow:var(--sombra);border:1px solid var(--linha)}
+  #login .marca{color:var(--texto);margin-bottom:6px}
+  #login h2{margin:14px 0 4px;font-size:24px;letter-spacing:-.02em}
+  #login .muted{margin:0 0 18px}
+  #login input{width:100%;margin:0 0 10px}
+  #login button{width:100%;padding:13px;font-size:16px}
+  #loginErro{color:var(--alerta);font-weight:600;min-height:1.2em;margin:10px 0 0}
+  .passos-ifood{line-height:1.55;padding-left:22px}
+  .passos-ifood li{margin:0 0 8px}
+  .passos-ifood code{word-break:break-all;background:var(--fundo);padding:2px 6px;border-radius:6px}
+  .manter-conectado{display:flex;gap:9px;align-items:flex-start;font-size:13.5px;line-height:1.35;margin:4px 0 14px;cursor:pointer}
+  #login .manter-conectado input{width:auto;margin:2px 0 0;flex:none}
+  .manter-conectado small{display:block;color:var(--suave)}
+
+  /* ---- layout ---- */
+  main{padding:20px calc(20px + env(safe-area-inset-right,0px)) calc(28px + env(safe-area-inset-bottom,0px)) calc(20px + env(safe-area-inset-left,0px));max-width:980px;margin:0 auto}
+  #app{display:none}
+  .kpis{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-bottom:16px}
+  @media(max-width:760px){.kpis{grid-template-columns:repeat(2,1fr)}}
+  .kpi{background:var(--cartao);border:1px solid var(--linha);border-radius:var(--raio);
+    padding:14px 16px;box-shadow:var(--sombra)}
+  .kpi .num{font-size:30px;font-weight:850;letter-spacing:-.03em;line-height:1;
+    font-variant-numeric:tabular-nums}
+  .kpi .rot{font-size:12.5px;color:var(--suave);margin-top:5px;font-weight:600}
+  .kpi.destaque{background:var(--tinta);border-color:var(--tinta);color:#eef6f2}
+  .kpi.destaque .rot{color:#9db8ad}
+  .kpi.destaque .num{color:var(--sinal)}
+  .grade{display:grid;grid-template-columns:1.15fr .85fr;gap:16px;align-items:start}
+  @media(max-width:980px){.grade{grid-template-columns:1fr}}
+  section.bloco{background:var(--cartao);border:1px solid var(--linha);border-radius:20px;
+    padding:20px;box-shadow:var(--sombra);margin-bottom:16px;min-width:0}
+  section.bloco>h2{margin:0 0 4px;font-size:19px;letter-spacing:-.02em;
+    display:flex;align-items:center;gap:9px}
+  section.bloco>h2 svg{color:var(--rota);flex:none}
+  section.bloco h3{margin:20px 0 8px;font-size:14.5px;letter-spacing:-.01em}
+  .desc{color:var(--suave);font-size:13.5px;margin:0 0 14px}
+  .muted{color:var(--suave);font-size:13px}
+  hr.sep{border:0;border-top:1px dashed var(--linha);margin:20px 0}
+
+  /* ---- botões e campos ---- */
+  button.btn,button.primario{background:var(--rota);color:#fff;border:0;border-radius:12px;
+    padding:10px 18px;font-weight:750;font-size:14.5px;transition:background .15s,transform .1s}
+  button.btn:hover,button.primario:hover{background:var(--rota-escuro)}
+  button.btn:active,button.primario:active{transform:scale(.98)}
+  button.sec{background:transparent;color:var(--texto);border:1.5px solid var(--linha);
+    border-radius:12px;padding:9px 16px;font-weight:700;font-size:14px;transition:border-color .15s,background .15s}
+  button.sec:hover{border-color:var(--rota);background:var(--rota-claro)}
+  button.perigo{background:transparent;color:var(--alerta);border:1.5px solid var(--alerta);
+    border-radius:12px;padding:8px 14px;font-weight:700;font-size:13.5px}
+  button.perigo:hover{background:var(--alerta-fundo)}
+  button.mini{padding:6px 12px;font-size:13px;border-radius:9px}
+  input,select,textarea{font-family:inherit;font-size:15px;color:var(--texto);
+    background:var(--cartao);border:1.5px solid var(--linha);border-radius:11px;
+    padding:10px 12px;transition:border-color .15s}
+  input:focus,select:focus,textarea:focus{border-color:var(--rota);outline:none;
+    box-shadow:0 0 0 3px var(--rota-claro)}
+  textarea{font-family:var(--mono);font-size:13px;width:100%}
+  label{font-size:14px}
+  .linha-form{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+  .linha-form input,.linha-form select{min-width:0}
+  .acoes-topo{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px}
+
+  /* ---- card de pedido: trilho de rota ---- */
+  .pedido{position:relative;border:1.5px solid var(--linha);border-radius:var(--raio);
+    padding:16px 16px 16px 22px;margin:12px 0;background:var(--cartao);
+    transition:border-color .15s,box-shadow .15s}
+  .pedido::before{content:"";position:absolute;left:9px;top:16px;bottom:16px;width:0;
+    border-left:3px dashed var(--linha);border-radius:3px}
+  .pedido::after{content:"";position:absolute;left:5px;top:14px;width:11px;height:11px;
+    border-radius:50%;background:var(--cartao);border:3px solid var(--rota)}
+  .pedido.selecionavel{cursor:pointer}
+  .pedido.selecionado,.pedido:has(.selPedido:checked){
+    border:2.5px solid var(--rota);
+    background:linear-gradient(180deg,var(--rota-claro),var(--cartao) 58%);
+    box-shadow:0 0 0 4px var(--rota-claro),0 16px 32px -16px rgba(11,122,92,.65)}
+  .pedido.selecionado::before,.pedido:has(.selPedido:checked)::before{border-color:var(--rota)}
+  .pedido.selecionado::after,.pedido:has(.selPedido:checked)::after{background:var(--rota)}
+  .seletor-pedido{position:relative;flex:none;width:48px;height:48px;margin:-6px 0 -6px -4px;
+    display:inline-flex;align-items:center;justify-content:center;cursor:pointer;
+    border-radius:50%;-webkit-tap-highlight-color:transparent}
+  .seletor-pedido input{position:absolute;inset:0;width:100%;height:100%;opacity:0;margin:0;cursor:pointer}
+  .circulo-selecao{width:34px;height:34px;border-radius:50%;border:2.5px solid var(--suave);
+    background:var(--cartao);display:flex;align-items:center;justify-content:center;
+    transition:background .18s,border-color .18s,box-shadow .18s,transform .18s}
+  .circulo-selecao svg{width:20px;height:20px}
+  #toast{position:fixed;left:50%;bottom:calc(24px + env(safe-area-inset-bottom,0px));transform:translate(-50%,16px);z-index:60;
+    background:var(--tinta);color:#eef6f2;font-weight:700;font-size:14.5px;
+    padding:13px 20px;border-radius:13px;box-shadow:0 16px 38px -12px rgba(14,27,24,.65);
+    opacity:0;pointer-events:none;transition:opacity .2s,transform .2s;max-width:min(92vw,480px);
+    text-align:center}
+  #toast.mostra{opacity:1;transform:translate(-50%,0)}
+  #toast.erro{background:var(--alerta);color:#fff}
+  @media(max-width:560px){
+  #login.com-cadastro{max-width:560px}
+  .rotulo-local{font-weight:800;display:block;margin:14px 0 2px}
+  .dica-local{margin:0 0 8px}
+  .mapa-seletor{position:relative;z-index:0;height:300px;border:1.5px solid var(--linha);
+    border-radius:var(--raio);overflow:hidden;background:var(--papel)}
+  .mapa-seletor.alto{height:330px}
+  @media(max-width:560px){.mapa-seletor{height:280px}.mapa-seletor.alto{height:300px}}
+  .mapa-seletor .leaflet-container{height:100%;width:100%;z-index:0;
+    font-family:var(--fonte)}
+  .mapa-indisponivel{margin:0;padding:26px 18px;text-align:center;color:var(--suave);
+    font-size:13.5px}
+  .pin-loja-wrap{background:none;border:0}
+  .pin-loja{display:block;filter:drop-shadow(0 3px 4px rgba(14,27,24,.45))}
+  .btn-geo{width:100%;margin:10px 0 0}
+  .coords-linha{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:10px}
+  .coords-linha label{font-weight:750;font-size:13px;color:var(--suave)}
+  .coords-linha input{width:100%;margin:4px 0 0;font-variant-numeric:tabular-nums}
+  #login .coords-linha input{margin:4px 0 0}
+  input.invalido{border-color:var(--alerta)!important;box-shadow:0 0 0 3px var(--alerta-fundo)}
+  .erro-local{color:var(--alerta);font-weight:650;font-size:13.5px;min-height:1.2em;margin:8px 0 0}
+  .acoes-local{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+  .acoes-local .btn-geo{width:auto;margin:0;flex:1;min-width:190px}
+</style>
+</head>
+  #euInfo{font-size:13px;color:#c9ddd3;background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.14);padding:6px 12px;border-radius:999px}
+  #euInfo b{color:#fff}
+  .loja-card{border:1.5px solid var(--linha);border-radius:var(--raio);padding:16px;margin:12px 0;background:var(--cartao)}
+  .loja-card.desativada{opacity:.75;border-style:dashed}
+  .loja-cab{display:flex;gap:12px;justify-content:space-between;align-items:flex-start;flex-wrap:wrap}
+  .loja-card h4{margin:14px 0 6px;font-size:14px}
+  .selo{display:inline-block;font-size:11.5px;font-weight:800;padding:2px 9px;border-radius:999px;margin-left:8px;vertical-align:1px}
+  .selo.ativa{background:var(--rota-claro);color:var(--rota-escuro)}
+  .selo.inativa{background:var(--alerta-fundo);color:var(--alerta)}
+  .selo.temporaria{background:var(--sinal-fundo);color:var(--sinal-texto)}
+  .admin-linha{display:flex;gap:10px;justify-content:space-between;align-items:center;flex-wrap:wrap;padding:8px 0;border-top:1px dashed var(--linha)}
+  .admin-acoes{display:flex;gap:6px;flex-wrap:wrap}
+  .senha-temp{border:2px solid var(--sinal);background:var(--sinal-fundo);color:var(--sinal-texto);border-radius:var(--raio);padding:16px;margin:14px 0;line-height:1.7}
+  .senha-temp code{font-family:var(--mono);font-weight:800}
+  .senha-temp .senha-temp-valor{font-size:19px;letter-spacing:.04em}
+</style>
+</head>
+<body>
+<header class="topo" id="topo" style="display:none">
+  <div class="marca">
+    <svg width="38" height="38" viewBox="0 0 48 48" fill="none" aria-hidden="true">
+      <path d="M10 38 C10 24 38 26 38 12" stroke="#f2a900" stroke-width="3.4" stroke-linecap="round" stroke-dasharray="1 7"/>
+      <circle cx="10" cy="38" r="5" fill="#fff" stroke="#0e1b18" stroke-width="3"/>
+      <path d="M38 4c4.4 0 8 3.5 8 7.9 0 5.6-8 12.1-8 12.1S30 17.5 30 11.9C30 7.5 33.6 4 38 4Z" fill="#0b7a5c"/>
+      <circle cx="38" cy="12" r="3.2" fill="#fff"/>
+    </svg>
+    <div><div class="nome">Rota<em>Certa</em></div>
+    <div class="sub">ADMINISTRAÇÃO DA PLATAFORMA</div></div>
+  </div>
+  <span id="euInfo"></span>
+  <div class="espaco"></div>
+  <button class="btn-topo" onclick="alternarMinhaSenha()">Minha senha</button>
+  <button class="btn-topo" onclick="sair()">Sair</button>
+  <button class="btn-topo" onclick="sairTodos()">Sair de todos</button>
+</header>
+
+<div id="login">
+  <div class="marca">
+    <svg width="42" height="42" viewBox="0 0 48 48" fill="none" aria-hidden="true">
+      <path d="M10 38 C10 24 38 26 38 12" stroke="#f2a900" stroke-width="3.4" stroke-linecap="round" stroke-dasharray="1 7"/>
+      <circle cx="10" cy="38" r="5" fill="#fff" stroke="#0e1b18" stroke-width="3"/>
+      <path d="M38 4c4.4 0 8 3.5 8 7.9 0 5.6-8 12.1-8 12.1S30 17.5 30 11.9C30 7.5 33.6 4 38 4Z" fill="#0b7a5c"/>
+      <circle cx="38" cy="12" r="3.2" fill="#fff"/>
+    </svg>
+    <div><div class="nome">Rota<em>Certa</em></div>
+    <div class="sub" style="color:var(--suave)">ADMINISTRAÇÃO DA PLATAFORMA</div></div>
+  </div>
+  <h2>Entrar na plataforma</h2>
+  <p class="muted">Acesso do dono do RotaCerta: todas as lojas, ativar/desativar e administradores. Lojas entram pelo painel delas.</p>
+  <input id="loginUsuario" placeholder="usuário da plataforma" autocomplete="username">
+  <input id="loginSenha" type="password" placeholder="senha" autocomplete="current-password"
+    onkeydown="if(event.key==='Enter')entrar()">
+  <label class="manter-conectado"><input type="checkbox" id="manterConectado" checked>
+    <span><b>Manter conectado neste aparelho</b>
+    <small>Você não precisa relogar no uso normal: a sessão só expira após 30 dias sem usar. Desmarque em computador compartilhado.</small></span></label>
+  <button class="primario" onclick="entrar()">Entrar</button>
+  <p id="loginErro"></p>
+</div>
+
+<main id="app">
+  <section class="bloco" id="blocoMinhaSenha" style="display:none">
+    <h2>Minha senha</h2>
+    <p class="desc">Trocar a senha derruba suas sessões nos outros aparelhos na hora.</p>
+    <div class="linha-form">
+      <input id="senhaAtual" type="password" placeholder="senha atual" autocomplete="current-password" style="flex:1;min-width:180px">
+      <input id="senhaNova" type="password" placeholder="nova senha (10+ caracteres, letras e números)" autocomplete="new-password" style="flex:1;min-width:220px">
+      <button class="btn" onclick="trocarMinhaSenha()">Trocar senha</button>
+    </div>
+    <p id="minhaSenhaErro" style="color:var(--alerta);font-weight:600;min-height:1.2em"></p>
+  </section>
+
+  <section class="bloco">
+    <h2>Lojas <span class="muted" id="resumoLojas"></span></h2>
+    <p class="desc" id="descCadastro"></p>
+    <div class="linha-form">
+      <input id="buscaLoja" placeholder="Buscar loja ou administrador…" style="flex:1;min-width:200px" oninput="renderLojas()">
+      <button class="btn" onclick="alternarNovaLoja()">+ Nova loja</button>
+    </div>
+    <div id="novaLoja" style="display:none;margin-top:16px">
+      <h3 style="margin-top:0">Provisionar loja nova</h3>
+      <p class="desc">Cria a loja e o administrador inicial com <b>senha temporária</b> (aparece uma única vez para você repassar; a loja troca no primeiro login).</p>
+      <div class="linha-form">
+        <input id="nlNomeLoja" placeholder="nome da loja" style="flex:1;min-width:180px">
+        <input id="nlNomeAdmin" placeholder="nome do administrador" style="flex:1;min-width:180px">
+        <input id="nlEmailAdmin" placeholder="e-mail do administrador (login)" autocomplete="email" style="flex:1;min-width:200px">
+        <input id="nlMerchantId" placeholder="ID da loja no iFood (merchantId, opcional)" style="flex:1;min-width:220px">
+      </div>
+      <span class="rotulo-local">Onde fica a loja?</span>
+      <p class="muted dica-local">Arraste o mapa até o pin ficar exatamente sobre a loja. Você também pode tocar no ponto certo ou arrastar o próprio pin.</p>
+      <div id="mapaNovaLoja" class="mapa-seletor" role="application" aria-label="Mapa para marcar a localização da loja"></div>
+      <button type="button" class="sec btn-geo" id="nlUsarLocalizacao" onclick="usarMinhaLocalizacaoNovaLoja()">◎ Usar minha localização</button>
+      <div class="coords-linha">
+        <label>Latitude <input id="nlLat" placeholder="ex.: -15.826700" inputmode="decimal" value="-15.819000"></label>
+        <label>Longitude <input id="nlLng" placeholder="ex.: -48.113900" inputmode="decimal" value="-48.108000"></label>
+      </div>
+      <p id="nlLocalErro" class="erro-local" role="alert"></p>
+      <div class="linha-form" style="margin-top:10px">
+        <button class="primario" onclick="criarLojaPlataforma()">Criar loja</button>
+        <button class="sec" onclick="alternarNovaLoja()">Cancelar</button>
+      </div>
+      <p id="novaLojaErro" style="color:var(--alerta);font-weight:600;min-height:1.2em"></p>
+    </div>
+    <div id="senhaTemporariaBox"></div>
+    <div id="listaLojas" style="margin-top:14px"></div>
+  </section>
+</main>
+<div id="toast" role="status"></div>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+// Painel da plataforma: sessão em cookie httpOnly próprio
+// (rotacerta_plataforma), separado das lojas. "Manter conectado" = 30 dias
+// sem uso, mesma política do painel da loja e do APK.
+let estado = null, toastTimer = null, restaurandoSessao = true;
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+function toast(msg, erro){
+  const t = $('toast'); t.textContent = msg;
+  t.className = 'mostra' + (erro ? ' erro' : '');
+  clearTimeout(toastTimer); toastTimer = setTimeout(()=>{ t.className=''; }, 4200);
+}
+function aparelhoId(){
+  let id = localStorage.getItem('rotacerta_aparelho_id');
+  if(!id){
+    id = (window.crypto && crypto.randomUUID) ? crypto.randomUUID()
+      : 'aparelho-' + Date.now() + '-' + Math.random().toString(36).slice(2);
+    localStorage.setItem('rotacerta_aparelho_id', id);
+  }
+  return id;
+}
+async function api(caminho, metodo='GET', corpo){
+  const r = await fetch(caminho,{method:metodo,headers:{'Content-Type':'application/json','X-RotaCerta':'1'},credentials:'same-origin',body:corpo?JSON.stringify(corpo):undefined});
+  const d = await r.json().catch(()=>({}));
+  if(r.status===401 && caminho!=='/api/plataforma/login' && !restaurandoSessao){
+    $('login').style.display='block'; $('app').style.display='none'; $('topo').style.display='none';
+  }
+  if(!r.ok) throw new Error(d.erro||('HTTP '+r.status));
+  return d;
+}
+async function entrar(){
+  try{
+    await api('/api/plataforma/login','POST',{login:$('loginUsuario').value,senha:$('loginSenha').value,manterConectado:$('manterConectado').checked,aparelhoId:aparelhoId()});
+    $('loginSenha').value='';
+    carregar();
+  }catch(e){ $('loginErro').textContent = e.message; }
+}
+async function sair(){ try{ await api('/api/plataforma/logout','POST',{}); }catch(e){} location.reload(); }
+async function sairTodos(){
+  if(!confirm('Sair de todos os aparelhos? Todas as suas sessões da plataforma serão encerradas.')) return;
+  try{ await api('/api/plataforma/logout/todos','POST',{}); }catch(e){}
+  location.reload();
+}
+async function carregar(){
+  try{
+    estado = await api('/api/plataforma/estado');
+    restaurandoSessao = false;
+    $('login').style.display='none'; $('app').style.display='block'; $('topo').style.display='flex';
+    $('euInfo').innerHTML = '<b>' + esc(estado.eu.nome) + '</b> · ' + esc(estado.eu.login);
+    renderLojas();
+  }catch(e){
+    restaurandoSessao = false;
+    if(!estado){ $('login').style.display='block'; $('app').style.display='none'; $('topo').style.display='none'; }
+  }
+}
+const dataBR = iso => iso ? new Date(iso).toLocaleDateString('pt-BR') : '—';
+function renderLojas(){
+  if(!estado) return;
+  const busca = ($('buscaLoja').value || '').trim().toLowerCase();
+  const lojas = estado.lojas.filter(l => !busca
+    || l.nome.toLowerCase().includes(busca)
+    || l.administradores.some(a => (a.nome+' '+a.login).toLowerCase().includes(busca)));
+  const ativas = estado.lojas.filter(l=>l.ativa).length;
+  $('resumoLojas').textContent = '· ' + estado.lojas.length + ' no total, ' + ativas + ' ativa(s)';
+  $('descCadastro').textContent = estado.cadastroPublicoLojasAberto
+    ? 'Cadastro público de lojas ainda aberto. Com o seu acesso de plataforma criado, ele fecha automaticamente e novas lojas nascem aqui.'
+    : 'Cadastro público fechado: novas lojas só nascem aqui, no provisionamento.';
+  $('listaLojas').innerHTML = lojas.length ? lojas.map(l => `
+    <article class="loja-card ${l.ativa?'':'desativada'}">
+      <div class="loja-cab">
+        <div>
+          <b>${esc(l.nome)}</b>
+          <span class="selo ${l.ativa?'ativa':'inativa'}">${l.ativa?'Ativa':'Desativada'}</span>
+          <div class="muted">desde ${dataBR(l.criadaEm)} · ${l.totalMotoboys} motoboy(s) ·
+            iFood: ${l.ifoodMerchantId ? 'merchantId ' + esc(l.ifoodMerchantId) : 'sem merchantId vinculado'}${estado.ifoodLigado?'':' (integração desligada no servidor)'}
+            ${l.ativa?'':'<br>Desativada em ' + dataBR(l.desativadaEm) + (l.desativadaPor ? ' por ' + esc(l.desativadaPor) : '') + ' — ninguém da loja entra; dados preservados.'}
+          </div>
+        </div>
+        <div class="loja-acoes">
+          ${l.ativa
+            ? `<button class="perigo mini" onclick="desativarLoja('${l.id}','${esc(l.nome).replace(/'/g,"\\'")}')">Desativar loja</button>`
+            : `<button class="btn mini" onclick="reativarLoja('${l.id}')">Reativar loja</button>`}
+        </div>
+      </div>
+      <h4>Administradores</h4>
+      ${l.administradores.length ? l.administradores.map(a => `
+        <div class="admin-linha">
+          <span><b>${esc(a.nome)}</b> · ${esc(a.login)}
+            ${a.ativo?'':'<span class="selo inativa">desativado</span>'}
+            ${a.senhaTemporaria?'<span class="selo temporaria">senha temporária pendente</span>':''}</span>
+          <span class="admin-acoes">
+            <button class="sec mini" onclick="redefinirSenhaAdmin('${l.id}','${a.id}','${esc(a.login).replace(/'/g,"\\'")}')">Redefinir senha</button>
+            ${a.ativo
+              ? `<button class="perigo mini" onclick="desativarAdmin('${l.id}','${a.id}','${esc(a.nome).replace(/'/g,"\\'")}')">Desativar</button>`
+              : `<button class="sec mini" onclick="reativarAdmin('${l.id}','${a.id}')">Reativar</button>`}
+          </span>
+        </div>`).join('') : '<p class="muted">Nenhum administrador. Crie um abaixo para a loja conseguir entrar.</p>'}
+      <div class="linha-form" style="margin-top:10px">
+        <input id="novoAdminNome-${l.id}" placeholder="nome do novo administrador" style="flex:1;min-width:170px">
+        <input id="novoAdminLogin-${l.id}" placeholder="e-mail (login)" style="flex:1;min-width:190px">
+        <button class="sec" onclick="criarAdmin('${l.id}')">+ Administrador</button>
+      </div>
+    </article>`).join('')
+    : '<p class="muted">Nenhuma loja encontrada.</p>';
+}
+function mostrarSenhaTemporaria(titulo, login, senha){
+  $('senhaTemporariaBox').innerHTML = `
+    <div class="senha-temp" role="alert">
+      <b>${esc(titulo)}</b><br>
+      Login: <code>${esc(login)}</code><br>
+      Senha temporária: <code class="senha-temp-valor">${esc(senha)}</code>
+      <button class="sec mini" onclick="copiarSenhaTemporaria()">Copiar</button>
+      <div class="muted">Anote e repasse agora: ela só aparece desta vez. No primeiro login a loja é obrigada a trocar.</div>
+    </div>`;
+  $('senhaTemporariaBox').scrollIntoView({behavior:'smooth', block:'center'});
+}
+function copiarSenhaTemporaria(){
+  const el = document.querySelector('.senha-temp-valor');
+  if(el && navigator.clipboard) navigator.clipboard.writeText(el.textContent).then(()=>toast('Senha temporária copiada.'));
+}
+async function desativarLoja(id, nome){
+  if(!confirm('Desativar a loja "' + nome + '"?\n\nNinguém da loja (administradores, despachantes e motoboys) conseguirá entrar, as sessões abertas caem na hora e nenhum pedido será despachado. Os dados ficam preservados e você pode reativar quando quiser.')) return;
+  const senha = prompt('Para confirmar, digite a SUA senha da plataforma:');
+  if(!senha) return;
+  try{
+    const r = await api('/api/plataforma/lojas/' + id + '/desativar','POST',{confirmar:true, senhaConfirmacao:senha});
+    toast('Loja desativada. ' + (r.sessoesRevogadas||0) + ' sessão(ões) encerrada(s).');
+    carregar();
+  }catch(e){ toast(e.message, true); }
+}
+async function reativarLoja(id){
+  try{ await api('/api/plataforma/lojas/' + id + '/reativar','POST',{}); toast('Loja reativada.'); carregar(); }
+  catch(e){ toast(e.message, true); }
+}
+async function criarAdmin(lojaId){
+  try{
+    const r = await api('/api/plataforma/lojas/' + lojaId + '/administradores','POST',{
+      nome: $('novoAdminNome-' + lojaId).value, login: $('novoAdminLogin-' + lojaId).value});
+    mostrarSenhaTemporaria('Administrador criado', r.administrador.login, r.senhaTemporaria);
+    carregar();
+  }catch(e){ toast(e.message, true); }
+}
+async function redefinirSenhaAdmin(lojaId, adminId, login){
+  if(!confirm('Redefinir a senha de ' + login + '? As sessões dele caem e ele entra com uma senha temporária nova.')) return;
+  try{
+    const r = await api('/api/plataforma/lojas/' + lojaId + '/administradores/' + adminId + '/redefinir-senha','POST',{});
+    mostrarSenhaTemporaria('Senha redefinida', r.administrador.login, r.senhaTemporaria);
+    carregar();
+  }catch(e){ toast(e.message, true); }
+}
+async function desativarAdmin(lojaId, adminId, nome){
+  if(!confirm('Desativar o administrador ' + nome + '? Ele não entra mais e as sessões dele caem na hora.')) return;
+  try{ await api('/api/plataforma/lojas/' + lojaId + '/administradores/' + adminId + '/desativar','POST',{}); toast('Administrador desativado.'); carregar(); }
+  catch(e){ toast(e.message, true); }
+}
+async function reativarAdmin(lojaId, adminId){
+  try{ await api('/api/plataforma/lojas/' + lojaId + '/administradores/' + adminId + '/reativar','POST',{}); toast('Administrador reativado.'); carregar(); }
+  catch(e){ toast(e.message, true); }
+}
+function alternarMinhaSenha(){
+  const b = $('blocoMinhaSenha');
+  b.style.display = b.style.display === 'none' ? 'block' : 'none';
+}
+async function trocarMinhaSenha(){
+  try{
+    await api('/api/plataforma/minha-senha','POST',{senhaAtual:$('senhaAtual').value, novaSenha:$('senhaNova').value});
+    $('senhaAtual').value=''; $('senhaNova').value=''; $('minhaSenhaErro').textContent='';
+    $('blocoMinhaSenha').style.display='none';
+    toast('Senha alterada. Outras sessões foram encerradas.');
+  }catch(e){ $('minhaSenhaErro').textContent = e.message; }
+}
+let seletorNovaLoja = null;
+function alternarNovaLoja(){
+  const d = $('novaLoja');
+  const abrir = d.style.display === 'none';
+  d.style.display = abrir ? 'block' : 'none';
+  if(abrir) setTimeout(()=>{
+    if(!seletorNovaLoja) seletorNovaLoja = criarSeletorLocalizacao({
+      mapaId:'mapaNovaLoja', latId:'nlLat', lngId:'nlLng', erroId:'nlLocalErro',
+      centroInicial:CENTRO_PADRAO_LOJA, zoom:15});
+    seletorNovaLoja.iniciar();
+  }, 30);
+}
+function usarMinhaLocalizacaoNovaLoja(){
+  if(!navigator.geolocation){ toast('Este aparelho não oferece localização. Arraste o mapa até a loja.', true); return; }
+  toast('Buscando sua localização…');
+  navigator.geolocation.getCurrentPosition(
+    pos => { if(seletorNovaLoja) seletorNovaLoja.definir(pos.coords.latitude, pos.coords.longitude, {zoom:17, animar:true, marcarSujo:true});
+             toast('Pronto: confira se o pin está exatamente sobre a loja.'); },
+    erro => toast(erro && erro.code === 1
+      ? 'Localização não autorizada. Permita o acesso ou arraste o mapa até a loja.'
+      : 'Não consegui obter sua localização agora. Arraste o mapa até a loja.', true),
+    {enableHighAccuracy:true, timeout:10000, maximumAge:60000});
+}
+async function criarLojaPlataforma(){
+  const local = validarCoordenadas($('nlLat').value, $('nlLng').value);
+  if(!local.ok){ $('nlLocalErro').textContent = local.erro; return; }
+  try{
+    const r = await api('/api/plataforma/lojas','POST',{
+      nomeLoja:$('nlNomeLoja').value, nomeAdmin:$('nlNomeAdmin').value,
+      emailAdmin:$('nlEmailAdmin').value,
+      ifoodMerchantId:$('nlMerchantId').value || undefined,
+      lat:local.lat, lng:local.lng});
+    $('novaLoja').style.display='none';
+    mostrarSenhaTemporaria('Loja criada — administrador inicial', r.administrador.login, r.senhaTemporaria);
+    carregar();
+  }catch(e){ $('novaLojaErro').textContent = e.message; }
+}
+const parseNumero = v => Number(String(v ?? '').trim().replace(',', '.'));
+/* ===== Seletor de localização da loja (Leaflet + OpenStreetMap) =====
+   Mesmo componente no cadastro da primeira loja e na edição em
+   "Configurações": pin central — arrastar o mapa move o ponto, tocar no
+   mapa posiciona, o pin também pode ser arrastado. Latitude/longitude
+   atualizam ao vivo e continuam editáveis (ajuste fino move o pin).
+   Sem internet/CDN, os campos manuais continuam funcionando. */
+const CENTRO_PADRAO_LOJA = {lat:-15.819, lng:-48.108}; // Ceilândia/DF
+const formatarCoordenada = v => Number(v).toFixed(6);
+function validarCoordenadas(latTexto, lngTexto){
+  const lat = parseNumero(latTexto), lng = parseNumero(lngTexto);
+  if(String(latTexto ?? '').trim()==='' || !Number.isFinite(lat) || lat < -90 || lat > 90)
+    return {ok:false, erro:'Latitude inválida: use um número entre -90 e 90 (ex.: -15.826700).'};
+  if(String(lngTexto ?? '').trim()==='' || !Number.isFinite(lng) || lng < -180 || lng > 180)
+    return {ok:false, erro:'Longitude inválida: use um número entre -180 e 180 (ex.: -48.113900).'};
+  return {ok:true, lat, lng};
+}
+const PIN_LOJA_SVG = '<svg class="pin-loja" width="38" height="46" viewBox="0 0 38 46" aria-hidden="true">'
+  + '<path d="M19 1c8.8 0 16 7 16 15.6C35 27.4 19 45 19 45S3 27.4 3 16.6C3 8 10.2 1 19 1Z" fill="#c93a2a" stroke="#fff" stroke-width="2.4"/>'
+  + '<circle cx="19" cy="16.5" r="6.4" fill="#fff"/></svg>';
+function criarSeletorLocalizacao(opcoes){
+  const elMapa = $(opcoes.mapaId), elLat = $(opcoes.latId), elLng = $(opcoes.lngId);
+  const elErro = opcoes.erroId ? $(opcoes.erroId) : null;
+  const centroInicial = opcoes.centroInicial || CENTRO_PADRAO_LOJA;
+  let mapa = null, pin = null, sujo = false, fallbackMostrado = false;
+  let programatico = false, arrastandoPin = false;
+  function mostrarErro(msg){
+    if(elErro) elErro.textContent = msg || '';
+    elLat.classList.toggle('invalido', !!msg);
+    elLng.classList.toggle('invalido', !!msg);
+    elLat.setAttribute('aria-invalid', msg ? 'true' : 'false');
+    elLng.setAttribute('aria-invalid', msg ? 'true' : 'false');
+  }
+  function escreverCampos(lat, lng){
+    elLat.value = formatarCoordenada(lat);
+    elLng.value = formatarCoordenada(lng);
+  }
+  function definir(lat, lng, opts = {}){
+    escreverCampos(lat, lng);
+    mostrarErro('');
+    if(mapa){
+      programatico = true;
+      mapa.setView([lat, lng], opts.zoom || mapa.getZoom(), {animate: !!opts.animar});
+      if(pin) pin.setLatLng([lat, lng]);
+      programatico = false;
+    }
+    if(opts.limpo) sujo = false;
+    else if(opts.marcarSujo) sujo = true;
+  }
+  function aoDigitar(){
+    const v = validarCoordenadas(elLat.value, elLng.value);
+    if(!v.ok){ mostrarErro(v.erro); return; }
+    mostrarErro('');
+    sujo = true;
+    if(mapa){
+      programatico = true;
+      mapa.setView([v.lat, v.lng], mapa.getZoom(), {animate:false});
+      if(pin) pin.setLatLng([v.lat, v.lng]);
+      programatico = false;
+    }
+  }
+  elLat.addEventListener('input', aoDigitar);
+  elLng.addEventListener('input', aoDigitar);
+  [elLat, elLng].forEach(el => el.addEventListener('change', () => {
+    const v = validarCoordenadas(elLat.value, elLng.value);
+    if(v.ok) escreverCampos(v.lat, v.lng);
+  }));
+  function iniciar(){
+    if(mapa){ setTimeout(() => mapa.invalidateSize(), 30); return true; }
+    if(typeof L === 'undefined'){
+      if(fallbackMostrado) return false; // não desfaz coordenadas já digitadas
+      fallbackMostrado = true;
+      elMapa.innerHTML = '<p class="mapa-indisponivel">Mapa indisponível agora '
+        + '(sem conexão com o OpenStreetMap). Você ainda pode digitar a latitude '
+        + 'e a longitude nos campos abaixo.</p>';
+      if(!validarCoordenadas(elLat.value, elLng.value).ok)
+        escreverCampos(centroInicial.lat, centroInicial.lng);
+      return false;
+    }
+    mapa = L.map(elMapa, {scrollWheelZoom:true})
+      .setView([centroInicial.lat, centroInicial.lng], opcoes.zoom || 16);
+    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      maxZoom: 19,
+      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>',
+    }).addTo(mapa);
+    pin = L.marker(mapa.getCenter(), {
+      draggable: true,
+      title: 'Localização da loja',
+      alt: 'Pin da localização da loja',
+      icon: L.divIcon({className:'pin-loja-wrap', html:PIN_LOJA_SVG,
+        iconSize:[38,46], iconAnchor:[19,44]}),
+    }).addTo(mapa);
+    // Pin central: arrastar o mapa move o ponto e os campos acompanham.
+    mapa.on('move', () => {
+      if(arrastandoPin) return;
+      const c = mapa.getCenter();
+      pin.setLatLng(c);
+      escreverCampos(c.lat, c.lng);
+      mostrarErro('');
+      if(!programatico) sujo = true;
+    });
+    mapa.on('click', e => { sujo = true; mapa.panTo(e.latlng); });
+    pin.on('dragstart', () => { arrastandoPin = true; });
+    pin.on('drag', () => {
+      const c = pin.getLatLng();
+      escreverCampos(c.lat, c.lng);
+      mostrarErro('');
+      sujo = true;
+    });
+    pin.on('dragend', () => {
+      arrastandoPin = false;
+      mapa.panTo(pin.getLatLng()); // recentra: o pin volta a ser o centro
+    });
+    escreverCampos(centroInicial.lat, centroInicial.lng);
+    sujo = false;
+    setTimeout(() => mapa.invalidateSize(), 50);
+    return true;
+  }
+  return {
+    iniciar, definir, mostrarErro,
+    obter: () => validarCoordenadas(elLat.value, elLng.value),
+    estaSujo: () => sujo,
+    limpar: () => { sujo = false; },
+  };
+}
+
+// Ao abrir/recarregar, quem manda é o cookie de sessão da plataforma.
+carregar();
+</script>
+</body>
+</html>
