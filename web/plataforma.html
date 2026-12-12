@@ -60,6 +60,14 @@
   #login input{width:100%;margin:0 0 10px}
   #login button{width:100%;padding:13px;font-size:16px}
   #loginErro{color:var(--alerta);font-weight:600;min-height:1.2em;margin:10px 0 0}
+
+  /* Restauração de sessão: só um "carregando" neutro — nunca o login piscando */
+  #login{display:none}
+  #carregandoSessao{max-width:400px;margin:18vh auto 24px;text-align:center;color:var(--suave);font-weight:650}
+  #carregandoSessao .girando{width:34px;height:34px;margin:0 auto 12px;border-radius:50%;
+    border:4px solid var(--linha);border-top-color:var(--rota);animation:girar .8s linear infinite}
+  @keyframes girar{to{transform:rotate(360deg)}}
+  #btnEntrar:disabled{opacity:.65;cursor:wait}
   .passos-ifood{line-height:1.55;padding-left:22px}
   .passos-ifood li{margin:0 0 8px}
   .passos-ifood code{word-break:break-all;background:var(--fundo);padding:2px 6px;border-radius:6px}
@@ -205,6 +213,8 @@
   <button class="btn-topo" onclick="sairTodos()">Sair de todos</button>
 </header>
 
+<div id="carregandoSessao" role="status" aria-live="polite"><div class="girando"></div>Carregando…</div>
+
 <div id="login">
   <div class="marca">
     <svg width="42" height="42" viewBox="0 0 48 48" fill="none" aria-hidden="true">
@@ -224,7 +234,7 @@
   <label class="manter-conectado"><input type="checkbox" id="manterConectado" checked>
     <span><b>Manter conectado neste aparelho</b>
     <small>Você não precisa relogar no uso normal: a sessão só expira após 30 dias sem usar. Desmarque em computador compartilhado.</small></span></label>
-  <button class="primario" onclick="entrar()">Entrar</button>
+  <button class="primario" id="btnEntrar" onclick="entrar()">Entrar</button>
   <p id="loginErro"></p>
 </div>
 
@@ -283,6 +293,33 @@
 // (rotacerta_plataforma), separado das lojas. "Manter conectado" = 30 dias
 // sem uso, mesma política do painel da loja e do APK.
 let estado = null, toastTimer = null, restaurandoSessao = true;
+
+// ---- entrada sem piscar nem erro falso ----
+// Ao abrir/recarregar, só o "carregando" neutro aparece até a restauração
+// resolver. O formulário de login só surge sem sessão, limpo, sem erro.
+// "Senha incorreta" só após o envio manual recusado pelo servidor.
+let entrando = false;
+function mostrarCarregandoSessao(){
+  $('carregandoSessao').style.display='block';
+  $('login').style.display='none'; $('app').style.display='none';
+  const topo = $('topo'); if(topo) topo.style.display='none';
+}
+function mostrarLoginLimpo(){
+  $('loginErro').textContent='';
+  $('carregandoSessao').style.display='none';
+  $('login').style.display='block'; $('app').style.display='none';
+  const topo = $('topo'); if(topo) topo.style.display='none';
+}
+function mostrarApp(){
+  $('loginErro').textContent='';
+  $('carregandoSessao').style.display='none';
+  $('login').style.display='none'; $('app').style.display='block';
+  const topo = $('topo'); if(topo) topo.style.display='flex';
+}
+function travarBotaoEntrar(travar){
+  const b = $('btnEntrar'); if(!b) return;
+  b.disabled = travar; b.textContent = travar ? 'Entrando…' : 'Entrar';
+}
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 function toast(msg, erro){
@@ -303,17 +340,21 @@ async function api(caminho, metodo='GET', corpo){
   const r = await fetch(caminho,{method:metodo,headers:{'Content-Type':'application/json','X-RotaCerta':'1'},credentials:'same-origin',body:corpo?JSON.stringify(corpo):undefined});
   const d = await r.json().catch(()=>({}));
   if(r.status===401 && caminho!=='/api/plataforma/login' && !restaurandoSessao){
-    $('login').style.display='block'; $('app').style.display='none'; $('topo').style.display='none';
+    mostrarLoginLimpo();
   }
   if(!r.ok) throw new Error(d.erro||('HTTP '+r.status));
   return d;
 }
 async function entrar(){
+  if(entrando) return; entrando = true;
+  $('loginErro').textContent=''; travarBotaoEntrar(true);
   try{
     await api('/api/plataforma/login','POST',{login:$('loginUsuario').value,senha:$('loginSenha').value,manterConectado:$('manterConectado').checked,aparelhoId:aparelhoId()});
     $('loginSenha').value='';
-    carregar();
-  }catch(e){ $('loginErro').textContent = e.message; }
+    mostrarCarregandoSessao();
+    await carregar();
+  }catch(e){ mostrarLoginLimpo(); $('loginErro').textContent = e.message; }
+  finally{ entrando = false; travarBotaoEntrar(false); }
 }
 async function sair(){ try{ await api('/api/plataforma/logout','POST',{}); }catch(e){} location.reload(); }
 async function sairTodos(){
@@ -325,12 +366,12 @@ async function carregar(){
   try{
     estado = await api('/api/plataforma/estado');
     restaurandoSessao = false;
-    $('login').style.display='none'; $('app').style.display='block'; $('topo').style.display='flex';
+    mostrarApp();
     $('euInfo').innerHTML = '<b>' + esc(estado.eu.nome) + '</b> · ' + esc(estado.eu.login);
     renderLojas();
   }catch(e){
     restaurandoSessao = false;
-    if(!estado){ $('login').style.display='block'; $('app').style.display='none'; $('topo').style.display='none'; }
+    if(!estado){ mostrarLoginLimpo(); }
   }
 }
 const dataBR = iso => iso ? new Date(iso).toLocaleDateString('pt-BR') : '—';

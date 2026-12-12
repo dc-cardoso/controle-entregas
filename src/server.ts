@@ -37,6 +37,7 @@ import {
   tokenDaLoja,
 } from "./ifood/conexao.js";
 import { pedidoSimulado } from "./ifood/simulador.js";
+import { criarSincronizadorIfood, processarEventoIfood } from "./ifood/ingestao.js";
 import type { Banco, Usuario } from "./tipos.js";
 import { agora, mascararCpf, novoId } from "./util.js";
 import {
@@ -304,30 +305,33 @@ export function criarServidor({ pool }: OpcoesServidor) {
         if (!assinaturaValida(bruto, assinatura, segredo)) {
           return responder(res, 401, { erro: "Assinatura inválida" });
         }
-        let evento: Record<string, unknown> = {};
+        let payload: unknown;
         try {
-          evento = corpoObjeto(JSON.parse(bruto.toString("utf8")));
+          payload = JSON.parse(bruto.toString("utf8"));
         } catch {
           throw new ErroValidacao("JSON inválido");
         }
-        // Roteamento por loja: o merchantId do evento aponta para a loja
-        // dona dele (Configurações -> Integração iFood). Auditoria mínima,
-        // sem dados do cliente; o processamento do evento (buscar detalhes
-        // etc.) entra com o sandbox ligado.
-        const merchantId =
-          typeof evento.merchantId === "string" ? evento.merchantId.slice(0, 80) : null;
-        const lojaDoEvento = merchantId
-          ? await db.buscarLojaPorMerchantId(pool, merchantId)
-          : null;
-        // Loja desativada pela plataforma: evento só é registrado/auditado,
-        // nenhum despacho/processamento acontece para ela.
-        await db.auditar(pool, lojaDoEvento?.id ?? null, null, "ifood.webhook", {
-          code: typeof evento.code === "string" ? evento.code.slice(0, 40) : null,
-          orderId: typeof evento.orderId === "string" ? evento.orderId.slice(0, 64) : null,
-          merchantReconhecido: Boolean(lojaDoEvento),
-          lojaDesativada: lojaDoEvento ? !lojaDoEvento.ativa : false,
-        });
-        return responder(res, 202, { ok: true });
+        // Um evento só ou { events: [...] } (formas documentadas). Cada um
+        // passa pelo MESMO caminho idempotente do polling: merchantId
+        // roteia para a loja dona, loja desativada só audita, merchant
+        // desconhecido é ignorado com segurança e repetição não duplica.
+        const eventos = Array.isArray(payload)
+          ? payload
+          : Array.isArray((payload as { events?: unknown })?.events)
+            ? (payload as { events: unknown[] }).events
+            : [corpoObjeto(payload)];
+        let falhas = 0;
+        for (const evento of eventos.slice(0, 100)) {
+          try {
+            await processarEventoIfood(pool, evento, { origem: "webhook" });
+          } catch {
+            falhas += 1;
+          }
+        }
+        // Falha transitória (detalhes/API): 502 para o iFood tentar de
+        // novo; o polling de 30s também pega o evento sem ack.
+        if (falhas) return responder(res, 502, { ok: false, falhas });
+        return responder(res, 202, { ok: true, eventos: eventos.length });
       }
 
       // ---- cadastro de loja nova (loja + administrador) ----
@@ -831,6 +835,7 @@ export function criarServidor({ pool }: OpcoesServidor) {
       if (metodo === "GET" && caminho === "/api/estado") {
         if (!ehLoja) return responder(res, 403, { erro: "Sem acesso" });
         const conexaoDistribuida = await db.statusConexaoIfoodLoja(pool, lojaId);
+        const sincronizacaoIfood = await db.statusSincronizacaoIfood(pool, lojaId);
         const estado = await naLoja((b) => {
           db.garantirDiarias(b);
           return {
@@ -852,6 +857,8 @@ export function criarServidor({ pool }: OpcoesServidor) {
               webhookUrl: `${urlPublica(req)}/api/ifood/webhook`,
               // Autorização distribuída desta loja (só status, nunca token).
               distribuido: conexaoDistribuida,
+              // Última verificação/pedido/erro da ingestão (polling/webhook).
+              sincronizacao: sincronizacaoIfood,
             },
           };
         });
@@ -1737,9 +1744,16 @@ async function principal(): Promise<void> {
   await db.expurgarDadosAntigos(pool).catch(() => undefined);
   setInterval(() => void db.expurgarDadosAntigos(pool).catch(() => undefined), 24 * 3600_000).unref();
   const porta = Number(process.env.PORT ?? 3333);
+  // Polling de eventos do iFood (30s) só com a integração ligada; falha da
+  // API nunca impede a subida nem derruba o servidor (backoff interno).
+  const sincronizadorIfood = criarSincronizadorIfood(pool);
+  const pollingIfood = sincronizadorIfood.iniciar();
   criarServidor({ pool }).listen(porta, () => {
     console.log(`RotaCerta em http://localhost:${porta} (painel /painel, motoboy /motoboy, plataforma /plataforma)`);
-    console.log(`Integração iFood: ${ifoodLigado() ? "LIGADA" : "desligada (modo manual/simulador)"}`);
+    console.log(
+      `Integração iFood: ${ifoodLigado() ? "LIGADA" : "desligada (modo manual/simulador)"}` +
+        (pollingIfood ? " · polling de eventos a cada 30s" : ""),
+    );
     if (!existsSync(join(pastaWeb, "painel.html"))) console.warn("Aviso: web/painel.html não encontrado");
   });
 }

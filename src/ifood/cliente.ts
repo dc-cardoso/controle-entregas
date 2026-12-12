@@ -43,9 +43,19 @@ export class ErroIfood extends Error {
   constructor(
     readonly etapa: "autenticacao" | "api",
     readonly status?: number,
+    readonly retryAfterMs?: number,
   ) {
     super(`iFood ${etapa}${status ? ` HTTP ${status}` : ""}`);
   }
+}
+
+function retryAfterMs(resp: Response): number | undefined {
+  const bruto = resp.headers.get("retry-after");
+  if (!bruto) return undefined;
+  const segundos = Number(bruto);
+  if (Number.isFinite(segundos) && segundos >= 0) return segundos * 1000;
+  const quando = Date.parse(bruto);
+  return Number.isFinite(quando) ? Math.max(0, quando - Date.now()) : undefined;
 }
 
 export interface TokensIfood {
@@ -79,7 +89,7 @@ async function postFormulario(caminho: string, campos: Record<string, string>): 
   } catch {
     throw new ErroIfood("autenticacao");
   }
-  if (!resp.ok) throw new ErroIfood("autenticacao", resp.status);
+  if (!resp.ok) throw new ErroIfood("autenticacao", resp.status, retryAfterMs(resp));
   return resp.json().catch(() => null);
 }
 
@@ -202,6 +212,7 @@ async function chamar(
   metodo: "GET" | "POST",
   corpo?: unknown,
   tokenDaLoja?: string,
+  headersExtras?: Record<string, string>,
 ) {
   const token = tokenDaLoja ?? (await obterToken());
   let resp: Response;
@@ -212,27 +223,58 @@ async function chamar(
       headers: {
         Authorization: `Bearer ${token}`,
         "Content-Type": "application/json",
+        ...headersExtras,
       },
       body: corpo === undefined ? undefined : JSON.stringify(corpo),
     });
   } catch {
     throw new ErroIfood("api");
   }
-  if (!resp.ok) throw new ErroIfood("api", resp.status);
+  if (!resp.ok) throw new ErroIfood("api", resp.status, retryAfterMs(resp));
   return resp.status === 202 || resp.status === 204 ? null : resp.json();
 }
 
 export interface EventoIfood {
   id: string;
-  code: string; // ex.: CONFIRMED, CANCELLED, DISPATCHED
+  code: string; // código curto oficial (PLC, CFM, RTP, CAN...)
+  fullCode?: string; // código completo oficial (PLACED, CONFIRMED...)
   orderId: string;
+  merchantId?: string;
+  category?: string;
+  salesChannel?: string;
   createdAt: string;
+  metadata?: Record<string, unknown>;
 }
 
-// Polling de eventos (intervalo recomendado: 30s). Webhook entra depois,
-// com endpoint HTTPS público e validação de assinatura.
-export const buscarEventos = (tokenDaLoja?: string): Promise<EventoIfood[]> =>
-  chamar("/order/v1.0/orders:polling", "GET", undefined, tokenDaLoja) as Promise<EventoIfood[]>;
+// Polling de eventos (intervalo oficial recomendado: 30s; 204 = nenhum
+// evento). Com token que alcança várias lojas, o filtro
+// x-polling-merchants limita a resposta às lojas pedidas (máx. 100 IDs).
+// A resposta oficial já foi documentada como lista direta e como
+// { events: [...] }; aceitamos as duas formas.
+export async function buscarEventos(
+  tokenDaLoja?: string,
+  merchantIds?: string[],
+): Promise<EventoIfood[]> {
+  const filtro = (merchantIds ?? []).filter(Boolean).slice(0, 100);
+  const dados = await chamar(
+    "/order/v1.0/orders:polling",
+    "GET",
+    undefined,
+    tokenDaLoja,
+    filtro.length ? { "x-polling-merchants": filtro.join(",") } : undefined,
+  );
+  const lista = Array.isArray(dados)
+    ? dados
+    : Array.isArray((dados as { events?: unknown })?.events)
+      ? (dados as { events: unknown[] }).events
+      : [];
+  return lista.filter(
+    (e): e is EventoIfood =>
+      Boolean(e) && typeof e === "object" &&
+      typeof (e as EventoIfood).id === "string" &&
+      typeof (e as EventoIfood).orderId === "string",
+  );
+}
 
 export const confirmarLeituraEventos = (ids: string[], tokenDaLoja?: string) =>
   chamar("/order/v1.0/orders:acknowledgment", "POST", { acknowledgedEventIds: ids }, tokenDaLoja);
@@ -240,20 +282,20 @@ export const confirmarLeituraEventos = (ids: string[], tokenDaLoja?: string) =>
 // Detalhes completos: itens, cliente, endereço escrito + coordenadas,
 // pagamento e localizador (phone.localizer). Disponíveis por 7 dias.
 export const detalhesPedido = (orderId: string, tokenDaLoja?: string) =>
-  chamar(`/order/v1.0/orders/${orderId}`, "GET", undefined, tokenDaLoja);
+  chamar(`/order/v1.0/orders/${encodeURIComponent(orderId)}`, "GET", undefined, tokenDaLoja);
 
 // Marcar pronto (antes do despacho, fluxo de entrega própria).
 export const marcarProntoIfood = (orderId: string, tokenDaLoja?: string) =>
-  chamar(`/order/v1.0/orders/${orderId}/readyToPickup`, "POST", {}, tokenDaLoja);
+  chamar(`/order/v1.0/orders/${encodeURIComponent(orderId)}/readyToPickup`, "POST", {}, tokenDaLoja);
 
 // Despachar entrega própria: avisa o iFood (e o cliente) que saiu para entrega.
 export const despacharIfood = (orderId: string, tokenDaLoja?: string) =>
-  chamar(`/order/v1.0/orders/${orderId}/dispatch`, "POST", { deliveredBy: "MERCHANT" }, tokenDaLoja);
+  chamar(`/order/v1.0/orders/${encodeURIComponent(orderId)}/dispatch`, "POST", { deliveredBy: "MERCHANT" }, tokenDaLoja);
 
 // Confirmar entrega oficialmente: código = localizador do pedido.
 // O código do cliente digitado no app do motoboy fica como prova interna.
 export const confirmarEntregaIfood = (orderId: string, localizador: string, tokenDaLoja?: string) =>
-  chamar(`/order/v1.0/orders/${orderId}/verifyDeliveryCode`, "POST", { code: localizador }, tokenDaLoja);
+  chamar(`/order/v1.0/orders/${encodeURIComponent(orderId)}/verifyDeliveryCode`, "POST", { code: localizador }, tokenDaLoja);
 
 export interface LojaAutorizadaIfood {
   id: string;

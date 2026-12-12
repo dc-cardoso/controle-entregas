@@ -188,11 +188,16 @@ status, a URL do webhook
 (`https://<seu-servico>.onrender.com/api/ifood/webhook`) e o passo a passo
 de onde colar as credenciais do aplicativo (Render → serviço →
 **Environment** → `IFOOD_CLIENT_ID`/`IFOOD_CLIENT_SECRET`). Segredo nunca
-fica no app nem vai por chat. Com a loja conectada, gere um pedido de
-teste no Portal do Desenvolvedor e valide o fluxo: pedido no painel →
-despacho avisa o iFood → motoboy confirma com o código do cliente →
-confirmação oficial. Detalhes, fontes e incertezas em
-`docs/ifood-sandbox.md`.
+fica no app nem vai por chat. Com a loja conectada, a ingestão de pedidos
+fica ligada: polling de eventos a cada 30s (e webhook pelo mesmo caminho
+idempotente, sem duplicar) faz o pedido aparecer no painel como
+**Aguardando confirmação**; a loja confirma como já faz e ele libera para
+despacho. As Configurações mostram a última verificação, o último pedido
+recebido e o erro recente da sincronização. Para testar: Portal do
+Desenvolvedor → **Testes → Gerar pedido de teste** → selecionar a loja →
+pedido no painel em até ~30s → despacho avisa o iFood → motoboy confirma
+com o código do cliente → confirmação oficial. Detalhes, fontes e
+incertezas em `docs/ifood-sandbox.md`.
 
 ## Backup e exportação
 

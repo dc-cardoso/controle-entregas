@@ -282,10 +282,12 @@ test("desativar loja: confirmação + senha, sessões caem, login barrado, webho
   });
   assert.equal(hook.status, 202);
   const { rows } = await pool.query(
-    "SELECT detalhe FROM auditoria WHERE acao = 'ifood.webhook' ORDER BY criado_em DESC LIMIT 1",
+    "SELECT detalhe FROM auditoria WHERE acao = 'ifood.evento_loja_desativada' ORDER BY criado_em DESC LIMIT 1",
   );
+  assert.equal(rows.length, 1, "evento da loja desativada fica auditado, sem criar pedido");
   const detalhe = typeof rows[0].detalhe === "string" ? JSON.parse(rows[0].detalhe) : rows[0].detalhe;
-  assert.equal(detalhe.lojaDesativada, true);
+  assert.equal(detalhe.code, "PLACED");
+  assert.equal(detalhe.origem, "webhook");
 
   const estado = await chamar("/api/plataforma/estado", { token: tokenPlat });
   const b = estado.dados.lojas.find((l: { id: string }) => l.id === lojaB);

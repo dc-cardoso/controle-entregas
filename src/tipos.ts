@@ -40,6 +40,7 @@ export interface Motoboy {
 export type FormaPagamento = "online" | "dinheiro" | "maquininha";
 
 export type StatusPedido =
+  | "aguardando_confirmacao" // chegou do iFood (PLACED); loja confirma como já faz hoje
   | "confirmado" // confirmado no iFood (pela loja, como hoje), aguardando preparo
   | "pronto"
   | "despachado"

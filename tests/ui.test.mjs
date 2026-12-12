@@ -27,7 +27,10 @@ const estadoFake = () => ({
   eu: { id: "u1", nome: "Admin", perfil: "administrador" },
   ifoodLigado: false,
   integracaoIfood: { ligado: false, credenciaisPresentes: false, webhookConfigurado: false,
-    merchantId: "merchant-demo-1", webhookUrl: "https://rotacerta-teste.onrender.com/api/ifood/webhook" },
+    merchantId: "merchant-demo-1", webhookUrl: "https://rotacerta-teste.onrender.com/api/ifood/webhook",
+    distribuido: { conectado: false, precisaReconectar: false, conectadoEm: null },
+    sincronizacao: { ultimaVerificacaoEm: "2026-12-12T20:00:00.000Z",
+      ultimoPedidoEm: "2026-12-12T19:59:00.000Z", ultimoErroEm: null, ultimoErro: null } },
   pedidos: [pedido("p1", "1001"), pedido("p2", "1002"), pedido("p3", "1003")],
   motoboys: [
     { id: "m1", nome: "Carlos", placa: "ABC1D23", cpf: "***.***.***-01", ativoHoje: true, status: "na_loja", ordemFila: 1, diaria: 80 },
@@ -284,8 +287,13 @@ for (const [rotulo, caminho] of [
     ok(dEd.getElementById("cfgMerchantId").value === "merchant-teste-9" &&
        dEd.getElementById("cfgMerchantId").dataset.sujo === "1",
        "'Usar este ID' preenche o merchantId para o admin salvar");
-    ok(textoCfg.includes("Usar este ID") && textoCfg.includes("simulador"),
-       "passo a passo explica escolher a loja e gerar pedido no simulador");
+    ok(textoCfg.includes("Usar este ID") && textoCfg.includes("Gerar pedido de teste") &&
+       textoCfg.includes("Ramal Bujari, 100") && textoCfg.includes("30 segundos"),
+       "passo a passo explica escolher a loja e gerar o pedido de teste");
+    ok(dEd.getElementById("cfgStatusSincronizacao").textContent.includes("Sincronização de pedidos") &&
+       dEd.getElementById("cfgStatusSincronizacao").textContent.includes("última verificação") &&
+       dEd.getElementById("cfgStatusSincronizacao").textContent.includes("último pedido recebido"),
+       "configurações mostram última verificação e último pedido da sincronização");
     // Fluxo distribuído: conectar loja ao iFood (userCode -> código do portal)
     ok(textoCfg.includes("Conectar loja ao iFood") && textoCfg.includes("Distribuído") &&
        textoCfg.includes("Centralizado") && textoCfg.includes("Portal do Parceiro"),
@@ -330,6 +338,18 @@ for (const [rotulo, caminho] of [
     ok(chamadasLoc.some(c => c.caminho === "/api/ifood/desconectar") &&
        dEd.getElementById("cfgConectarResultado").textContent.includes("desconectada"),
        "desconectar chama a API e confirma na tela");
+    // Pedido do iFood aguardando confirmação: aparece na fila, sem selecionar p/ despacho
+    const estadoAguardando = estadoFake();
+    estadoAguardando.pedidos = [{ ...pedido("p-aguardando", "9001"),
+      status: "aguardando_confirmacao" }];
+    wEd.eval(`estado = ${JSON.stringify(estadoAguardando)}; render();`);
+    const cardAguardando = dEd.querySelector('[data-pedido-card="p-aguardando"]');
+    ok(!!cardAguardando &&
+       cardAguardando.textContent.includes("Aguardando confirmação no iFood") &&
+       cardAguardando.textContent.includes("Confirme este pedido do jeito que a loja já faz") &&
+       !cardAguardando.querySelector(".selPedido") &&
+       dEd.getElementById("kpiFila").textContent === "1",
+       "pedido aguardando confirmação aparece na fila, mas não é selecionável p/ despacho");
     // Reload: restauração tenta o cookie sempre, sem depender de flag local
     ok(html.includes("token = 'cookie'; carregar();") &&
        !html.includes("if(localStorage.getItem('rotacerta_logado'))"),
@@ -737,6 +757,112 @@ ok(mainTs.includes("env(safe-area-inset-top"), "barra de troca de papel respeita
      && wPainel.document.getElementById("trocaSenhaAtual").value === "temp-1234",
      "overlay de troca obrigatória abre com a senha temporária preenchida");
   wPainel.close();
+}
+
+// ===== Login sem piscar nem "senha incorreta" falsa (todas as telas) =====
+{
+  console.log("Login (painel, plataforma, motoboy):");
+  const dormirL = ms => new Promise(r => setTimeout(r, ms));
+  const telas = [
+    { nome: "painel da loja", arq: join(raiz, "web", "painel.html"),
+      estado: "/api/estado", login: "/api/login", corpoEstado: () => estadoFake() },
+    { nome: "plataforma", arq: join(raiz, "web", "plataforma.html"),
+      estado: "/api/plataforma/estado", login: "/api/plataforma/login",
+      corpoEstado: () => ({ eu: { id: "p1", nome: "Daniel", login: "daniel@rotacerta.com" },
+        ifoodLigado: false, cadastroPublicoLojasAberto: false, lojas: [] }) },
+    { nome: "motoboy", arq: join(raiz, "web", "motoboy.html"),
+      estado: "/api/meu", login: "/api/login",
+      corpoEstado: () => ({ eu: { nome: "Carlos", status: "na_loja" }, loja: { nome: "Sushi Demo" },
+        saldo: 0, pedidos: [], mensagens: [], solicitacoes: [], lancamentos: [],
+        tabela: { versao: 1, faixas: [{ ateKm: 3, valor: 7 }], regioes: [] } }) },
+  ];
+  const resp = (status, corpo) => ({ ok: status < 300, status,
+    headers: { get: () => null }, json: async () => corpo });
+  function abrirTela(tela, controle) {
+    const dom = new JSDOM(readFileSync(tela.arq, "utf8"), {
+      url: "http://localhost/", runScripts: "dangerously", pretendToBeVisual: true,
+      beforeParse(window) {
+        window.scrollTo = () => {};
+        window.fetch = (caminho) => {
+          if (caminho === tela.estado) {
+            const r = controle.sessaoValida
+              ? resp(200, tela.corpoEstado()) : resp(401, { erro: "Faça login" });
+            return controle.segurarEstado
+              ? new Promise(res => { controle.liberarEstado = () => res(r); })
+              : Promise.resolve(r);
+          }
+          if (caminho === tela.login) {
+            controle.chamadasLogin++;
+            const r = controle.senhaCerta
+              ? resp(200, { usuario: { perfil: "motoboy" }, token: "tok" })
+              : resp(401, { erro: "Login ou senha incorretos" });
+            return controle.segurarLogin
+              ? new Promise(res => { controle.liberarLogin = () => res(r); })
+              : Promise.resolve(r);
+          }
+          return Promise.resolve(resp(200, {}));
+        };
+      },
+    });
+    return dom.window;
+  }
+  for (const tela of telas) {
+    // 1) Reload com sessão válida: só "carregando", login nunca aparece
+    let c = { sessaoValida: true, segurarEstado: true, chamadasLogin: 0 };
+    let w = abrirTela(tela, c); let d = w.document;
+    ok(w.getComputedStyle(d.getElementById("login")).display === "none"
+       && d.getElementById("carregandoSessao").style.display !== "none"
+       && d.getElementById("loginErro").textContent === "",
+       tela.nome + ": reload com sessão mostra só carregando, sem login nem erro");
+    c.liberarEstado(); await dormirL(60);
+    ok(d.getElementById("app").style.display === "block"
+       && d.getElementById("login").style.display === "none"
+       && d.getElementById("carregandoSessao").style.display === "none"
+       && d.getElementById("loginErro").textContent === "",
+       tela.nome + ": sessão restaurada entra direto, sem erro");
+    w.close();
+
+    // 2) Reload sem sessão: login limpo, sem erro
+    c = { sessaoValida: false, chamadasLogin: 0 };
+    w = abrirTela(tela, c); d = w.document;
+    await dormirL(60);
+    ok(d.getElementById("login").style.display === "block"
+       && d.getElementById("carregandoSessao").style.display === "none"
+       && d.getElementById("loginErro").textContent === "",
+       tela.nome + ": sem sessão mostra login limpo, sem 'senha incorreta'");
+    // 3) Senha errada de verdade: erro uma vez, sem duplo envio
+    d.getElementById("loginUsuario").value = "alguem@teste.com";
+    d.getElementById("loginSenha").value = "errada";
+    const p1 = w.eval("entrar()"); const p2 = w.eval("entrar()");
+    await Promise.all([p1, p2]); await dormirL(20);
+    ok(c.chamadasLogin === 1
+       && d.getElementById("loginErro").textContent === "Login ou senha incorretos"
+       && d.getElementById("login").style.display === "block"
+       && !d.getElementById("btnEntrar").disabled,
+       tela.nome + ": senha errada mostra erro uma vez, botão liberado");
+    // 4) Login certo: limpa o erro, botão travado durante, entra sem erro
+    c.senhaCerta = true; c.sessaoValida = true; c.segurarLogin = true;
+    d.getElementById("loginSenha").value = "certa";
+    const p3 = w.eval("entrar()");
+    await dormirL(10);
+    ok(d.getElementById("loginErro").textContent === ""
+       && d.getElementById("btnEntrar").disabled
+       && d.getElementById("btnEntrar").textContent === "Entrando…",
+       tela.nome + ": ao tentar de novo limpa o erro e trava o botão");
+    c.liberarLogin(); await p3; await dormirL(60);
+    ok(d.getElementById("app").style.display === "block"
+       && d.getElementById("loginErro").textContent === "",
+       tela.nome + ": login certo entra sem mostrar erro em nenhum momento");
+    w.close();
+  }
+  // APK compartilha a mesma lógica nas duas telas dele
+  for (const arq of ["painel.html", "motoboy.html"]) {
+    const h = readFileSync(join(apkWww, arq), "utf8");
+    ok(h.includes('id="carregandoSessao"') && h.includes("mostrarLoginLimpo()")
+       && h.includes("mostrarCarregandoSessao()") && h.includes('id="btnEntrar"')
+       && !h.includes("$('loginErro').textContent = e.message; }\n}"),
+       "APK " + arq + ": mesma entrada sem piscar nem erro falso");
+  }
 }
 
 // Estrutura HTML íntegra: um único <style> e </head> antes do <body> (regressão /plataforma)

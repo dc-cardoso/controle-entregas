@@ -312,6 +312,23 @@ CREATE TABLE IF NOT EXISTS ifood_autorizacoes_pendentes (
 );
 `,
   },
+  {
+    // Ingestão de pedidos do iFood: status da última sincronização por loja
+    // (última verificação do polling/webhook, último pedido recebido e erro
+    // recente em linguagem simples) para a página de Configurações.
+    // Sem segredos e sem dados do cliente.
+    versao: 5,
+    sql: `
+CREATE TABLE IF NOT EXISTS ifood_sincronizacoes (
+  loja_id TEXT PRIMARY KEY REFERENCES lojas(id),
+  ultima_verificacao_em TEXT,
+  ultimo_pedido_em TEXT,
+  ultimo_erro_em TEXT,
+  ultimo_erro TEXT,
+  atualizado_em TEXT NOT NULL
+);
+`,
+  },
 ];
 
 export async function migrar(pool: Consultavel): Promise<void> {
@@ -877,6 +894,113 @@ export async function definirMerchantIdLoja(
   await pool.query(
     "UPDATE ifood_conexoes SET merchant_id = $2, atualizado_em = $3 WHERE loja_id = $1",
     [lojaId, merchantId, agora()],
+  );
+}
+
+// -------------------------------------- ingestão de pedidos (polling)
+// Lojas que o polling deve consultar: conectadas pelo fluxo distribuído
+// (token da loja) ou com merchantId vinculado sem conexão distribuída
+// (modo centralizado, token do aplicativo). Loja desativada continua na
+// lista só para o evento ser auditado e confirmado (ack) sem criar pedido
+// — assim ele não volta depois da reativação como pedido velho.
+export interface LojaPollingIfood {
+  id: string;
+  ativa: boolean;
+  merchantId: string | null;
+  distribuidoConectado: boolean;
+  temConexaoDistribuida: boolean;
+}
+
+export async function listarLojasPollingIfood(
+  pool: Consultavel,
+): Promise<LojaPollingIfood[]> {
+  const { rows } = await pool.query(
+    `SELECT l.id, l.ativa, l.ifood_merchant_id,
+            c.loja_id AS conexao_loja_id, c.status AS conexao_status,
+            c.merchant_id AS conexao_merchant_id
+       FROM lojas l
+       LEFT JOIN ifood_conexoes c ON c.loja_id = l.id
+      WHERE c.loja_id IS NOT NULL OR l.ifood_merchant_id IS NOT NULL
+      ORDER BY l.criada_em`,
+  );
+  return rows.map((r) => ({
+    id: r.id,
+    ativa: r.ativa !== false,
+    merchantId: r.ifood_merchant_id ?? r.conexao_merchant_id ?? null,
+    distribuidoConectado: r.conexao_status === "conectado",
+    temConexaoDistribuida: Boolean(r.conexao_loja_id),
+  }));
+}
+
+// Loja dona de um pedido já ingerido (webhook sem merchantId, por exemplo).
+export async function buscarLojaPorPedidoIfood(
+  pool: Consultavel,
+  ifoodOrderId: string,
+): Promise<{ id: string; ativa: boolean; merchantId: string | null } | null> {
+  const { rows } = await pool.query(
+    `SELECT l.id, l.ativa, l.ifood_merchant_id
+       FROM pedidos p JOIN lojas l ON l.id = p.loja_id
+      WHERE p.ifood_order_id = $1
+      LIMIT 1`,
+    [ifoodOrderId],
+  );
+  const r = rows[0];
+  return r
+    ? { id: r.id, ativa: r.ativa !== false, merchantId: r.ifood_merchant_id ?? null }
+    : null;
+}
+
+export interface StatusSincronizacaoIfood {
+  ultimaVerificacaoEm: string | null;
+  ultimoPedidoEm: string | null;
+  ultimoErroEm: string | null;
+  ultimoErro: string | null;
+}
+
+export async function statusSincronizacaoIfood(
+  pool: Consultavel,
+  lojaId: string,
+): Promise<StatusSincronizacaoIfood> {
+  const { rows } = await pool.query(
+    "SELECT * FROM ifood_sincronizacoes WHERE loja_id = $1",
+    [lojaId],
+  );
+  const r = rows[0];
+  return {
+    ultimaVerificacaoEm: r?.ultima_verificacao_em ?? null,
+    ultimoPedidoEm: r?.ultimo_pedido_em ?? null,
+    ultimoErroEm: r?.ultimo_erro_em ?? null,
+    ultimoErro: r?.ultimo_erro ?? null,
+  };
+}
+
+// Registra o andamento da sincronização. Sucesso limpa o erro recente;
+// erro guarda só a mensagem simples (nunca token/segredo/dado do cliente).
+export async function registrarSincronizacaoIfood(
+  pool: Consultavel,
+  lojaId: string,
+  dados: { verificou?: boolean; pedidoRecebido?: boolean; erro?: string | null },
+): Promise<void> {
+  const em = agora();
+  await pool.query(
+    `INSERT INTO ifood_sincronizacoes
+       (loja_id, ultima_verificacao_em, ultimo_pedido_em, ultimo_erro_em, ultimo_erro, atualizado_em)
+     VALUES ($1, $2, $3, $4, $5, $6)
+     ON CONFLICT (loja_id) DO UPDATE SET
+       ultima_verificacao_em = COALESCE($2, ifood_sincronizacoes.ultima_verificacao_em),
+       ultimo_pedido_em = COALESCE($3, ifood_sincronizacoes.ultimo_pedido_em),
+       ultimo_erro_em = CASE WHEN $7 THEN $4 ELSE ifood_sincronizacoes.ultimo_erro_em END,
+       ultimo_erro = CASE WHEN $7 THEN $5 ELSE ifood_sincronizacoes.ultimo_erro END,
+       atualizado_em = $6`,
+    [
+      lojaId,
+      dados.verificou ? em : null,
+      dados.pedidoRecebido ? em : null,
+      dados.erro ? em : null,
+      dados.erro ? dados.erro.slice(0, 300) : null,
+      em,
+      dados.erro !== undefined,
+    ],
   );
 }
 

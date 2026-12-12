@@ -22,7 +22,11 @@
 Princípios:
 - Painel e motoboy falam **só** com a nossa API. Só ela fala com o iFood.
 - A confirmação do pedido no iFood continua como a loja já faz hoje; o
-  sistema é só de logística (do pedido confirmado em diante).
+  sistema é só de logística. A ingestão (`src/ifood/ingestao.ts`) recebe
+  os eventos por polling de 30s e/ou webhook pelo mesmo caminho
+  idempotente: `PLACED` entra como aguardando confirmação, `CONFIRMED`
+  libera para despacho, `READY_TO_PICKUP` marca pronto e `CANCELLED`
+  segue a regra de devolução/decisão de pagamento. Ack só após persistir.
 - Regras de negócio isoladas em `src/dominio.ts`, testáveis sem servidor.
 - **PostgreSQL multi-loja** (`src/db.ts`): toda tabela tem `loja_id`, toda
   consulta filtra pela loja do usuário logado, operações críticas em
@@ -94,7 +98,7 @@ bloqueia o uso até a troca (`trocarSenhaObrigatoria`).
 | `POST /api/motoboys/:id/diaria` | admin | edita a diária do motoboy |
 | `POST /api/admin/exportar` | admin | exporta os dados da própria loja (confirma senha; sem segredos) |
 | `POST /api/admin/expurgo` | admin | retenção LGPD sob demanda |
-| `POST /api/ifood/webhook` | iFood | eventos com assinatura HMAC obrigatória |
+| `POST /api/ifood/webhook` | iFood | eventos com assinatura HMAC obrigatória, processados pelo mesmo caminho idempotente do polling de 30s |
 | `POST /api/reiniciar` | admin demo | volta ao seed (só `SEED_DEMO=1`) |
 
 ## Regras resumidas

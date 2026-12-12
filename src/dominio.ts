@@ -81,6 +81,10 @@ export interface NovoPedido {
   valorPedido: number;
   temBebida?: boolean;
   observacaoCliente?: string;
+  // Pedido vindo do iFood entra aguardando a confirmação que a loja já faz
+  // no Gestor/PDV; lançamento manual/simulador já nasce confirmado.
+  status?: Pedido["status"];
+  criadoEm?: string;
 }
 
 // Lançamento manual (modo manual) ou vindo do simulador/API do iFood.
@@ -104,9 +108,9 @@ export function criarPedido(b: Banco, dados: NovoPedido): Pedido {
     bebidaSugerida: sugestao,
     observacaoCliente: dados.observacaoCliente ?? "",
     observacaoLoja: "",
-    status: "confirmado",
+    status: dados.status ?? "confirmado",
     tentativasCodigo: 0,
-    criadoEm: agora(),
+    criadoEm: dados.criadoEm ?? agora(),
   };
   b.pedidos.push(pedido);
   return pedido;
@@ -126,7 +130,7 @@ export function editarAntesDoDespacho(
   autor: string,
 ) {
   const p = buscarPedido(b, pedidoId);
-  if (!["confirmado", "pronto"].includes(p.status)) {
+  if (!["aguardando_confirmacao", "confirmado", "pronto"].includes(p.status)) {
     throw new ErroDominio("Pedido já despachado: observação e bebida não podem mais ser alteradas");
   }
   if (mudancas.observacaoLoja !== undefined) {

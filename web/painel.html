@@ -60,6 +60,14 @@
   #login input{width:100%;margin:0 0 10px}
   #login button{width:100%;padding:13px;font-size:16px}
   #loginErro{color:var(--alerta);font-weight:600;min-height:1.2em;margin:10px 0 0}
+
+  /* Restauração de sessão: só um "carregando" neutro — nunca o login piscando */
+  #login{display:none}
+  #carregandoSessao{max-width:400px;margin:18vh auto 24px;text-align:center;color:var(--suave);font-weight:650}
+  #carregandoSessao .girando{width:34px;height:34px;margin:0 auto 12px;border-radius:50%;
+    border:4px solid var(--linha);border-top-color:var(--rota);animation:girar .8s linear infinite}
+  @keyframes girar{to{transform:rotate(360deg)}}
+  #btnEntrar:disabled{opacity:.65;cursor:wait}
   .passos-ifood{line-height:1.55;padding-left:22px}
   .passos-ifood li{margin:0 0 8px}
   .passos-ifood code{word-break:break-all;background:var(--fundo);padding:2px 6px;border-radius:6px}
@@ -172,6 +180,7 @@
     text-transform:uppercase;padding:4px 10px;border-radius:999px;background:var(--rota-claro);
     color:var(--rota-escuro);white-space:nowrap}
   @media (prefers-color-scheme:dark){.status{color:#7fd8bb}}
+  .status.aguardando_confirmacao{background:var(--sinal-fundo);color:var(--sinal-texto)}
   .status.pronto{background:var(--sinal-fundo);color:var(--sinal-texto)}
   .status.despachado{background:var(--maquininha-fundo);color:var(--maquininha)}
   .status.devolucao{background:var(--alerta);color:#fff}
@@ -389,7 +398,7 @@
 </style>
 </head>
 <body>
-<header class="topo">
+<header class="topo" id="topo" style="display:none">
   <div class="marca">
     <svg width="38" height="38" viewBox="0 0 48 48" fill="none" aria-hidden="true">
       <path d="M10 38 C10 24 38 26 38 12" stroke="#f2a900" stroke-width="3.4"
@@ -409,6 +418,8 @@
   <button class="btn-topo" onclick="sairTodos()" title="Encerra suas sessões em todos os aparelhos">Sair de todos</button>
   <button class="btn-topo" onclick="sair()">Sair</button>
 </header>
+
+<div id="carregandoSessao" role="status" aria-live="polite"><div class="girando"></div>Carregando…</div>
 
 <div id="login">
   <div class="marca">
@@ -430,7 +441,7 @@
   <label class="manter-conectado"><input type="checkbox" id="manterConectado" checked>
     <span><b>Manter conectado neste aparelho</b>
     <small>Você não precisa relogar no uso normal: a sessão só expira após 30 dias sem usar. Desmarque em computador compartilhado.</small></span></label>
-  <button class="primario" onclick="entrar()">Entrar</button>
+  <button class="primario" id="btnEntrar" onclick="entrar()">Entrar</button>
   <p id="loginErro"></p>
   <button class="sec" id="btnAbrirCadastro" style="width:100%;margin-top:6px" onclick="alternarCadastro()">Primeira vez? Criar minha loja</button>
   <div id="cadastroLoja" style="display:none;margin-top:14px">
@@ -607,6 +618,7 @@
       usa só a credencial do aplicativo (operação própria e teste rápido, no botão
       “Testar conexão” mais abaixo).</p>
     <p id="cfgStatusDistribuido" class="desc">Verificando conexão desta loja…</p>
+    <p id="cfgStatusSincronizacao" class="desc">Sincronização de pedidos: verificando…</p>
     <div class="acoes-local" style="margin-top:10px">
       <button type="button" class="btn cfg-admin" id="btnConectarIfood"
         onclick="conectarIfoodIniciar()">Conectar loja ao iFood</button>
@@ -670,10 +682,13 @@
         <button type="button" class="sec" onclick="copiarWebhook()">Copiar</button>
         <br>Para o webhook funcionar, crie também no Render a variável
         <b>IFOOD_WEBHOOK_SECRET</b> com um segredo seu e cadastre o mesmo segredo no portal.</li>
-      <li>Por fim, gere um <b>pedido de teste</b> para essa mesma loja de teste no
-        <b>simulador/sandbox do Portal do Desenvolvedor</b> (dentro do aplicativo de teste,
-        na área de testes/simulador de pedidos — confira os nomes dos menus no portal,
-        eles podem mudar) e veja o pedido aparecer na aba Pedidos.</li>
+      <li>Por fim, gere um <b>pedido de teste</b>: no <b>Portal do Desenvolvedor</b>,
+        abra <b>Testes → Gerar pedido de teste</b>, selecione esta loja de teste e
+        confirme. Em até ~30 segundos o pedido aparece na aba <b>Pedidos</b> aqui do
+        RotaCerta como <b>Aguardando confirmação</b> — confirme do jeito que a loja já
+        faz (Gestor/PDV) e ele libera para despacho. Também dá para pedir pelo
+        aplicativo do iFood com o usuário de teste, usando o endereço de teste
+        <b>Ramal Bujari, 100</b>.</li>
     </ol>
     <p class="muted"><b>E o botão “Testar conexão”?</b> Ele testa o modo
       <b>Centralizado</b> (só a credencial do aplicativo, sem autorização da loja) e
@@ -730,6 +745,33 @@
 // Sessão em cookie httpOnly (o JS não vê o token — proteção contra XSS).
 let token = ''; // só marca 'logado' nesta aba
 let restaurandoSessao = true; // 1ª carga: 401 só mostra o login, sem piscar
+
+// ---- entrada sem piscar nem erro falso ----
+// Ao abrir/recarregar, só o "carregando" neutro aparece até a restauração
+// resolver. O formulário de login só surge sem sessão, limpo, sem erro.
+// "Senha incorreta" só após o envio manual recusado pelo servidor.
+let entrando = false;
+function mostrarCarregandoSessao(){
+  $('carregandoSessao').style.display='block';
+  $('login').style.display='none'; $('app').style.display='none';
+  const topo = $('topo'); if(topo) topo.style.display='none';
+}
+function mostrarLoginLimpo(){
+  $('loginErro').textContent='';
+  $('carregandoSessao').style.display='none';
+  $('login').style.display='block'; $('app').style.display='none';
+  const topo = $('topo'); if(topo) topo.style.display='none';
+}
+function mostrarApp(){
+  $('loginErro').textContent='';
+  $('carregandoSessao').style.display='none';
+  $('login').style.display='none'; $('app').style.display='block';
+  const topo = $('topo'); if(topo) topo.style.display='flex';
+}
+function travarBotaoEntrar(travar){
+  const b = $('btnEntrar'); if(!b) return;
+  b.disabled = travar; b.textContent = travar ? 'Entrando…' : 'Entrar';
+}
 let estado = null, toastTimer = null;
 // Seleção de despacho vive FORA do DOM: o refresh automático (polling de 8s)
 // reconstrói a lista, mas não pode apagar o que o despachante marcou.
@@ -1031,18 +1073,22 @@ async function api(caminho, metodo='GET', corpo){
   const d = await r.json().catch(()=>({}));
   if(r.status===401 && caminho!=='/api/login' && !restaurandoSessao){
     token=''; localStorage.removeItem('rotacerta_logado');
-    $('login').style.display='block'; $('app').style.display='none';
+    mostrarLoginLimpo();
   }
   if(!r.ok){ const e = new Error(d.erro||('HTTP '+r.status)); e.dados = d; e.status = r.status; throw e; }
   return d;
 }
 async function entrar(){
+  if(entrando) return; entrando = true;
+  $('loginErro').textContent=''; travarBotaoEntrar(true);
   try{
     const d = await api('/api/login','POST',{login:$('loginUsuario').value,senha:$('loginSenha').value,manterConectado:$('manterConectado').checked,aparelhoId:aparelhoId(),aparelhoNome:'Painel da loja'});
     token = 'cookie'; localStorage.setItem('rotacerta_logado','1');
     if(d.trocarSenhaObrigatoria){ mostrarTrocaSenhaObrigatoria($('loginSenha').value); return; }
-    carregar();
-  }catch(e){ $('loginErro').textContent = e.message; }
+    mostrarCarregandoSessao(); // login certo: some o formulário, sem erro
+    await carregar();
+  }catch(e){ mostrarLoginLimpo(); $('loginErro').textContent = e.message; }
+  finally{ entrando = false; travarBotaoEntrar(false); }
 }
 function alternarCadastro(){
   const d=$('cadastroLoja');
@@ -1067,7 +1113,7 @@ async function criarLoja(){
     // O cadastro já cria a sessão (cookie "manter conectado"): entra direto,
     // e recarregar a página não pede login de novo.
     token = 'cookie'; localStorage.setItem('rotacerta_logado','1'); restaurandoSessao=false;
-    $('login').style.display='none'; $('app').style.display='block';
+    mostrarCarregandoSessao();
     await carregar();
   }catch(e){ $('cadastroErro').textContent = e.message; }
 }
@@ -1080,12 +1126,13 @@ async function sairTodos(){
 async function carregar(){
   try{ estado = await api('/api/estado'); token='cookie';
     localStorage.setItem('rotacerta_logado','1'); restaurandoSessao=false;
-    $('login').style.display='none'; $('app').style.display='block'; render(); }
+    mostrarApp(); render(); }
   catch(e){ restaurandoSessao=false;
     if(e.dados && e.dados.trocarSenhaObrigatoria){ mostrarTrocaSenhaObrigatoria(''); return; }
-    if(!estado){ token=''; $('login').style.display='block'; $('app').style.display='none'; } }
+    if(!estado){ token=''; mostrarLoginLimpo(); } }
 }
 function mostrarTrocaSenhaObrigatoria(senhaAtual){
+  $('loginErro').textContent=''; $('carregandoSessao').style.display='none';
   $('login').style.display='none'; $('app').style.display='none';
   $('trocaSenhaObrigatoria').style.display='block';
   if(senhaAtual) $('trocaSenhaAtual').value = senhaAtual;
@@ -1124,7 +1171,7 @@ const faixaPagamento = p => p.pagamento==='dinheiro'
   : p.pagamento==='maquininha' ? `<div class="faixa maquininha">${ICO.maquininha} LEVAR MAQUININHA <small>· cartão na entrega</small></div>`
   : `<div class="faixa online">${ICO.online} Já pago online</div>`;
 const faixaBebida = `<div class="faixa bebida">${ICO.bebida} TEM BEBIDA <small>· cuidado no transporte</small></div>`;
-const STATUS = {confirmado:'Confirmado',pronto:'Pronto',despachado:'Em rota',
+const STATUS = {aguardando_confirmacao:'Aguardando confirmação no iFood',confirmado:'Confirmado',pronto:'Pronto',despachado:'Em rota',
   devolucao_pendente:'Devolução pendente',entregue:'Entregue',devolvido:'Devolvido',cancelado:'Cancelado'};
 const iniciais = nome => nome.trim().split(/\s+/).slice(0,2).map(p=>p[0]).join('').toUpperCase();
 const ROTULO_DECISAO = {integral:'pagamento integral', parcial:'pagamento parcial (metade)',
@@ -1174,7 +1221,7 @@ function render(){
   $('lojaInfo').innerHTML = `<b>${esc(estado.loja.nome)}</b> · ${estado.loja.aberta?'aberta':'fechada'} · iFood ${estado.ifoodLigado?'ligado':'desligado (manual/simulador)'}`;
   $('btnLoja').textContent = estado.loja.aberta ? 'Fechar loja' : 'Abrir loja';
   const ativos = estado.motoboys.filter(m=>m.ativoHoje);
-  const fila = estado.pedidos.filter(p=>['confirmado','pronto'].includes(p.status));
+  const fila = estado.pedidos.filter(p=>['aguardando_confirmacao','confirmado','pronto'].includes(p.status));
   const emRota = estado.pedidos.filter(p=>p.status==='despachado');
   const saldoTotal = estado.lancamentos.reduce((s,l)=>s+l.valor,0);
   $('kpiFila').textContent = fila.length;
@@ -1238,19 +1285,20 @@ function render(){
           <button class="btn mini" onclick="aprovarLoc('${p.id}',true)">Aprovar correção</button>
           <button class="sec mini" onclick="aprovarLoc('${p.id}',false)">Recusar</button>
         </div>`:''}
-      ${['confirmado','pronto'].includes(p.status)?`
+      ${['aguardando_confirmacao','confirmado','pronto'].includes(p.status)?`
+        ${p.status==='aguardando_confirmacao'?`<div class="obs">Confirme este pedido do jeito que a loja já faz no iFood (Gestor/PDV). Assim que confirmar, ele libera para despacho aqui.</div>`:''}
         <div class="rodape">
           <input type="text" id="obs-${p.id}" placeholder="observação do logista" value="${esc(p.observacaoLoja||'')}">
           <label class="check-bebida"><input type="checkbox" id="beb-${p.id}" ${p.temBebida?'checked':''}> bebida</label>
           <button class="sec mini" onclick="editarPedido('${p.id}')">Salvar</button>
           ${p.status==='confirmado'?`<button class="btn mini" onclick="acaoPedido('${p.id}','pronto')">Marcar pronto</button>`:''}
-          <button class="perigo mini" onclick="if(confirm('Cancelar pedido ${esc(p.codigo)}?'))acaoPedido('${p.id}','cancelar')">Cancelar</button>
+          ${p.status!=='aguardando_confirmacao'?`<button class="perigo mini" onclick="if(confirm('Cancelar pedido ${esc(p.codigo)}?'))acaoPedido('${p.id}','cancelar')">Cancelar</button>`:''}
         </div>`
       : `<div class="obs"><b>Obs. da loja:</b> ${esc(p.observacaoLoja||'—')} <span class="muted">(travada após o despacho)</span></div>
         ${p.status==='despachado'?`<div class="rodape"><button class="perigo mini" onclick="if(confirm('Cancelar pedido ${esc(p.codigo)} já despachado? O motoboy será avisado para devolver e você decide depois o pagamento da rota (integral, metade ou nenhum).'))acaoPedido('${p.id}','cancelar')">Cancelar e pedir devolução</button></div>`:''}`}
     </article>`).join('')
     || `<div class="vazio">${ICO.rotaVazia}<b>Nenhum pedido ativo</b>
-        <p>Quando um pedido confirmado chegar, ele aparece aqui pronto para despacho.</p></div>`;
+        <p>Quando um pedido do iFood chegar, ele aparece aqui em até ~30 segundos.</p></div>`;
 
   $('motoboys').innerHTML = estado.motoboys.map(m=>{
     const saldo = estado.lancamentos.filter(l=>l.motoboyId===m.id).reduce((s,l)=>s+l.valor,0);
@@ -1364,7 +1412,7 @@ function desenharMapaSvg(){
   let maxKm = 3;
   rascunho.faixas.forEach(f=>{ maxKm=Math.max(maxKm,f.ateKm); });
   rascunho.regioes.forEach(r=>{ maxKm=Math.max(maxKm, dist(r.lat,r.lng)+r.raioKm); });
-  estado.pedidos.filter(p=>['confirmado','pronto','despachado'].includes(p.status))
+  estado.pedidos.filter(p=>['aguardando_confirmacao','confirmado','pronto','despachado'].includes(p.status))
     .forEach(p=>{ maxKm=Math.max(maxKm, dist(p.lat,p.lng)); });
   maxKm *= 1.12;
   escalaMapa = 94/maxKm; // unidades do viewBox por km
@@ -1381,7 +1429,7 @@ function desenharMapaSvg(){
       <text class="regiao-rotulo" x="${p.x*E}" y="${p.y*E}" text-anchor="middle">${esc(r.nome)} · ${brl(r.valor)}</text>
     </g>`;
   }).join('');
-  const pedidos = estado.pedidos.filter(p=>['confirmado','pronto','despachado'].includes(p.status)).map(p=>{
+  const pedidos = estado.pedidos.filter(p=>['aguardando_confirmacao','confirmado','pronto','despachado'].includes(p.status)).map(p=>{
     const q = projKm(p.lat,p.lng);
     return `<circle class="ponto-pedido" cx="${q.x*E}" cy="${q.y*E}" r="2.1"><title>#${esc(p.codigo)} ${esc(p.cliente)}</title></circle>`;
   }).join('');
@@ -1568,6 +1616,17 @@ function renderConfiguracoes(){
   const btnConectar = $('btnConectarIfood');
   if(btnConectar) btnConectar.textContent = dist.conectado
     ? 'Reconectar loja ao iFood' : 'Conectar loja ao iFood';
+  const sinc = integ.sincronizacao || {};
+  const stSinc = $('cfgStatusSincronizacao');
+  if(stSinc){
+    const quando = v => v ? new Date(v).toLocaleString('pt-BR') : 'ainda não';
+    stSinc.innerHTML = '<b>Sincronização de pedidos</b> (verificação automática a cada ~30s): '
+      + 'última verificação: ' + esc(quando(sinc.ultimaVerificacaoEm))
+      + ' · último pedido recebido: ' + esc(quando(sinc.ultimoPedidoEm)) + '.'
+      + (sinc.ultimoErro
+        ? ' <b style="color:var(--alerta)">Erro recente:</b> ' + esc(sinc.ultimoErro)
+        : '');
+  }
 }
 async function salvarConfiguracoes(){
   try{

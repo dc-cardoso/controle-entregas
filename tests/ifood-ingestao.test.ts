@@ -1,0 +1,396 @@
+// Ingestão de pedidos do iFood: polling (30s) + webhook pelo mesmo caminho
+// idempotente. PLACED cria aguardando confirmação, CONFIRMED libera,
+// READY_TO_PICKUP marca pronto, CANCELLED segue a regra de devolução/
+// decisão de pagamento. Ack só após persistir; repetição não duplica;
+// merchant desconhecido e loja desativada só auditam. API 100% mockada.
+import { test, before, after } from "node:test";
+import assert from "node:assert/strict";
+import { createHmac } from "node:crypto";
+import { newDb } from "pg-mem";
+import * as db from "../src/db.js";
+import * as dom from "../src/dominio.js";
+import { criarServidor } from "../src/server.js";
+import { criarSincronizadorIfood } from "../src/ifood/ingestao.js";
+import { _limparCacheTokensLoja } from "../src/ifood/conexao.js";
+
+process.env.DATA_ENCRYPTION_KEY = Buffer.alloc(32, 9).toString("base64");
+process.env.IFOOD_CLIENT_ID = "client-id-ingestao";
+process.env.IFOOD_CLIENT_SECRET = "client-secret-ingestao-nao-vazar";
+process.env.IFOOD_WEBHOOK_SECRET = "segredo-webhook-ingestao";
+
+const memoria = newDb();
+const { Pool } = memoria.adapters.createPg();
+const pool = new Pool() as unknown as db.PoolMinimo;
+const servidor = criarServidor({ pool });
+let base = "";
+
+const fetchOriginal = globalThis.fetch;
+let filaCentral: unknown[] = [];
+let filaDistribuida: unknown[] = [];
+let pollingCentral429 = false;
+const acks: { auth: string; ids: string[] }[] = [];
+const chamadasDetalhes: { orderId: string; auth: string }[] = [];
+const pollingChamadas: { auth: string; merchants: string }[] = [];
+const detalhesQueFalhamUmaVez = new Set<string>();
+
+function detalhes(orderId: string, merchantId: string, displayId: string, extra: any = {}) {
+  return {
+    id: orderId,
+    displayId,
+    orderType: "DELIVERY",
+    createdAt: "2026-12-12T20:00:00.000Z",
+    isTest: true,
+    merchant: { id: merchantId, name: "Loja de teste" },
+    customer: {
+      id: "cliente-1",
+      name: "Cliente Teste",
+      phone: { number: "0800 000 0000", localizer: "12345678" },
+    },
+    items: [
+      {
+        name: "Combo sushi 20 peças",
+        quantity: 1,
+        observations: "sem cebola",
+        options: [{ name: "Molho extra", quantity: 2 }],
+      },
+      { name: "Guaraná 1L", quantity: 1 },
+    ],
+    total: { subTotal: 60, deliveryFee: 5, orderAmount: 65 },
+    payments: {
+      prepaid: 20,
+      pending: 45,
+      methods: [
+        { value: 20, currency: "BRL", type: "ONLINE", method: "CREDIT" },
+        { value: 45, currency: "BRL", type: "OFFLINE", method: "CASH", cash: { changeFor: 50 } },
+      ],
+    },
+    delivery: {
+      deliveredBy: "MERCHANT",
+      observations: "Deixar na portaria",
+      deliveryAddress: {
+        streetName: "Ramal Bujari",
+        streetNumber: "100",
+        formattedAddress: "Ramal Bujari, 100",
+        neighborhood: "Centro",
+        complement: "Casa 2",
+        city: "Brasília",
+        state: "DF",
+        coordinates: { latitude: -15.83, longitude: -48.12 },
+      },
+    },
+    ...extra,
+  };
+}
+
+const detalhesPorPedido: Record<string, unknown> = {
+  "order-central-1": detalhes("order-central-1", "merchant-central", "9001"),
+  "order-dist-1": detalhes("order-dist-1", "merchant-dist", "9002", {
+    payments: {
+      prepaid: 65,
+      pending: 0,
+      methods: [{ value: 65, currency: "BRL", type: "ONLINE", method: "PIX" }],
+    },
+  }),
+  "order-webhook-1": detalhes("order-webhook-1", "merchant-central", "9003", {
+    payments: {
+      prepaid: 0,
+      pending: 65,
+      methods: [{ value: 65, currency: "BRL", type: "OFFLINE", method: "CREDIT" }],
+    },
+  }),
+};
+
+function mockIfood() {
+  globalThis.fetch = (async (input: unknown, init?: any) => {
+    const url = String(input);
+    if (!url.startsWith("https://merchant-api.ifood.com.br/")) {
+      return (fetchOriginal as Function)(input, init);
+    }
+    const auth = String(init?.headers?.Authorization ?? "");
+    const corpo = init?.body ? String(init.body) : "";
+    if (url.includes("/authentication/v1.0/oauth/token")) {
+      const params = new URLSearchParams(corpo);
+      if (params.get("grantType") === "client_credentials")
+        return Response.json({ accessToken: "access-central-ing", expiresIn: 21600 });
+      if (params.get("grantType") === "refresh_token" && params.get("refreshToken") === "refresh-dist")
+        return Response.json({ accessToken: "access-dist-ing", expiresIn: 21600 });
+      return new Response("auth recusada", { status: 401 });
+    }
+    if (url.includes("/order/v1.0/orders:polling")) {
+      pollingChamadas.push({
+        auth,
+        merchants: String(init?.headers?.["x-polling-merchants"] ?? ""),
+      });
+      if (auth === "Bearer access-central-ing") {
+        if (pollingCentral429)
+          return new Response("limite", { status: 429, headers: { "retry-after": "120" } });
+        return Response.json({ events: filaCentral });
+      }
+      if (auth === "Bearer access-dist-ing") return Response.json(filaDistribuida);
+      return new Response("sem token", { status: 401 });
+    }
+    if (url.includes("/order/v1.0/orders:acknowledgment")) {
+      acks.push({ auth, ids: JSON.parse(corpo).acknowledgedEventIds });
+      return new Response(null, { status: 202 });
+    }
+    const m = url.match(/\/order\/v1\.0\/orders\/([^/]+)$/);
+    if (m) {
+      const orderId = decodeURIComponent(m[1]);
+      chamadasDetalhes.push({ orderId, auth });
+      if (detalhesQueFalhamUmaVez.has(orderId)) {
+        detalhesQueFalhamUmaVez.delete(orderId);
+        return new Response("ainda não", { status: 404 });
+      }
+      const payload = detalhesPorPedido[orderId];
+      return payload ? Response.json(payload) : new Response("não achei", { status: 404 });
+    }
+    return new Response("não mockado", { status: 404 });
+  }) as typeof fetch;
+}
+
+before(async () => {
+  await db.migrar(pool);
+  await new Promise<void>((r) => servidor.listen(0, r));
+  base = `http://127.0.0.1:${(servidor.address() as { port: number }).port}`;
+  mockIfood();
+});
+after(async () => {
+  globalThis.fetch = fetchOriginal;
+  servidor.close();
+  await pool.end?.();
+});
+
+async function chamar(
+  caminho: string,
+  { metodo = "GET", token, corpo }: { metodo?: string; token?: string; corpo?: unknown } = {},
+) {
+  const r = await fetchOriginal(base + caminho, {
+    method: metodo,
+    headers: {
+      "Content-Type": "application/json",
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    },
+    body: corpo === undefined ? undefined : JSON.stringify(corpo),
+  });
+  return { status: r.status, dados: await r.json().catch(() => ({})) };
+}
+
+async function criarLoja(nome: string, email: string, merchantId?: string) {
+  const cadastro = await chamar("/api/lojas/cadastro", {
+    metodo: "POST",
+    corpo: {
+      nomeLoja: nome, nomeAdmin: "Admin " + nome, emailAdmin: email,
+      senhaAdmin: "senha-forte-123", lat: -15.82, lng: -48.11,
+      ...(merchantId ? { ifoodMerchantId: merchantId } : {}),
+    },
+  });
+  assert.equal(cadastro.status, 201, JSON.stringify(cadastro.dados));
+  return { lojaId: cadastro.dados.lojaId as string, token: cadastro.dados.token as string };
+}
+
+const evento = (id: string, code: string, fullCode: string, orderId: string, merchantId: string) => ({
+  id, code, fullCode, orderId, merchantId, category: "FOOD",
+  createdAt: "2026-12-12T20:00:01.000Z", salesChannel: "IFOOD",
+});
+
+let lojaCentral: { lojaId: string; token: string };
+let lojaDist: { lojaId: string; token: string };
+let lojaDesativada: { lojaId: string; token: string };
+const sincronizador = criarSincronizadorIfood(pool, { log: () => {} });
+
+test("polling centralizado: PLACED cria aguardando confirmação, ack após persistir, repetição não duplica", async () => {
+  lojaCentral = await criarLoja("Loja Central Ingestão", "admin@central-ing.example", "merchant-central");
+  filaCentral = [evento("evt-1", "PLC", "PLACED", "order-central-1", "merchant-central")];
+  const ciclo = await sincronizador.executarCiclo(Date.now(), { forcar: true });
+  assert.equal(ciclo.eventos, 1);
+  assert.equal(ciclo.processados, 1);
+  assert.equal(ciclo.falhas, 0);
+  assert.deepEqual(acks.at(-1), { auth: "Bearer access-central-ing", ids: ["evt-1"] });
+  assert.ok(
+    pollingChamadas.some((c) => c.merchants.includes("merchant-central")),
+    "polling centralizado filtra pelos merchantIds vinculados",
+  );
+
+  const estado = await chamar("/api/estado", { token: lojaCentral.token });
+  assert.equal(estado.dados.pedidos.length, 1);
+  const p = estado.dados.pedidos[0];
+  assert.equal(p.codigo, "9001");
+  assert.equal(p.status, "aguardando_confirmacao");
+  assert.equal(p.cliente, "Cliente Teste");
+  assert.match(p.itensResumo, /Combo sushi/);
+  assert.match(p.itensResumo, /Guaraná/);
+  assert.match(p.endereco, /Ramal Bujari, 100/);
+  assert.equal(p.bairro, "Centro");
+  assert.equal(p.lat, -15.83);
+  assert.equal(p.pagamento, "dinheiro");
+  assert.equal(p.trocoPara, 50);
+  assert.equal(p.valorPedido, 65);
+  assert.equal(p.temBebida, true);
+  assert.match(p.observacaoCliente, /portaria/);
+  assert.match(p.observacaoCliente, /cobrar na entrega/i);
+  assert.ok(!JSON.stringify(estado.dados).includes("12345678"), "localizador nunca vai para a tela");
+  const sinc = estado.dados.integracaoIfood.sincronizacao;
+  assert.ok(sinc.ultimaVerificacaoEm, "última verificação registrada");
+  assert.ok(sinc.ultimoPedidoEm, "último pedido recebido registrado");
+  assert.equal(sinc.ultimoErro, null);
+
+  // Mesmo evento de novo (ack perdido/retry): não duplica.
+  const repetido = await sincronizador.executarCiclo(Date.now(), { forcar: true });
+  assert.equal(repetido.falhas, 0);
+  const estado2 = await chamar("/api/estado", { token: lojaCentral.token });
+  assert.equal(estado2.dados.pedidos.length, 1, "idempotência por ifoodOrderId");
+});
+
+test("CONFIRMED libera, READY_TO_PICKUP marca pronto e CANCELLED após despacho vira devolução com decisão pendente", async () => {
+  filaCentral = [evento("evt-2", "CFM", "CONFIRMED", "order-central-1", "merchant-central")];
+  await sincronizador.executarCiclo(Date.now(), { forcar: true });
+  let estado = await chamar("/api/estado", { token: lojaCentral.token });
+  assert.equal(estado.dados.pedidos[0].status, "confirmado");
+
+  filaCentral = [evento("evt-3", "RTP", "READY_TO_PICKUP", "order-central-1", "merchant-central")];
+  await sincronizador.executarCiclo(Date.now(), { forcar: true });
+  estado = await chamar("/api/estado", { token: lojaCentral.token });
+  assert.equal(estado.dados.pedidos[0].status, "pronto");
+
+  // Despacha internamente e só então o cancelamento chega do iFood.
+  await db.comLoja(pool, lojaCentral.lojaId, (b) => {
+    b.motoboys.push({
+      id: "motoboy-ing-1", nome: "Motoboy Ingestão", telefone: "61999990000",
+      placa: "ABC1D23", cpf: "", ativoHoje: true, status: "na_loja",
+      ordemFila: 1, diaria: 80,
+    });
+    dom.despachar(b, [b.pedidos[0].id], "motoboy-ing-1");
+  });
+  filaCentral = [evento("evt-4", "CAN", "CANCELLED", "order-central-1", "merchant-central")];
+  await sincronizador.executarCiclo(Date.now(), { forcar: true });
+  estado = await chamar("/api/estado", { token: lojaCentral.token });
+  const p = estado.dados.pedidos[0];
+  assert.equal(p.status, "devolucao_pendente");
+  assert.equal(p.pagamentoRotaCancelada.status, "pendente",
+    "pagamento da rota cancelada aguarda decisão da loja (regra existente)");
+});
+
+test("polling distribuído usa o token da loja; detalhe indisponível não recebe ack e volta depois", async () => {
+  lojaDist = await criarLoja("Loja Distribuída Ingestão", "admin@dist-ing.example");
+  await db.salvarConexaoIfood(pool, lojaDist.lojaId, {
+    refreshToken: "refresh-dist", merchantId: "merchant-dist",
+  });
+  await db.definirMerchantIdLoja(pool, lojaDist.lojaId, "merchant-dist");
+  _limparCacheTokensLoja();
+  detalhesQueFalhamUmaVez.add("order-dist-1");
+  filaCentral = [];
+  filaDistribuida = [evento("evt-dist-1", "PLC", "PLACED", "order-dist-1", "merchant-dist")];
+  const acksAntes = acks.length;
+  const t0 = Date.now();
+  const ciclo1 = await sincronizador.executarCiclo(t0, { forcar: true });
+  assert.ok(ciclo1.falhas >= 1, "detalhe 404 conta como falha transitória");
+  assert.ok(
+    !acks.slice(acksAntes).some((a) => a.ids.includes("evt-dist-1")),
+    "sem ack enquanto o pedido não persistiu",
+  );
+  let estado = await chamar("/api/estado", { token: lojaDist.token });
+  assert.equal(estado.dados.pedidos.length, 0);
+  assert.match(
+    estado.dados.integracaoIfood.sincronizacao.ultimoErro,
+    /ainda não disponível/i,
+  );
+
+  const ciclo2 = await sincronizador.executarCiclo(t0 + 180_000);
+  assert.equal(ciclo2.falhas, 0);
+  assert.ok(
+    acks.some((a) => a.auth === "Bearer access-dist-ing" && a.ids.includes("evt-dist-1")),
+    "ack com o token da loja depois de persistir",
+  );
+  assert.ok(
+    chamadasDetalhes.some((c) => c.orderId === "order-dist-1" && c.auth === "Bearer access-dist-ing"),
+    "detalhes buscados com o token distribuído da loja",
+  );
+  assert.ok(
+    pollingChamadas.some((c) => c.auth === "Bearer access-dist-ing" && c.merchants === "merchant-dist"),
+    "polling da loja filtrado pelo merchantId dela",
+  );
+  estado = await chamar("/api/estado", { token: lojaDist.token });
+  assert.equal(estado.dados.pedidos.length, 1);
+  assert.equal(estado.dados.pedidos[0].codigo, "9002");
+  assert.equal(estado.dados.pedidos[0].pagamento, "online");
+  assert.equal(estado.dados.integracaoIfood.sincronizacao.ultimoErro, null,
+    "sucesso limpa o erro recente");
+});
+
+test("merchant desconhecido e loja desativada: só auditoria, nenhum pedido, com ack", async () => {
+  lojaDesativada = await criarLoja(
+    "Loja Desativada Ingestão", "admin@desativada-ing.example", "merchant-desativada",
+  );
+  await pool.query("UPDATE lojas SET ativa = false WHERE id = $1", [lojaDesativada.lojaId]);
+  filaDistribuida = [];
+  filaCentral = [
+    evento("evt-desconhecido", "PLC", "PLACED", "order-desconhecido", "merchant-ninguem"),
+    evento("evt-desativada", "PLC", "PLACED", "order-desativada", "merchant-desativada"),
+  ];
+  const detalhesAntes = chamadasDetalhes.length;
+  const ciclo = await sincronizador.executarCiclo(Date.now(), { forcar: true });
+  assert.equal(ciclo.ignorados, 2);
+  assert.equal(ciclo.falhas, 0);
+  assert.equal(chamadasDetalhes.length, detalhesAntes, "nem busca detalhes");
+  const pedidos = await pool.query(
+    "SELECT COUNT(*) AS n FROM pedidos WHERE loja_id = $1", [lojaDesativada.lojaId],
+  );
+  assert.equal(Number(pedidos.rows[0].n), 0, "loja desativada não cria pedido");
+  const auditoria = await pool.query(
+    "SELECT acao FROM auditoria WHERE acao IN ('ifood.evento_ignorado','ifood.evento_loja_desativada')",
+  );
+  assert.ok(auditoria.rows.length >= 2, "eventos ignorados ficam auditados");
+  assert.ok(
+    acks.some((a) => a.ids.includes("evt-desconhecido") && a.ids.includes("evt-desativada")),
+    "ack dos ignorados para não voltarem para sempre",
+  );
+});
+
+test("webhook assinado cria pelo mesmo caminho idempotente; assinatura inválida é recusada", async () => {
+  const corpo = JSON.stringify({
+    events: [evento("evt-webhook-1", "PLC", "PLACED", "order-webhook-1", "merchant-central")],
+  });
+  const assinatura = createHmac("sha256", "segredo-webhook-ingestao").update(corpo).digest("hex");
+  const invalido = await fetchOriginal(base + "/api/ifood/webhook", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "x-ifood-signature": "errada" },
+    body: corpo,
+  });
+  assert.equal(invalido.status, 401);
+  for (let i = 0; i < 2; i++) {
+    const r = await fetchOriginal(base + "/api/ifood/webhook", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-ifood-signature": assinatura },
+      body: corpo,
+    });
+    assert.equal(r.status, 202);
+  }
+  const estado = await chamar("/api/estado", { token: lojaCentral.token });
+  const doWebhook = estado.dados.pedidos.filter((p: any) => p.codigo === "9003");
+  assert.equal(doWebhook.length, 1, "webhook repetido não duplica");
+  assert.equal(doWebhook[0].status, "aguardando_confirmacao");
+  assert.equal(doWebhook[0].pagamento, "maquininha");
+});
+
+test("429 no polling: backoff respeita Retry-After e não martela a API", async () => {
+  filaCentral = [];
+  filaDistribuida = [];
+  pollingCentral429 = true;
+  const sinc429 = criarSincronizadorIfood(pool, { log: () => {} });
+  const t0 = Date.now();
+  const chamadasAntes = pollingChamadas.filter((c) => c.auth === "Bearer access-central-ing").length;
+  const ciclo1 = await sinc429.executarCiclo(t0);
+  assert.ok(ciclo1.falhas >= 1);
+  const depois1 = pollingChamadas.filter((c) => c.auth === "Bearer access-central-ing").length;
+  assert.equal(depois1, chamadasAntes + 1);
+  await sinc429.executarCiclo(t0 + 30_000); // ainda no backoff (Retry-After 120s)
+  const depois2 = pollingChamadas.filter((c) => c.auth === "Bearer access-central-ing").length;
+  assert.equal(depois2, depois1, "não consulta de novo durante o backoff");
+  pollingCentral429 = false;
+  const ciclo3 = await sinc429.executarCiclo(t0 + 121_000);
+  assert.equal(ciclo3.falhas, 0);
+  const depois3 = pollingChamadas.filter((c) => c.auth === "Bearer access-central-ing").length;
+  assert.equal(depois3, depois2 + 1, "volta a consultar depois do backoff");
+  const estado = await chamar("/api/estado", { token: lojaCentral.token });
+  assert.ok(estado.dados.integracaoIfood.sincronizacao.ultimaVerificacaoEm);
+});

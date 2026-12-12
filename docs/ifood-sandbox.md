@@ -60,6 +60,33 @@
    Pronto/despacho/confirmação de entrega já avisam o iFood em melhor
    esforço quando o pedido tem `ifoodOrderId` (falha fica na auditoria e
    não desfaz a operação local).
+   A **ingestão de pedidos** está ligada (`src/ifood/ingestao.ts`): com as
+   credenciais no servidor, o polling consulta eventos a cada **30s**
+   (mínimo oficial, nunca mais rápido) para cada loja conectada
+   (Distribuído) e/ou para as lojas com `merchantId` vinculado no modo
+   centralizado (filtro `x-polling-merchants`). O webhook passa pelo
+   **mesmo caminho idempotente**: repetição de evento não duplica pedido
+   (chave: `ifoodOrderId`) e o acknowledgment só é enviado dos eventos
+   processados e persistidos — se os detalhes ainda não estiverem
+   disponíveis (404 logo após o `PLACED`, por exemplo) ou a API falhar, o
+   evento volta no próximo polling. Erro/429 entra em backoff exponencial
+   (respeitando `Retry-After`), sem martelar a API nem travar o servidor.
+   - `PLACED`/`PLC`: busca os detalhes (`GET /order/v1.0/orders/{id}`) e
+     cria o pedido como **Aguardando confirmação** no painel, com código
+     de exibição (`displayId`), cliente, endereço + coordenadas, itens,
+     pagamento (online × cobrar na entrega, troco quando houver),
+     observações e bebida sugerida. A confirmação continua como a loja
+     já faz (Gestor/PDV) — o RotaCerta não confirma em duplicidade.
+   - `CONFIRMED`/`CFM`: libera o pedido para despacho. `READY_TO_PICKUP`/
+     `RTP`: marca pronto. `CANCELLED`/`CAN`: cancela; se já despachado,
+     vira devolução pendente com a decisão de pagamento da rota
+     (integral/metade/nenhum) já existente.
+   - Loja desativada pela plataforma: evento só auditado e confirmado
+     (ack), nenhum pedido criado. `merchantId` desconhecido: auditado e
+     ignorado com segurança.
+   - Em **Configurações → Integração iFood** aparece a sincronização da
+     loja: última verificação, último pedido recebido e erro recente em
+     linguagem simples (sem segredos).
 7. **Desconectar** (Configurações) apaga os tokens e qualquer vínculo
    pendente. O `merchantId` é **mantido** de propósito, para rotear
    webhooks e reconectar sem redescobrir o ID. Revogar de verdade também
@@ -70,13 +97,22 @@
    `https://<serviço>/api/ifood/webhook` (a página de Configurações mostra
    a URL completa com botão de copiar) e criar `IFOOD_WEBHOOK_SECRET` no
    Render com o mesmo segredo cadastrado no portal.
-9. Gerar um **pedido de teste** para essa mesma loja de teste no
-   **simulador/sandbox do Portal do Desenvolvedor** — dentro do aplicativo
-   de teste, na área de testes/simulador de pedidos. Os nomes exatos dos
-   menus podem mudar no portal; confira na tela. O pedido deve aparecer na
-   aba Pedidos do painel.
-10. Validar o fluxo: evento de pedido → detalhes (endereço + coordenadas,
-    pagamento, localizador) → pronto → despacho → confirmação de entrega.
+9. Gerar um **pedido de teste**: no **Portal do Desenvolvedor**, abrir
+   **Testes → Gerar pedido de teste**, selecionar a loja de teste (a mesma
+   que está online/conectada) e confirmar. Em até **~30s** (próxima
+   verificação do polling) o pedido aparece na aba **Pedidos** do painel
+   como **Aguardando confirmação**; confirme do jeito que a loja já faz
+   (Gestor/PDV/app da loja) e ele libera para despacho. Alternativa
+   manual: pedir pelo aplicativo do iFood com o **usuário de teste**,
+   usando o endereço de teste **Ramal Bujari, 100** (endereço que a
+   documentação oficial indica para pedidos de teste), com a loja de
+   teste online.
+10. Validar o fluxo: pedido aparece no painel → confirmar na loja →
+    pronto → despacho (avisa o iFood) → motoboy confirma com o código do
+    cliente. Se não aparecer, olhar **Configurações → Integração iFood**:
+    última verificação, último pedido recebido e erro recente dizem onde
+    parou (loja não conectada, credencial recusada, merchantId de outra
+    loja etc.).
 
 ### Fontes (documentação pública oficial, consultadas em 12/12/2026)
 
@@ -89,6 +125,17 @@
   copiar para o sistema e autenticar em `/oauth/token`; centralizado:
   solicitação pela aba Permissões):
   https://developer.ifood.com.br/pt-BR/docs/getting-started/first-steps/request-access
+- Eventos de pedido (estrutura `id/code/fullCode/orderId/merchantId`,
+  `PLC=PLACED`, `CFM=CONFIRMED`, `RTP=READY_TO_PICKUP`, `CAN=CANCELLED`):
+  https://developer.ifood.com.br/pt-BR/docs/guides/modules/order/events.md
+- Guia de implementação do módulo Order (polling a cada 30s, ack só do
+  que foi processado, detalhes podem dar 404 logo após o `PLACED` e
+  pedem nova tentativa):
+  https://developer.ifood.com.br/pt-BR/docs/guides/modules/order/workflow
+- Detalhes do pedido (`displayId`, cliente, `phone.localizer`, itens e
+  opções, `payments.prepaid/pending/methods/cash.changeFor`,
+  `delivery.observations`, `deliveryAddress` + coordenadas):
+  https://developer.ifood.com.br/pt-BR/docs/guides/modules/order/details/?category=FOOD
 
 ### Incertezas a confirmar com credenciais reais no sandbox
 
@@ -103,9 +150,14 @@
 - O formato/status exato do erro de `authorizationCode` errado ou vencido
   não está documentado; qualquer 4xx vira orientação para conferir o
   código e gerar um novo.
-- Falta ligar o laço de polling/webhook ao domínio (mapear eventos para
-  pedidos internos) quando o sandbox estiver ativo — as chamadas por loja
-  já existem em `src/ifood/conexao.ts`.
+- A ingestão (polling + webhook → pedido interno) está implementada e
+  testada com mock; falta a validação com o pedido de teste real do
+  sandbox (formato exato da resposta de polling e dos detalhes na conta
+  do Daniel). O código aceita polling como lista direta ou
+  `{ events: [...] }` e 204 sem eventos. Os detalhes não trazem um
+  código de confirmação do cliente separado — só o localizador do 0800
+  (`customer.phone.localizer`), guardado cifrado e nunca exibido; nada é
+  inventado.
 
 ## Regras que não quebramos
 
