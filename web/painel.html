@@ -1,0 +1,258 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Painel da Loja — Controle de Entregas</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<style>
+  body{font-family:system-ui,sans-serif;margin:0;background:#f4f6f8;color:#17202a}
+  header{background:#0d3b3e;color:#fff;padding:12px 16px;display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+  header h1{font-size:18px;margin:0}
+  main{padding:16px;display:grid;grid-template-columns:1fr 1fr;gap:16px}
+  @media(max-width:900px){main{grid-template-columns:1fr}}
+  section{background:#fff;border-radius:10px;padding:14px;box-shadow:0 1px 4px #0002}
+  .pedido{border:1px solid #dde3e8;border-radius:8px;padding:10px;margin:8px 0}
+  .pedido.cancelado{border-color:#c0392b;background:#fdf0ef}
+  .codigo{font-size:22px;font-weight:800}
+  .tag{display:inline-block;padding:2px 8px;border-radius:20px;font-size:12px;font-weight:700;margin-right:4px}
+  .dinheiro{background:#fde68a}.maquininha{background:#bfdbfe}.online{background:#d1fae5}.bebida{background:#fbcfe8}
+  button{background:#0d7a6f;color:#fff;border:0;border-radius:6px;padding:7px 12px;cursor:pointer}
+  button.sec{background:#e5e7eb;color:#111} button.perigo{background:#c0392b}
+  input,select,textarea{padding:7px;border:1px solid #cbd5e1;border-radius:6px;margin:2px}
+  #mapa{height:320px;border-radius:8px;background:#e8eef2}
+  .muted{color:#64748b;font-size:13px}
+</style>
+</head>
+<body>
+<header>
+  <h1>🛵 Painel da Loja — Controle de Entregas</h1>
+  <span id="lojaInfo"></span>
+  <span style="flex:1"></span>
+  <button class="sec" onclick="alternarLoja()" id="btnLoja">…</button>
+  <button class="sec" onclick="sair()">Sair</button>
+</header>
+
+<div id="login" style="max-width:380px;margin:40px auto;background:#fff;padding:20px;border-radius:10px">
+  <h2>Entrar</h2>
+  <p class="muted">Demonstração: admin@loja.demo / admin123<br>despacho@loja.demo / despacho123</p>
+  <input id="loginUsuario" placeholder="login" style="width:95%"><br>
+  <input id="loginSenha" type="password" placeholder="senha" style="width:95%"><br><br>
+  <button onclick="entrar()">Entrar</button>
+  <p id="loginErro" style="color:#c0392b"></p>
+</div>
+
+<main id="app" style="display:none">
+  <section>
+    <h2>Fila de pedidos</h2>
+    <button onclick="pedidoSimulado()">+ Pedido de teste (simulador)</button>
+    <button class="sec" onclick="document.getElementById('novoPedido').style.display='block'">+ Lançar manual</button>
+    <div id="novoPedido" style="display:none;margin-top:10px">
+      <input id="npCodigo" placeholder="código" size="8">
+      <input id="npCliente" placeholder="cliente">
+      <input id="npItens" placeholder="itens resumidos" style="width:90%"><br>
+      <input id="npEndereco" placeholder="endereço" style="width:60%">
+      <input id="npBairro" placeholder="bairro" size="14"><br>
+      <input id="npLat" placeholder="lat" size="10" value="-15.819">
+      <input id="npLng" placeholder="lng" size="10" value="-48.108">
+      <select id="npPagamento"><option value="online">já pago online</option><option value="dinheiro">dinheiro na entrega</option><option value="maquininha">levar maquininha</option></select>
+      <input id="npValor" placeholder="valor R$" size="8">
+      <label><input type="checkbox" id="npBebida"> tem bebida</label>
+      <button onclick="lancarManual()">Lançar</button>
+    </div>
+    <div id="pedidos"></div>
+    <hr>
+    <label>Despachar selecionados para:
+      <select id="motoboyDespacho"></select>
+    </label>
+    <button onclick="despachar()">Despachar</button>
+    <p class="muted" id="avisoDespacho"></p>
+  </section>
+
+  <section>
+    <h2>Motoboys e escala do dia</h2>
+    <div id="motoboys"></div>
+    <h3>Cadastrar motoboy</h3>
+    <input id="mbNome" placeholder="nome completo">
+    <input id="mbTelefone" placeholder="telefone (login)">
+    <input id="mbPlaca" placeholder="placa" size="9">
+    <input id="mbCpf" placeholder="CPF" size="14">
+    <input id="mbDiaria" placeholder="diária R$" size="8" value="80">
+    <button onclick="cadastrarMotoboy()">Cadastrar</button>
+    <h3>Mapa (loja, pedidos, motoboys)</h3>
+    <div id="mapa"></div>
+    <p class="muted" id="mapaAviso"></p>
+  </section>
+
+  <section>
+    <h2>Faturamento</h2>
+    <div id="faturamento"></div>
+    <h3>Pagamento / vale</h3>
+    <select id="finMotoboy"></select>
+    <select id="finTipo"><option value="pagamento">pagamento</option><option value="vale">vale</option></select>
+    <input id="finValor" placeholder="valor R$" size="9">
+    <button onclick="solicitarFinanceiro()">Solicitar (motoboy confirma no app)</button>
+  </section>
+
+  <section>
+    <h2>Chat com motoboy</h2>
+    <select id="chatMotoboy" onchange="render()"></select>
+    <div id="chat" style="max-height:240px;overflow:auto"></div>
+    <input id="chatTexto" placeholder="mensagem" style="width:70%">
+    <button onclick="enviarChat()">Enviar</button>
+    <hr>
+    <h3>Tabela de valores (só com loja fechada)</h3>
+    <div id="tabela"></div>
+    <textarea id="tabelaJson" rows="6" style="width:95%"></textarea><br>
+    <button onclick="salvarTabela()">Salvar nova versão</button>
+    <hr>
+    <button class="perigo" onclick="reiniciar()">Limpar e recomeçar demonstração</button>
+  </section>
+</main>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+let token = localStorage.getItem('token') || '';
+let estado = null, mapa = null, marcadores = [];
+const $ = id => document.getElementById(id);
+const brl = v => Number(v||0).toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
+async function api(caminho, metodo='GET', corpo){
+  const r = await fetch(caminho,{method:metodo,headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},body:corpo?JSON.stringify(corpo):undefined});
+  const d = await r.json().catch(()=>({}));
+  if(!r.ok) throw new Error(d.erro||('HTTP '+r.status));
+  return d;
+}
+async function entrar(){
+  try{
+    const d = await api('/api/login','POST',{login:$('loginUsuario').value,senha:$('loginSenha').value});
+    token = d.token; localStorage.setItem('token',token); carregar();
+  }catch(e){ $('loginErro').textContent = e.message; }
+}
+function sair(){ token=''; localStorage.removeItem('token'); location.reload(); }
+async function carregar(){
+  try{ estado = await api('/api/estado'); $('login').style.display='none'; $('app').style.display='grid'; render(); }
+  catch(e){ if(token) $('loginErro').textContent = e.message; }
+}
+const tagPagamento = p => p.pagamento==='dinheiro'
+  ? `<span class="tag dinheiro">💵 DINHEIRO${p.trocoPara?` troco p/ ${brl(p.trocoPara)}`:''}</span>`
+  : p.pagamento==='maquininha' ? '<span class="tag maquininha">💳 LEVAR MAQUININHA</span>'
+  : '<span class="tag online">✅ já pago online</span>';
+function render(){
+  if(!estado) return;
+  $('lojaInfo').textContent = `${estado.loja.nome} — ${estado.loja.aberta?'ABERTA':'FECHADA'} · iFood: ${estado.ifoodLigado?'ligado':'desligado (manual/simulador)'}`;
+  $('btnLoja').textContent = estado.loja.aberta ? 'Fechar loja' : 'Abrir loja';
+  const ativos = estado.motoboys.filter(m=>m.ativoHoje);
+  $('motoboyDespacho').innerHTML = ativos.map(m=>`<option value="${m.id}">${m.nome} (${m.status})</option>`).join('');
+  $('finMotoboy').innerHTML = estado.motoboys.map(m=>`<option value="${m.id}">${m.nome}</option>`).join('');
+  const chatSel = $('chatMotoboy').value;
+  $('chatMotoboy').innerHTML = estado.motoboys.map(m=>`<option value="${m.id}">${m.nome}</option>`).join('');
+  if(chatSel) $('chatMotoboy').value = chatSel;
+
+  $('pedidos').innerHTML = estado.pedidos.filter(p=>!['entregue','devolvido','cancelado'].includes(p.status)).map(p=>`
+    <div class="pedido ${p.status==='devolucao_pendente'?'cancelado':''}">
+      ${['confirmado','pronto'].includes(p.status)?`<input type="checkbox" class="selPedido" value="${p.id}">`:''}
+      <span class="codigo">#${p.codigo}</span> <b>${p.status}</b> — ${p.cliente}<br>
+      ${tagPagamento(p)} ${p.temBebida?'<span class="tag bebida">🥤 TEM BEBIDA</span>':''}<br>
+      <span class="muted">${p.itensResumo} · ${p.endereco} (${p.bairro}) · pedido ${brl(p.valorPedido)}${p.valorRota?` · rota ${brl(p.valorRota)}`:''}</span><br>
+      ${p.observacaoCliente?`Obs. cliente: ${p.observacaoCliente}<br>`:''}
+      ${['confirmado','pronto'].includes(p.status)?`
+        <input id="obs-${p.id}" placeholder="observação do logista" value="${p.observacaoLoja||''}" style="width:55%">
+        <label><input type="checkbox" id="beb-${p.id}" ${p.temBebida?'checked':''}> bebida</label>
+        <button class="sec" onclick="editarPedido('${p.id}')">Salvar</button>
+        ${p.status==='confirmado'?`<button class="sec" onclick="acaoPedido('${p.id}','pronto')">Pronto</button>`:''}
+      `:`<span class="muted">Obs. loja: ${p.observacaoLoja||'—'} (travada após despacho)</span><br>`}
+      ${p.status==='devolucao_pendente'?`<b style="color:#c0392b">CANCELADO — aguardando devolução.</b>
+        ${p.codigoDevolucao?`Código de devolução: <b>${p.codigoDevolucao}</b>`:`<button onclick="acaoPedido('${p.id}','gerar-codigo-devolucao')">Gerar código de devolução</button>`}<br>`:''}
+      ${p.localizacaoErrada?.status==='pendente'?`<b>Localização errada relatada.</b>
+        <button onclick="aprovarLoc('${p.id}',true)">Aprovar correção</button>
+        <button class="sec" onclick="aprovarLoc('${p.id}',false)">Recusar</button><br>`:''}
+      ${!['entregue','cancelado','devolvido'].includes(p.status)?`<button class="perigo" onclick="if(confirm('Cancelar pedido ${p.codigo}?'))acaoPedido('${p.id}','cancelar')">Cancelar</button>`:''}
+    </div>`).join('') || '<p class="muted">Nenhum pedido ativo.</p>';
+
+  $('motoboys').innerHTML = estado.motoboys.map(m=>{
+    const saldo = estado.lancamentos.filter(l=>l.motoboyId===m.id).reduce((s,l)=>s+l.valor,0);
+    return `<div class="pedido"><b>${m.nome}</b> · ${m.placa} · CPF ${m.cpf}<br>
+      <span class="muted">status: ${m.status} · fila ${m.ordemFila} · diária ${brl(m.diaria)} · saldo ${brl(saldo)}</span><br>
+      <label><input type="checkbox" ${m.ativoHoje?'checked':''} onchange="ativar('${m.id}',this.checked)"> ativo hoje</label></div>`;
+  }).join('');
+
+  $('faturamento').innerHTML = estado.motoboys.map(m=>{
+    const ls = estado.lancamentos.filter(l=>l.motoboyId===m.id);
+    const saldo = ls.reduce((s,l)=>s+l.valor,0);
+    const rotas = ls.filter(l=>l.tipo==='taxa_entrega').length;
+    const caixa = estado.pedidos.filter(p=>p.motoboyId===m.id&&p.valorRecebido).reduce((s,p)=>s+p.valorRecebido,0);
+    return `<div class="pedido"><b>${m.nome}</b> — saldo <b>${brl(saldo)}</b> · ${rotas} entregas · caixa a devolver ${brl(caixa)}
+      <div class="muted">${ls.slice(-8).reverse().map(l=>`${new Date(l.criadoEm).toLocaleString('pt-BR')} · ${l.descricao} · ${brl(l.valor)}`).join('<br>')||'sem lançamentos'}</div></div>`;
+  }).join('') + estado.solicitacoes.filter(s=>s.status==='pendente').map(s=>
+    `<p class="muted">⏳ ${s.tipo} de ${brl(s.valor)} aguardando confirmação do motoboy</p>`).join('');
+
+  const mid = $('chatMotoboy').value;
+  $('chat').innerHTML = estado.mensagens.filter(m=>m.motoboyId===mid)
+    .map(m=>`<p><b>${m.de==='loja'?'Loja':'Motoboy'}:</b> ${m.texto} <span class="muted">${new Date(m.criadoEm).toLocaleTimeString('pt-BR')}</span></p>`).join('');
+
+  $('tabela').innerHTML = `<span class="muted">Versão atual ${estado.tabela.versao} · faixas: ${estado.tabela.faixas.map(f=>`até ${f.ateKm}km ${brl(f.valor)}`).join(' · ')} · regiões: ${estado.tabela.regioes.map(r=>`${r.nome} ${brl(r.valor)}`).join(', ')||'nenhuma'}</span>`;
+  if(document.activeElement !== $('tabelaJson'))
+    $('tabelaJson').value = JSON.stringify({faixas:estado.tabela.faixas,regioes:estado.tabela.regioes},null,1);
+  desenharMapa();
+}
+function desenharMapa(){
+  if(typeof L === 'undefined'){ $('mapaAviso').textContent = 'Mapa indisponível (sem internet para o Leaflet); pedidos e motoboys seguem nas listas.'; return; }
+  if(!mapa){ mapa = L.map('mapa').setView([estado.loja.lat, estado.loja.lng], 12);
+    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{attribution:'© OpenStreetMap'}).addTo(mapa); }
+  marcadores.forEach(m=>m.remove()); marcadores = [];
+  marcadores.push(L.marker([estado.loja.lat,estado.loja.lng]).addTo(mapa).bindPopup('Loja'));
+  estado.pedidos.filter(p=>['confirmado','pronto','despachado'].includes(p.status))
+    .forEach(p=>marcadores.push(L.circleMarker([p.lat,p.lng],{color:'#c0392b'}).addTo(mapa).bindPopup(`#${p.codigo} ${p.cliente}`)));
+  estado.motoboys.filter(m=>m.localizacao)
+    .forEach(m=>marcadores.push(L.circleMarker([m.localizacao.lat,m.localizacao.lng],{color:'#0d7a6f'}).addTo(mapa).bindPopup(m.nome)));
+}
+async function recarregar(){ estado = await api('/api/estado'); render(); }
+async function alternarLoja(){ await api('/api/loja/aberta','POST',{aberta:!estado.loja.aberta}); recarregar(); }
+async function pedidoSimulado(){ await api('/api/pedidos/simulado','POST',{}); recarregar(); }
+async function lancarManual(){
+  await api('/api/pedidos','POST',{codigo:$('npCodigo').value,cliente:$('npCliente').value,itensResumo:$('npItens').value,
+    endereco:$('npEndereco').value,bairro:$('npBairro').value,lat:Number($('npLat').value),lng:Number($('npLng').value),
+    pagamento:$('npPagamento').value,valorPedido:Number($('npValor').value||0),temBebida:$('npBebida').checked});
+  recarregar();
+}
+async function editarPedido(id){
+  await api(`/api/pedidos/${id}/editar`,'POST',{observacaoLoja:$('obs-'+id).value,temBebida:$('beb-'+id).checked});
+  recarregar();
+}
+async function acaoPedido(id,acao){ try{ await api(`/api/pedidos/${id}/${acao}`,'POST',{}); recarregar(); }catch(e){ alert(e.message); } }
+async function aprovarLoc(id,aprovar){ await api(`/api/pedidos/${id}/aprovar-localizacao`,'POST',{aprovar}); recarregar(); }
+async function despachar(){
+  const ids = [...document.querySelectorAll('.selPedido:checked')].map(c=>c.value);
+  try{
+    const d = await api('/api/despachar','POST',{pedidoIds:ids,motoboyId:$('motoboyDespacho').value});
+    $('avisoDespacho').textContent = d.ifoodAvisado ? 'iFood avisado do despacho.' : 'Despachado no sistema (iFood desligado no protótipo — com sandbox, o aviso é automático).';
+    recarregar();
+  }catch(e){ alert(e.message); }
+}
+async function ativar(id,ativo){ await api(`/api/motoboys/${id}/ativo`,'POST',{ativo}); recarregar(); }
+async function cadastrarMotoboy(){
+  await api('/api/motoboys','POST',{nome:$('mbNome').value,telefone:$('mbTelefone').value,placa:$('mbPlaca').value,
+    cpf:$('mbCpf').value,diaria:Number($('mbDiaria').value||80)});
+  recarregar();
+}
+async function solicitarFinanceiro(){
+  await api('/api/financeiro/solicitar','POST',{motoboyId:$('finMotoboy').value,tipo:$('finTipo').value,valor:Number($('finValor').value)});
+  recarregar();
+}
+async function enviarChat(){
+  await api('/api/chat','POST',{motoboyId:$('chatMotoboy').value,texto:$('chatTexto').value});
+  $('chatTexto').value=''; recarregar();
+}
+async function salvarTabela(){
+  try{ await api('/api/tabela','POST',JSON.parse($('tabelaJson').value)); recarregar(); }
+  catch(e){ alert(e.message); }
+}
+async function reiniciar(){
+  if(!confirm('Apagar tudo e voltar à demonstração?')) return;
+  await api('/api/reiniciar','POST',{}); sair();
+}
+if(token) carregar();
+setInterval(()=>{ if(token && estado) recarregar().catch(()=>{}); }, 8000);
+</script>
+</body>
+</html>

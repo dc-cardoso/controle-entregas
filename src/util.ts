@@ -1,0 +1,42 @@
+// Utilidades pequenas e sem dependências externas.
+import { createHash, randomUUID, randomInt } from "node:crypto";
+
+export const novoId = (): string => randomUUID();
+export const agora = (): string => new Date().toISOString();
+export const hoje = (): string => new Date().toISOString().slice(0, 10);
+
+// Hash simples de senha para o PROTÓTIPO. Em produção usar bcrypt/argon2.
+export const hashSenha = (senha: string): string =>
+  createHash("sha256").update(`controle-entregas:${senha}`).digest("hex");
+
+// Código de devolução aleatório de 4 dígitos (a loja passa ao motoboy no retorno).
+export const codigoDevolucao = (): string => String(randomInt(1000, 10000));
+
+// CPF mascarado para exibição: ***.***.789-** (LGPD — nunca mostrar completo na tela)
+export function mascararCpf(cpf: string): string {
+  const d = cpf.replace(/\D/g, "");
+  if (d.length !== 11) return "***";
+  return `***.***.${d.slice(6, 9)}-**`;
+}
+
+// Distância em km entre dois pontos (fórmula de Haversine).
+export function distanciaKm(lat1: number, lng1: number, lat2: number, lng2: number): number {
+  const R = 6371;
+  const rad = (g: number) => (g * Math.PI) / 180;
+  const dLat = rad(lat2 - lat1);
+  const dLng = rad(lng2 - lng1);
+  const a =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos(rad(lat1)) * Math.cos(rad(lat2)) * Math.sin(dLng / 2) ** 2;
+  return 2 * R * Math.asin(Math.sqrt(a));
+}
+
+// Sugestão automática de "tem bebida" olhando o resumo dos itens.
+export function sugereBebida(itensResumo: string): boolean {
+  return /refrigerante|coca|guaran|suco|água|agua|cerveja|bebida|latinha|garrafa|litro|\b2l\b/i.test(
+    itensResumo,
+  );
+}
+
+export const dinheiro = (v: number): string =>
+  v.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
