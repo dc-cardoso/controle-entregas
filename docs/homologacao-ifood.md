@@ -58,8 +58,12 @@ Eventos e Comerciante). Base: `docs/seguranca.md` e `docs/ifood-sandbox.md`.
 
 ## Fluxo funcional para demonstrar no sandbox
 
-1. Pedido de teste gerado no portal cai no painel da loja certa.
-2. Despacho na nossa aplicação avisa o iFood (pronto + dispatch oficiais).
+1. Loja conecta pelo fluxo distribuído (Conectar loja ao iFood: código de
+   vínculo, autorização no Portal do Parceiro, código colado no painel,
+   merchantId vinculado) e o pedido de teste gerado no portal cai no
+   painel da loja certa, com o token daquela loja.
+2. Despacho na nossa aplicação avisa o iFood (pronto + dispatch oficiais,
+   com o token da loja autorizada).
 3. Motoboy confirma com o código do cliente; servidor chama
    `verifyDeliveryCode` com o localizador.
 4. Cancelamento chega por evento/webhook, vira devolução com código e

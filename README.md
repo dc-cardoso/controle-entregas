@@ -175,16 +175,24 @@ entrando pelo painel delas (`/painel`); você não usa o login de loja nenhuma.
 ### 6. Sandbox do iFood
 
 Na aba **Configurações** do painel ficam os dados da loja, o mapa de
-localização e a **Integração iFood**: status (ligado/desligado), campo do
-**merchantId** daquela loja, botão **Testar conexão**, a URL do webhook
+localização e a **Integração iFood**. O modelo de produção é o aplicativo
+**Distribuído**: cada loja toca em **Conectar loja ao iFood**, autoriza o
+RotaCerta no **Portal do Parceiro** com o código de vínculo mostrado na
+tela, cola de volta o código de autorização e o `merchantId` é vinculado
+automaticamente (se a autorização cobrir várias lojas, o administrador
+escolhe qual é esta). O refresh token de cada loja fica cifrado no banco;
+o access token só em memória do servidor. O botão **Testar conexão** cobre
+o modo **Centralizado** (só a credencial do aplicativo) e lista as lojas
+autorizadas para preencher o merchantId manualmente. A página mostra
+status, a URL do webhook
 (`https://<seu-servico>.onrender.com/api/ifood/webhook`) e o passo a passo
-de onde colar as credenciais (Render → serviço → **Environment** →
-`IFOOD_CLIENT_ID`/`IFOOD_CLIENT_SECRET`). O segredo nunca fica no app nem
-vai por chat. Com as credenciais preenchidas e o merchantId salvo, gere um
-pedido de teste no Portal
-do Desenvolvedor (menu **Testes**) e valide o fluxo: pedido no painel →
+de onde colar as credenciais do aplicativo (Render → serviço →
+**Environment** → `IFOOD_CLIENT_ID`/`IFOOD_CLIENT_SECRET`). Segredo nunca
+fica no app nem vai por chat. Com a loja conectada, gere um pedido de
+teste no Portal do Desenvolvedor e valide o fluxo: pedido no painel →
 despacho avisa o iFood → motoboy confirma com o código do cliente →
-confirmação oficial. Detalhes em `docs/ifood-sandbox.md`.
+confirmação oficial. Detalhes, fontes e incertezas em
+`docs/ifood-sandbox.md`.
 
 ## Backup e exportação
 

@@ -285,6 +285,33 @@ CREATE INDEX IF NOT EXISTS idx_plataforma_sessoes_anterior ON plataforma_sessoes
 CREATE INDEX IF NOT EXISTS idx_plataforma_sessoes_anterior2 ON plataforma_sessoes(token_anterior2_hash);
 `,
   },
+  {
+    // Autorização iFood distribuída por loja: refresh token CIFRADO
+    // (AES-256-GCM, DATA_ENCRYPTION_KEY) e código de vínculo pendente com
+    // o authorizationCodeVerifier também cifrado e expiração curta.
+    // Tabelas separadas do estado da loja: token nunca entra no Banco
+    // carregado para a tela. Ver docs/ifood-sandbox.md e docs/seguranca.md.
+    versao: 4,
+    sql: `
+CREATE TABLE IF NOT EXISTS ifood_conexoes (
+  loja_id TEXT PRIMARY KEY REFERENCES lojas(id),
+  refresh_token_cifrado TEXT NOT NULL,
+  merchant_id TEXT,
+  status TEXT NOT NULL DEFAULT 'conectado',
+  conectado_em TEXT NOT NULL,
+  atualizado_em TEXT NOT NULL,
+  falha_em TEXT
+);
+CREATE TABLE IF NOT EXISTS ifood_autorizacoes_pendentes (
+  loja_id TEXT PRIMARY KEY REFERENCES lojas(id),
+  user_code TEXT NOT NULL,
+  verifier_cifrado TEXT NOT NULL,
+  expira_em TEXT NOT NULL,
+  criado_em TEXT NOT NULL,
+  criado_por TEXT
+);
+`,
+  },
 ];
 
 export async function migrar(pool: Consultavel): Promise<void> {
@@ -667,6 +694,190 @@ export async function buscarLojaPorMerchantId(
     [merchantId],
   );
   return rows[0] ? { id: rows[0].id, ativa: rows[0].ativa !== false } : null;
+}
+
+
+// ------------------------------------------- autorização iFood por loja
+// Aplicativo Distribuído: cada loja autoriza no Portal do Parceiro e o
+// sistema guarda SÓ o refresh token dela, cifrado (AES-256-GCM com
+// DATA_ENCRYPTION_KEY, mesmo mecanismo de CPF/localizador). O access token
+// vive só em cache de memória do servidor (src/ifood/conexao.ts). Nada
+// disso entra no estado da loja nem em qualquer resposta para a tela.
+export interface ConexaoIfoodLoja {
+  refreshToken: string; // decifrado — uso interno do servidor, nunca expor
+  merchantId: string | null;
+  status: "conectado" | "falha";
+  conectadoEm: string;
+  atualizadoEm: string;
+}
+
+export async function buscarConexaoIfood(
+  pool: Consultavel,
+  lojaId: string,
+): Promise<ConexaoIfoodLoja | null> {
+  const { rows } = await pool.query(
+    "SELECT * FROM ifood_conexoes WHERE loja_id = $1",
+    [lojaId],
+  );
+  const r = rows[0];
+  if (!r) return null;
+  let refreshToken = "";
+  try {
+    refreshToken = decifrar(r.refresh_token_cifrado);
+  } catch {
+    refreshToken = ""; // chave trocada/corrompido: tratar como desconectado
+  }
+  if (!refreshToken) return null;
+  return {
+    refreshToken,
+    merchantId: r.merchant_id ?? null,
+    status: r.status === "falha" ? "falha" : "conectado",
+    conectadoEm: r.conectado_em,
+    atualizadoEm: r.atualizado_em,
+  };
+}
+
+// Status seguro para a tela: sem token, sem verifier, só o fato de estar
+// conectado (e desde quando / se precisa reconectar).
+export async function statusConexaoIfoodLoja(
+  pool: Consultavel,
+  lojaId: string,
+): Promise<{ conectado: boolean; precisaReconectar: boolean; conectadoEm: string | null }> {
+  const { rows } = await pool.query(
+    "SELECT status, conectado_em FROM ifood_conexoes WHERE loja_id = $1",
+    [lojaId],
+  );
+  const r = rows[0];
+  if (!r) return { conectado: false, precisaReconectar: false, conectadoEm: null };
+  return {
+    conectado: r.status !== "falha",
+    precisaReconectar: r.status === "falha",
+    conectadoEm: r.conectado_em ?? null,
+  };
+}
+
+export async function salvarConexaoIfood(
+  pool: Consultavel,
+  lojaId: string,
+  dados: { refreshToken: string; merchantId?: string | null },
+): Promise<void> {
+  await pool.query(
+    `INSERT INTO ifood_conexoes (loja_id, refresh_token_cifrado, merchant_id, status,
+        conectado_em, atualizado_em, falha_em)
+     VALUES ($1,$2,$3,'conectado',$4,$4,NULL)
+     ON CONFLICT (loja_id) DO UPDATE SET refresh_token_cifrado=$2,
+        merchant_id=COALESCE($3, ifood_conexoes.merchant_id),
+        status='conectado', conectado_em=$4, atualizado_em=$4, falha_em=NULL`,
+    [lojaId, cifrar(dados.refreshToken), dados.merchantId ?? null, agora()],
+  );
+}
+
+// Refresh token pode girar a cada renovação (a documentação não confirma);
+// se vier um novo, guardamos o novo cifrado. Sem novo, mantém o atual.
+export async function atualizarRefreshTokenIfood(
+  pool: Consultavel,
+  lojaId: string,
+  refreshToken: string,
+): Promise<void> {
+  await pool.query(
+    `UPDATE ifood_conexoes SET refresh_token_cifrado=$2, status='conectado',
+        atualizado_em=$3, falha_em=NULL WHERE loja_id=$1`,
+    [lojaId, cifrar(refreshToken), agora()],
+  );
+}
+
+export async function marcarFalhaConexaoIfood(
+  pool: Consultavel,
+  lojaId: string,
+): Promise<void> {
+  await pool.query(
+    "UPDATE ifood_conexoes SET status='falha', falha_em=$2, atualizado_em=$2 WHERE loja_id=$1",
+    [lojaId, agora()],
+  );
+}
+
+// Desconectar apaga os tokens e qualquer vínculo pendente. O merchantId da
+// loja é MANTIDO de propósito: ele identifica a loja para rotear webhooks e
+// reconectar depois não deve exigir redescobrir o ID (documentado).
+export async function apagarConexaoIfood(
+  pool: Consultavel,
+  lojaId: string,
+): Promise<boolean> {
+  const antes = await pool.query(
+    "SELECT loja_id FROM ifood_conexoes WHERE loja_id = $1",
+    [lojaId],
+  );
+  await pool.query("DELETE FROM ifood_conexoes WHERE loja_id = $1", [lojaId]);
+  await pool.query(
+    "DELETE FROM ifood_autorizacoes_pendentes WHERE loja_id = $1",
+    [lojaId],
+  );
+  return antes.rows.length > 0;
+}
+
+// Código de vínculo pendente: um por loja (iniciar de novo substitui o
+// anterior). O authorizationCodeVerifier fica cifrado e expira junto com o
+// userCode (documentação: 10 minutos).
+export async function salvarAutorizacaoPendenteIfood(
+  pool: Consultavel,
+  lojaId: string,
+  dados: { userCode: string; verifier: string; expiraEm: string; criadoPor: string },
+): Promise<void> {
+  await pool.query(
+    `INSERT INTO ifood_autorizacoes_pendentes (loja_id, user_code, verifier_cifrado,
+        expira_em, criado_em, criado_por)
+     VALUES ($1,$2,$3,$4,$5,$6)
+     ON CONFLICT (loja_id) DO UPDATE SET user_code=$2, verifier_cifrado=$3,
+        expira_em=$4, criado_em=$5, criado_por=$6`,
+    [lojaId, dados.userCode, cifrar(dados.verifier), dados.expiraEm, agora(), dados.criadoPor],
+  );
+}
+
+export async function buscarAutorizacaoPendenteIfood(
+  pool: Consultavel,
+  lojaId: string,
+): Promise<{ userCode: string; verifier: string; expiraEm: string } | null> {
+  const { rows } = await pool.query(
+    "SELECT * FROM ifood_autorizacoes_pendentes WHERE loja_id = $1",
+    [lojaId],
+  );
+  const r = rows[0];
+  if (!r) return null;
+  let verifier = "";
+  try {
+    verifier = decifrar(r.verifier_cifrado);
+  } catch {
+    verifier = "";
+  }
+  if (!verifier) return null;
+  return { userCode: r.user_code, verifier, expiraEm: r.expira_em };
+}
+
+export async function apagarAutorizacaoPendenteIfood(
+  pool: Consultavel,
+  lojaId: string,
+): Promise<void> {
+  await pool.query(
+    "DELETE FROM ifood_autorizacoes_pendentes WHERE loja_id = $1",
+    [lojaId],
+  );
+}
+
+// Vincula o merchantId descoberto na autorização à loja (roteamento de
+// webhook/pedidos). Quem chama confere antes se outra loja já é dona dele.
+export async function definirMerchantIdLoja(
+  pool: Consultavel,
+  lojaId: string,
+  merchantId: string,
+): Promise<void> {
+  await pool.query("UPDATE lojas SET ifood_merchant_id = $2 WHERE id = $1", [
+    lojaId,
+    merchantId,
+  ]);
+  await pool.query(
+    "UPDATE ifood_conexoes SET merchant_id = $2, atualizado_em = $3 WHERE loja_id = $1",
+    [lojaId, merchantId, agora()],
+  );
 }
 
 // ------------------------------------------------- política de sessões

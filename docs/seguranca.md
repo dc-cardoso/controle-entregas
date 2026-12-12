@@ -164,7 +164,19 @@ faturamento ou conversas das lojas.
   administrador em **Configurações → Integração iFood**, único por loja —
   é ele que roteia eventos/pedidos para a loja certa). A página mostra só
   status e presença das credenciais, nunca valores; o botão **Testar
-  conexão** autentica no servidor sem expor segredo.
+  conexão** (modo centralizado) autentica no servidor sem expor segredo.
+- **Autorização distribuída por loja**: o `authorizationCodeVerifier` do
+  código de vínculo fica cifrado (AES-256-GCM) com expiração curta
+  (10 minutos, um vínculo pendente por loja) e nunca chega à tela. O
+  **refresh token de cada loja** é guardado cifrado com
+  `DATA_ENCRYPTION_KEY` em tabela separada do estado da loja; o access
+  token vive só em cache de memória do servidor, renovado via
+  `refresh_token`. Tokens/verifier nunca aparecem em resposta, log ou
+  auditoria. Iniciar/concluir/escolher/desconectar são só do administrador
+  da loja, com rate limit e auditoria sem segredos; uma loja não conclui
+  vínculo nem usa token de outra (isolamento provado em teste).
+  Desconectar apaga os tokens e mantém o `merchantId`; refresh recusado
+  marca a conexão como "precisa reconectar" sem apagar dados.
 - Webhook exige **assinatura HMAC-SHA256** válida; sem segredo configurado,
   o endpoint fica desligado.
 - O localizador (código que confirma a entrega no iFood) é cifrado no

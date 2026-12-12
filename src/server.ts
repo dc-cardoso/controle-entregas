@@ -19,7 +19,23 @@ import { fileURLToPath } from "node:url";
 import * as dom from "./dominio.js";
 import * as db from "./db.js";
 import { bancoSeed, LOJA_DEMO_ID } from "./banco.js";
-import { ifoodLigado, statusIntegracaoIfood, testarConexaoIfood } from "./ifood/cliente.js";
+import {
+  ErroIfood,
+  ifoodLigado,
+  listarLojasAutorizadasIfood,
+  solicitarCodigoVinculoIfood,
+  statusIntegracaoIfood,
+  testarConexaoIfood,
+  trocarCodigoAutorizacaoIfood,
+} from "./ifood/cliente.js";
+import {
+  confirmarEntregaDaLoja,
+  despacharDaLoja,
+  esquecerTokenLoja,
+  guardarAccessTokenLoja,
+  marcarProntoDaLoja,
+  tokenDaLoja,
+} from "./ifood/conexao.js";
 import { pedidoSimulado } from "./ifood/simulador.js";
 import type { Banco, Usuario } from "./tipos.js";
 import { agora, mascararCpf, novoId } from "./util.js";
@@ -237,6 +253,10 @@ export function criarServidor({ pool }: OpcoesServidor) {
   const limiteGeral = new Limitador(300, 60_000); // 300 req/min por IP
   const limiteLogin = new Limitador(20, 15 * 60_000);
   const limiteCadastro = new Limitador(5, 60 * 60_000);
+  // Autorização iFood distribuída: gerar código e concluir são ações raras;
+  // limite por loja contra abuso/erro em loop.
+  const limiteIfoodIniciar = new Limitador(10, 60 * 60_000);
+  const limiteIfoodConcluir = new Limitador(20, 60 * 60_000);
 
   const servidor = createServer(async (req, res) => {
     const url = new URL(req.url ?? "/", "http://localhost");
@@ -736,6 +756,27 @@ export function criarServidor({ pool }: OpcoesServidor) {
       const naLoja = <T,>(fn: (b: Banco, tx: db.Consultavel) => Promise<T> | T, gravar = true) =>
         db.comLoja(pool, lojaId, fn, { gravar });
 
+      // Aviso oficial ao iFood (pronto/despacho/entrega) com o token DA
+      // LOJA quando ela autorizou (distribuído); sem autorização, o do
+      // aplicativo (centralizado). Melhor esforço: se o iFood falhar, a
+      // operação local já registrada não é desfeita — fica na auditoria.
+      const avisarIfood = async (
+        acao: string,
+        chamada: () => Promise<unknown>,
+      ): Promise<boolean> => {
+        if (!ifoodLigado()) return false;
+        try {
+          await chamada();
+          await db.auditar(pool, lojaId, usuario.id, `ifood.${acao}`, { ok: true });
+          return true;
+        } catch {
+          await db
+            .auditar(pool, lojaId, usuario.id, `ifood.${acao}`, { ok: false })
+            .catch(() => {});
+          return false;
+        }
+      };
+
       if (metodo === "POST" && caminho === "/api/logout") {
         await db.revogarSessaoPorToken(pool, tokenAtual, "logout");
         limparCookieSessao(res);
@@ -789,6 +830,7 @@ export function criarServidor({ pool }: OpcoesServidor) {
       // ---- estado geral (painel) ----
       if (metodo === "GET" && caminho === "/api/estado") {
         if (!ehLoja) return responder(res, 403, { erro: "Sem acesso" });
+        const conexaoDistribuida = await db.statusConexaoIfoodLoja(pool, lojaId);
         const estado = await naLoja((b) => {
           db.garantirDiarias(b);
           return {
@@ -808,6 +850,8 @@ export function criarServidor({ pool }: OpcoesServidor) {
               ...statusIntegracaoIfood(),
               merchantId: b.loja.ifoodMerchantId ?? "",
               webhookUrl: `${urlPublica(req)}/api/ifood/webhook`,
+              // Autorização distribuída desta loja (só status, nunca token).
+              distribuido: conexaoDistribuida,
             },
           };
         });
@@ -881,6 +925,188 @@ export function criarServidor({ pool }: OpcoesServidor) {
           lojasAutorizadas: resultado.lojasAutorizadas.length,
         });
         return responder(res, 200, resultado);
+      }
+      // ---- autorização iFood distribuída (cada loja autoriza a sua) ----
+      // Fluxo oficial: gerar userCode -> dono autoriza no Portal do
+      // Parceiro e recebe um authorizationCode -> cola aqui -> servidor
+      // troca por access+refresh token da loja (refresh cifrado no banco).
+      // Verifier e tokens nunca aparecem em resposta, log ou auditoria.
+      if (metodo === "POST" && caminho === "/api/ifood/conectar/iniciar") {
+        if (!ehAdmin) return responder(res, 403, { erro: "Só administrador" });
+        if (!limiteIfoodIniciar.permitir(lojaId))
+          return responder(res, 429, { erro: "Muitas tentativas de conexão. Aguarde um pouco." });
+        if (!ifoodLigado())
+          return responder(res, 400, {
+            erro: "Credenciais do aplicativo ainda não estão no servidor (IFOOD_CLIENT_ID e IFOOD_CLIENT_SECRET no Environment do Render).",
+          });
+        let vinculo;
+        try {
+          vinculo = await solicitarCodigoVinculoIfood();
+        } catch (e) {
+          const recusado = e instanceof ErroIfood && e.status !== undefined && e.status < 500;
+          await db.auditar(pool, lojaId, usuario.id, "ifood.conexao_iniciar_falha", {
+            recusado,
+          });
+          return responder(res, recusado ? 400 : 502, {
+            erro: recusado
+              ? "O iFood recusou gerar o código de vínculo. Confira se as credenciais no Render são do aplicativo Distribuído."
+              : "O iFood não respondeu ao gerar o código de vínculo. Tente de novo em instantes.",
+          });
+        }
+        const expiraEm = new Date(Date.now() + vinculo.expiresIn * 1000).toISOString();
+        await db.salvarAutorizacaoPendenteIfood(pool, lojaId, {
+          userCode: vinculo.userCode,
+          verifier: vinculo.authorizationCodeVerifier,
+          expiraEm,
+          criadoPor: usuario.id,
+        });
+        await db.auditar(pool, lojaId, usuario.id, "ifood.conexao_iniciada", {});
+        return responder(res, 200, {
+          userCode: vinculo.userCode,
+          verificationUrl: vinculo.verificationUrl,
+          verificationUrlComplete: vinculo.verificationUrlComplete,
+          expiraEm,
+          expiresIn: vinculo.expiresIn,
+          mensagem:
+            "Abra o link, entre no Portal do Parceiro logado como a loja, " +
+            "autorize o aplicativo e copie o código de autorização que o " +
+            "portal mostrar. Depois cole o código aqui — ele vale por " +
+            `${Math.max(1, Math.round(vinculo.expiresIn / 60))} minutos.`,
+        });
+      }
+      if (metodo === "POST" && caminho === "/api/ifood/conectar/concluir") {
+        if (!ehAdmin) return responder(res, 403, { erro: "Só administrador" });
+        if (!limiteIfoodConcluir.permitir(lojaId))
+          return responder(res, 429, { erro: "Muitas tentativas. Aguarde um pouco." });
+        const codigo = textoValido(corpo.authorizationCode, "código de autorização", {
+          max: 200,
+        });
+        const pendente = await db.buscarAutorizacaoPendenteIfood(pool, lojaId);
+        if (!pendente || new Date(pendente.expiraEm).getTime() <= Date.now()) {
+          await db.apagarAutorizacaoPendenteIfood(pool, lojaId);
+          return responder(res, 400, {
+            erro: "O código de vínculo expirou (vale 10 minutos). Toque em “Conectar loja ao iFood” para gerar um novo e autorize de novo no portal.",
+          });
+        }
+        let tokens;
+        try {
+          tokens = await trocarCodigoAutorizacaoIfood(codigo, pendente.verifier);
+        } catch (e) {
+          const recusado = e instanceof ErroIfood && e.status !== undefined && e.status < 500;
+          await db.auditar(pool, lojaId, usuario.id, "ifood.conexao_concluir_falha", {
+            recusado,
+          });
+          return responder(res, recusado ? 400 : 502, {
+            erro: recusado
+              ? "O iFood recusou esse código de autorização. Confira se copiou o código inteiro do Portal do Parceiro e se ele ainda está dentro do prazo; se precisar, gere um código novo."
+              : "O iFood não respondeu ao concluir a autorização. Tente de novo em instantes.",
+          });
+        }
+        await db.apagarAutorizacaoPendenteIfood(pool, lojaId);
+        if (!tokens.refreshToken) {
+          // A documentação promete refresh token, mas não lista o campo da
+          // resposta. Sem ele não há como manter a loja conectada.
+          await db.auditar(pool, lojaId, usuario.id, "ifood.conexao_sem_refresh", {});
+          return responder(res, 502, {
+            erro: "O iFood autorizou, mas não devolveu o token de renovação (refresh token), então não deu para manter a loja conectada. Tente conectar de novo; se repetir, avise o suporte com o horário da tentativa.",
+          });
+        }
+        // Descobre qual(is) loja(s) do iFood essa autorização cobre.
+        let lojasAutorizadas: { id: string; nome: string }[] = [];
+        try {
+          lojasAutorizadas = await listarLojasAutorizadasIfood(tokens.accessToken);
+        } catch {
+          lojasAutorizadas = [];
+        }
+        const merchantAtual = await naLoja((b) => b.loja.ifoodMerchantId ?? "", false);
+        let merchantVinculado = "";
+        let precisaEscolherLoja = false;
+        let conflitoMerchant = false;
+        const candidata =
+          lojasAutorizadas.length === 1
+            ? lojasAutorizadas[0]
+            : lojasAutorizadas.find((l) => l.id === merchantAtual);
+        if (candidata) {
+          const dona = await db.buscarLojaIdPorMerchantId(pool, candidata.id);
+          if (!dona || dona === lojaId) merchantVinculado = candidata.id;
+          else conflitoMerchant = true;
+        } else if (lojasAutorizadas.length > 1) {
+          precisaEscolherLoja = true;
+        }
+        await db.salvarConexaoIfood(pool, lojaId, {
+          refreshToken: tokens.refreshToken,
+          merchantId: merchantVinculado || null,
+        });
+        if (merchantVinculado) await db.definirMerchantIdLoja(pool, lojaId, merchantVinculado);
+        guardarAccessTokenLoja(lojaId, tokens.accessToken, tokens.expiresIn, tokens.refreshToken);
+        await db.auditar(pool, lojaId, usuario.id, "ifood.conectado", {
+          merchantVinculado: Boolean(merchantVinculado),
+          lojasAutorizadas: lojasAutorizadas.length,
+          precisaEscolherLoja,
+          conflitoMerchant,
+        });
+        return responder(res, 200, {
+          ok: true,
+          conectado: true,
+          merchantId: merchantVinculado || merchantAtual,
+          lojasAutorizadas,
+          precisaEscolherLoja,
+          mensagem: conflitoMerchant
+            ? "Loja autorizada no iFood, mas esse merchantId já está vinculado a outra loja no RotaCerta. Confira se autorizou logado na loja certa do Portal do Parceiro."
+            : precisaEscolherLoja
+              ? "Loja autorizada no iFood. A autorização cobre mais de uma loja: escolha abaixo qual delas é esta loja do RotaCerta."
+              : merchantVinculado
+                ? "Loja conectada ao iFood e merchantId vinculado automaticamente. Os pedidos desta loja passam a usar a autorização dela."
+                : "Loja conectada ao iFood. Não consegui confirmar o merchantId agora; ele pode ser preenchido no campo acima.",
+        });
+      }
+      if (metodo === "POST" && caminho === "/api/ifood/conectar/escolher-loja") {
+        if (!ehAdmin) return responder(res, 403, { erro: "Só administrador" });
+        if (!limiteIfoodConcluir.permitir(lojaId))
+          return responder(res, 429, { erro: "Muitas tentativas. Aguarde um pouco." });
+        const merchantId = textoValido(corpo.merchantId, "ID da loja no iFood (merchantId)", {
+          max: 80,
+        });
+        if (!/^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(merchantId))
+          throw new ErroValidacao("ID da loja no iFood inválido.");
+        const token = await tokenDaLoja(pool, lojaId).catch(() => null);
+        if (!token)
+          return responder(res, 400, {
+            erro: "Esta loja ainda não está conectada ao iFood. Use “Conectar loja ao iFood” primeiro.",
+          });
+        const lojasAutorizadas = await listarLojasAutorizadasIfood(token).catch(() => null);
+        if (!lojasAutorizadas)
+          return responder(res, 502, { erro: "O iFood não respondeu ao listar as lojas autorizadas." });
+        if (!lojasAutorizadas.some((l) => l.id === merchantId))
+          return responder(res, 400, {
+            erro: "Essa loja não está entre as autorizadas por esta conexão. Escolha uma da lista.",
+          });
+        const dona = await db.buscarLojaIdPorMerchantId(pool, merchantId);
+        if (dona && dona !== lojaId)
+          return responder(res, 409, {
+            erro: "Este merchantId já está vinculado a outra loja no RotaCerta.",
+          });
+        await db.definirMerchantIdLoja(pool, lojaId, merchantId);
+        await db.auditar(pool, lojaId, usuario.id, "ifood.merchant_vinculado", {});
+        return responder(res, 200, {
+          ok: true,
+          conectado: true,
+          merchantId,
+          mensagem: "MerchantId vinculado. Esta loja do RotaCerta agora representa a loja escolhida no iFood.",
+        });
+      }
+      if (metodo === "POST" && caminho === "/api/ifood/desconectar") {
+        if (!ehAdmin) return responder(res, 403, { erro: "Só administrador" });
+        const existia = await db.apagarConexaoIfood(pool, lojaId);
+        esquecerTokenLoja(lojaId);
+        await db.auditar(pool, lojaId, usuario.id, "ifood.desconectado", { existia });
+        return responder(res, 200, {
+          ok: true,
+          conectado: false,
+          mensagem: existia
+            ? "Loja desconectada do iFood: os tokens foram apagados. O merchantId foi mantido para reconectar depois sem redescobrir o ID. Para revogar de verdade, o dono também pode remover o aplicativo no Portal do Parceiro."
+            : "Esta loja já não estava conectada ao iFood.",
+        });
       }
       if (metodo === "POST" && caminho === "/api/tabela") {
         if (!ehAdmin) return responder(res, 403, { erro: "Só administrador" });
@@ -1196,23 +1422,41 @@ export function criarServidor({ pool }: OpcoesServidor) {
         if (!ehLoja) return responder(res, 403, { erro: "Sem acesso" });
         const pedidoIds = listaIdsValida(corpo.pedidoIds, "pedidos");
         const motoboyId = textoValido(corpo.motoboyId, "motoboy", { max: 64 });
-        const pedidos = await naLoja(async (b, tx) => {
+        const { pedidos, orderIdsIfood } = await naLoja(async (b, tx) => {
           const despachados = dom.despachar(b, pedidoIds, motoboyId);
           await db.auditar(tx, lojaId, usuario.id, "pedidos.despachados", {
             motoboyId,
             codigos: despachados.map((p) => p.codigo),
           });
-          return despachados.map(pedidoParaLoja);
+          return {
+            pedidos: despachados.map(pedidoParaLoja),
+            orderIdsIfood: despachados
+              .map((p) => p.ifoodOrderId)
+              .filter((x): x is string => Boolean(x)),
+          };
         });
-        // Com sandbox ligado, readyToPickup + dispatch oficiais entram aqui
-        // (src/ifood/cliente.ts), usando o localizador só no servidor.
-        return responder(res, 200, { pedidos, ifoodAvisado: ifoodLigado() });
+        // Dispatch oficial por pedido do iFood, com o token da loja.
+        let ifoodAvisado = orderIdsIfood.length > 0;
+        for (const orderId of orderIdsIfood) {
+          if (!(await avisarIfood("dispatch", () => despacharDaLoja(pool, lojaId, orderId))))
+            ifoodAvisado = false;
+        }
+        return responder(res, 200, { pedidos, ifoodAvisado });
       }
       const rotaPedido = caminho.match(/^\/api\/pedidos\/([^/]+)\/([a-z-]+)$/);
       if (metodo === "POST" && rotaPedido) {
         const [, id, acao] = rotaPedido;
         if (acao === "pronto" && ehLoja) {
-          return responder(res, 200, { pedido: await naLoja((b) => pedidoParaLoja(dom.marcarPronto(b, id))) });
+          const { pedido, ifoodOrderId } = await naLoja((b) => {
+            const p = dom.marcarPronto(b, id);
+            return { pedido: pedidoParaLoja(p), ifoodOrderId: p.ifoodOrderId };
+          });
+          const ifoodAvisado = ifoodOrderId
+            ? await avisarIfood("ready_to_pickup", () =>
+                marcarProntoDaLoja(pool, lojaId, ifoodOrderId),
+              )
+            : false;
+          return responder(res, 200, { pedido, ifoodAvisado });
         }
         if (acao === "editar" && ehLoja) {
           const mudancas: { observacaoLoja?: string; temBebida?: boolean } = {};
@@ -1283,15 +1527,27 @@ export function criarServidor({ pool }: OpcoesServidor) {
               corpo.valorRecebido === undefined || corpo.valorRecebido === null
                 ? undefined
                 : numeroValido(corpo.valorRecebido, "valor recebido", { min: 0, max: 100_000 });
-            const pedido = await naLoja(async (b, tx) => {
+            const { pedido, ifoodOrderId, localizador } = await naLoja(async (b, tx) => {
               const p = dom.confirmarEntrega(b, id, meuId, codigoCliente, gps, valorRecebido);
               await db.auditar(tx, lojaId, usuario.id, "pedido.entregue", {
                 codigo: p.codigo,
                 distanciaM: p.distanciaConfirmacaoM ?? null,
               });
-              return pedidoParaMotoboy(p);
+              return {
+                pedido: pedidoParaMotoboy(p),
+                ifoodOrderId: p.ifoodOrderId,
+                localizador: p.localizador,
+              };
             });
-            return responder(res, 200, { pedido });
+            // Confirmação oficial: verifyDeliveryCode com o localizador,
+            // usando o token da loja. O localizador nunca sai do servidor.
+            const ifoodAvisado =
+              ifoodOrderId && localizador
+                ? await avisarIfood("verify_delivery_code", () =>
+                    confirmarEntregaDaLoja(pool, lojaId, ifoodOrderId, localizador),
+                  )
+                : false;
+            return responder(res, 200, { pedido, ifoodAvisado });
           }
           if (acao === "confirmar-devolucao") {
             const codigo = textoValido(corpo.codigo, "código de devolução", { max: 16 });

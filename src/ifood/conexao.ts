@@ -1,0 +1,156 @@
+// Token iFood por loja (aplicativo Distribuído) + chamadas da loja.
+//
+// Cada loja que autorizou o aplicativo no Portal do Parceiro tem um refresh
+// token próprio, guardado CIFRADO no banco (src/db.ts). Aqui ele vira access
+// token em cache de memória (nunca gravado, nunca exposto), renovado via
+// refresh_token antes de vencer. Loja sem autorização distribuída usa o
+// comportamento atual (client_credentials do aplicativo Centralizado).
+import * as db from "../db.js";
+import {
+  ErroIfood,
+  buscarEventos,
+  confirmarEntregaIfood,
+  confirmarLeituraEventos,
+  despacharIfood,
+  detalhesPedido,
+  ifoodLigado,
+  marcarProntoIfood,
+  obterToken,
+  renovarTokenLojaIfood,
+  type EventoIfood,
+} from "./cliente.js";
+
+interface CacheLoja {
+  accessToken: string;
+  expiraEm: number;
+  refreshTokenUsado: string; // se o refresh guardado mudar, o cache cai
+}
+const cache = new Map<string, CacheLoja>();
+const renovando = new Map<string, Promise<string>>();
+
+// Só para testes isolarem cenários.
+export function _limparCacheTokensLoja(): void {
+  cache.clear();
+  renovando.clear();
+}
+export function esquecerTokenLoja(lojaId: string): void {
+  cache.delete(lojaId);
+}
+
+async function renovar(pool: db.PoolMinimo, lojaId: string, refreshToken: string): Promise<string> {
+  let tokens;
+  try {
+    tokens = await renovarTokenLojaIfood(refreshToken);
+  } catch (e) {
+    // Refresh recusado (revogado/expirado): a loja precisa autorizar de
+    // novo. Marca a falha para a tela pedir reconexão, sem apagar o
+    // merchantId nem os dados da loja.
+    if (e instanceof ErroIfood && (e.status === 400 || e.status === 401 || e.status === 403)) {
+      cache.delete(lojaId);
+      await db.marcarFalhaConexaoIfood(pool, lojaId).catch(() => {});
+      await db
+        .auditar(pool, lojaId, null, "ifood.conexao_falha", { motivo: "refresh_recusado" })
+        .catch(() => {});
+    }
+    throw e;
+  }
+  // Se o iFood girar o refresh token, guardamos o novo (cifrado). Se não
+  // vier um novo na resposta, o atual continua valendo.
+  let refreshAtual = refreshToken;
+  if (tokens.refreshToken && tokens.refreshToken !== refreshToken) {
+    refreshAtual = tokens.refreshToken;
+    await db.atualizarRefreshTokenIfood(pool, lojaId, refreshAtual);
+  }
+  cache.set(lojaId, {
+    accessToken: tokens.accessToken,
+    expiraEm: Date.now() + tokens.expiresIn * 1000,
+    refreshTokenUsado: refreshAtual,
+  });
+  return tokens.accessToken;
+}
+
+// Access token da loja autorizada; null se a loja não conectou pelo fluxo
+// distribuído (aí vale o modo centralizado atual).
+export async function tokenDaLoja(
+  pool: db.PoolMinimo,
+  lojaId: string,
+): Promise<string | null> {
+  if (!ifoodLigado()) return null;
+  const conexao = await db.buscarConexaoIfood(pool, lojaId);
+  if (!conexao) return null;
+  const emCache = cache.get(lojaId);
+  if (
+    emCache &&
+    emCache.refreshTokenUsado === conexao.refreshToken &&
+    emCache.expiraEm > Date.now() + 5 * 60_000
+  ) {
+    return emCache.accessToken;
+  }
+  // Uma renovação por loja por vez, mesmo com chamadas simultâneas.
+  let emAndamento = renovando.get(lojaId);
+  if (!emAndamento) {
+    emAndamento = renovar(pool, lojaId, conexao.refreshToken).finally(() => {
+      renovando.delete(lojaId);
+    });
+    renovando.set(lojaId, emAndamento);
+  }
+  return emAndamento;
+}
+
+// Token para uma chamada da loja: o dela, se autorizou; senão o do
+// aplicativo (centralizado), como sempre foi.
+export async function tokenParaLoja(pool: db.PoolMinimo, lojaId: string): Promise<string> {
+  return (await tokenDaLoja(pool, lojaId)) ?? obterToken();
+}
+
+// Guarda o access token recém-emitido na autorização, para a primeira
+// chamada (listar merchants) não precisar renovar à toa.
+export function guardarAccessTokenLoja(
+  lojaId: string,
+  accessToken: string,
+  expiresInSegundos: number,
+  refreshToken: string,
+): void {
+  cache.set(lojaId, {
+    accessToken,
+    expiraEm: Date.now() + expiresInSegundos * 1000,
+    refreshTokenUsado: refreshToken,
+  });
+}
+
+// ---------------- chamadas da loja já com o token certo ----------------
+export const eventosDaLoja = async (
+  pool: db.PoolMinimo,
+  lojaId: string,
+): Promise<EventoIfood[]> => buscarEventos(await tokenParaLoja(pool, lojaId));
+
+export const confirmarLeituraEventosDaLoja = async (
+  pool: db.PoolMinimo,
+  lojaId: string,
+  ids: string[],
+) => confirmarLeituraEventos(ids, await tokenParaLoja(pool, lojaId));
+
+export const detalhesPedidoDaLoja = async (
+  pool: db.PoolMinimo,
+  lojaId: string,
+  orderId: string,
+) => detalhesPedido(orderId, await tokenParaLoja(pool, lojaId));
+
+export const marcarProntoDaLoja = async (
+  pool: db.PoolMinimo,
+  lojaId: string,
+  orderId: string,
+) => marcarProntoIfood(orderId, await tokenParaLoja(pool, lojaId));
+
+export const despacharDaLoja = async (
+  pool: db.PoolMinimo,
+  lojaId: string,
+  orderId: string,
+) => despacharIfood(orderId, await tokenParaLoja(pool, lojaId));
+
+export const confirmarEntregaDaLoja = async (
+  pool: db.PoolMinimo,
+  lojaId: string,
+  orderId: string,
+  localizador: string,
+) => confirmarEntregaIfood(orderId, localizador, await tokenParaLoja(pool, lojaId));

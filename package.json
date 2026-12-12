@@ -8,7 +8,7 @@
     "dev": "tsx watch src/server.ts",
     "build": "tsc -p tsconfig.build.json",
     "start": "node dist/server.js",
-    "test": "tsx --test tests/fluxo.test.ts tests/seguranca.test.ts tests/sessoes.test.ts tests/plataforma.test.ts",
+    "test": "tsx --test tests/fluxo.test.ts tests/seguranca.test.ts tests/sessoes.test.ts tests/plataforma.test.ts tests/ifood-distribuido.test.ts",
     "typecheck": "tsc --noEmit",
     "test:ui": "node tests/ui.test.mjs"
   },

@@ -45,7 +45,14 @@ function abrirPainel(html, chamadas) {
       window.fetch = async (caminho, opts = {}) => {
         chamadas.push({ caminho, corpo: opts.body ? JSON.parse(opts.body) : null });
         let corpo = {};
-        if (caminho === "/api/estado") corpo = window.__estadoPosDespacho || estadoFake();
+        if (caminho === "/api/estado") {
+          corpo = window.__estadoPosDespacho || estadoFake();
+          if (window.__estadoMerchant) {
+            corpo = JSON.parse(JSON.stringify(corpo));
+            corpo.loja.ifoodMerchantId = window.__estadoMerchant;
+            corpo.integracaoIfood.merchantId = window.__estadoMerchant;
+          }
+        }
         if (caminho === "/api/despachar") corpo = { ifoodAvisado: false };
         if (caminho === "/api/loja/configuracoes") {
           const c = opts.body ? JSON.parse(opts.body) : {};
@@ -54,6 +61,26 @@ function abrirPainel(html, chamadas) {
         if (caminho === "/api/ifood/testar-conexao")
           corpo = window.__testeIfood || { ligado: false, ok: false, lojasAutorizadas: [],
             mensagem: "Credenciais ainda não configuradas no servidor (IFOOD_CLIENT_ID e IFOOD_CLIENT_SECRET no Environment do Render)." };
+        if (caminho === "/api/ifood/conectar/iniciar")
+          corpo = { userCode: "ABCD-EFGH",
+            verificationUrl: "https://portal.ifood.com.br/apps/code",
+            verificationUrlComplete: "https://portal.ifood.com.br/apps/code?c=ABCD-EFGH",
+            expiraEm: new Date(Date.now() + 600000).toISOString(), expiresIn: 600,
+            mensagem: "Abra o link e autorize." };
+        if (caminho === "/api/ifood/conectar/concluir") {
+          if (!window.__concluirIfood) window.__estadoMerchant = "merchant-conectado-1";
+          corpo = window.__concluirIfood || { ok: true, conectado: true,
+            merchantId: "merchant-conectado-1", lojasAutorizadas: [],
+            precisaEscolherLoja: false, mensagem: "Loja conectada ao iFood." };
+        }
+        if (caminho === "/api/ifood/conectar/escolher-loja") {
+          const c = opts.body ? JSON.parse(opts.body) : {};
+          window.__estadoMerchant = c.merchantId;
+          corpo = { ok: true, conectado: true, merchantId: c.merchantId,
+            mensagem: "MerchantId vinculado." };
+        }
+        if (caminho === "/api/ifood/desconectar")
+          corpo = { ok: true, conectado: false, mensagem: "Loja desconectada do iFood." };
         if (caminho === "/api/loja/localizacao") {
           const c = opts.body ? JSON.parse(opts.body) : {};
           corpo = { loja: { ...estadoFake().loja, lat: c.lat, lng: c.lng } };
@@ -259,6 +286,50 @@ for (const [rotulo, caminho] of [
        "'Usar este ID' preenche o merchantId para o admin salvar");
     ok(textoCfg.includes("Usar este ID") && textoCfg.includes("simulador"),
        "passo a passo explica escolher a loja e gerar pedido no simulador");
+    // Fluxo distribuído: conectar loja ao iFood (userCode -> código do portal)
+    ok(textoCfg.includes("Conectar loja ao iFood") && textoCfg.includes("Distribuído") &&
+       textoCfg.includes("Centralizado") && textoCfg.includes("Portal do Parceiro"),
+       "configurações explicam distribuído x centralizado e o botão de conectar");
+    ok(dEd.getElementById("cfgStatusDistribuido").textContent.includes("ainda não autorizou"),
+       "status distribuído: loja ainda não conectada");
+    await wEd.eval("conectarIfoodIniciar()");
+    ok(dEd.getElementById("fluxoConectarIfood").style.display === "block" &&
+       dEd.getElementById("cfgUserCode").textContent === "ABCD-EFGH" &&
+       dEd.getElementById("cfgVerificationUrl").href.includes("portal.ifood.com.br/apps/code"),
+       "iniciar conexão mostra código de vínculo e link do Portal do Parceiro");
+    dEd.getElementById("cfgAuthorizationCode").value = "CODIGO-DO-PORTAL";
+    await wEd.eval("conectarIfoodConcluir()");
+    const postConcluir = chamadasLoc.find(c => c.caminho === "/api/ifood/conectar/concluir");
+    ok(postConcluir && postConcluir.corpo.authorizationCode === "CODIGO-DO-PORTAL",
+       "'Já autorizei' envia o código de autorização colado do portal");
+    ok(dEd.getElementById("cfgConectarResultado").textContent.includes("Loja conectada") &&
+       dEd.getElementById("cfgMerchantId").value === "merchant-conectado-1",
+       "concluir conexão confirma e preenche o merchantId vinculado");
+    // Várias lojas na autorização: escolher qual é esta loja
+    wEd.__concluirIfood = { ok: true, conectado: true, merchantId: "",
+      precisaEscolherLoja: true, mensagem: "Escolha qual é esta loja.",
+      lojasAutorizadas: [
+        { id: "merchant-multi-1", nome: "Unidade Um" },
+        { id: "merchant-multi-2", nome: "Unidade Dois" },
+      ] };
+    await wEd.eval("conectarIfoodIniciar()");
+    dEd.getElementById("cfgAuthorizationCode").value = "CODIGO-MULTI";
+    await wEd.eval("conectarIfoodConcluir()");
+    const linhasEscolha = [...dEd.querySelectorAll("#cfgEscolhaLojaIfood .loja-autorizada")];
+    ok(linhasEscolha.length === 2 && linhasEscolha[1].textContent.includes("Unidade Dois"),
+       "autorização com várias lojas lista as opções para escolher");
+    const botaoEscolher = [...linhasEscolha[1].querySelectorAll("button")]
+      .find(b => b.textContent.includes("Esta é a minha loja"));
+    botaoEscolher.click();
+    await dormir(30);
+    const postEscolha = chamadasLoc.find(c => c.caminho === "/api/ifood/conectar/escolher-loja");
+    ok(postEscolha && postEscolha.corpo.merchantId === "merchant-multi-2" &&
+       dEd.getElementById("cfgMerchantId").value === "merchant-multi-2",
+       "escolher a loja vincula o merchantId certo");
+    await wEd.eval("desconectarIfood()");
+    ok(chamadasLoc.some(c => c.caminho === "/api/ifood/desconectar") &&
+       dEd.getElementById("cfgConectarResultado").textContent.includes("desconectada"),
+       "desconectar chama a API e confirma na tela");
     // Reload: restauração tenta o cookie sempre, sem depender de flag local
     ok(html.includes("token = 'cookie'; carregar();") &&
        !html.includes("if(localStorage.getItem('rotacerta_logado'))"),

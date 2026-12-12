@@ -71,6 +71,8 @@
   .loja-autorizada code{word-break:break-all;color:var(--suave);font-size:12.5px}
   .selo-vinculado{background:var(--rota-claro);color:var(--rota-escuro);border-radius:999px;
     padding:2px 9px;font-size:11.5px;font-weight:800}
+  .fluxo-conectar{border:1.5px dashed var(--linha);border-radius:12px;padding:14px;margin:12px 0;background:var(--cartao)}
+  .codigo-vinculo{font-family:var(--mono);font-size:26px;font-weight:800;letter-spacing:.12em;text-align:center;margin:8px 0}
   .manter-conectado{display:flex;gap:9px;align-items:flex-start;font-size:13.5px;line-height:1.35;margin:4px 0 14px;cursor:pointer}
   #login .manter-conectado input{width:auto;margin:2px 0 0;flex:none}
   .manter-conectado small{display:block;color:var(--suave)}
@@ -599,6 +601,38 @@
     <hr class="sep">
     <h3>Integração iFood</h3>
     <p id="cfgStatusIfood" class="desc">Verificando…</p>
+    <p class="muted dica-local">Existem dois jeitos de ligar: o <b>Distribuído</b>, em que
+      <b>cada loja autoriza</b> o RotaCerta no Portal do Parceiro do iFood (é o modelo
+      para atender várias lojas — use este), e o <b>Centralizado</b>, em que o sistema
+      usa só a credencial do aplicativo (operação própria e teste rápido, no botão
+      “Testar conexão” mais abaixo).</p>
+    <p id="cfgStatusDistribuido" class="desc">Verificando conexão desta loja…</p>
+    <div class="acoes-local" style="margin-top:10px">
+      <button type="button" class="btn cfg-admin" id="btnConectarIfood"
+        onclick="conectarIfoodIniciar()">Conectar loja ao iFood</button>
+      <button type="button" class="sec cfg-admin" id="btnDesconectarIfood"
+        style="display:none" onclick="desconectarIfood()">Desconectar do iFood</button>
+    </div>
+    <div id="fluxoConectarIfood" class="fluxo-conectar" style="display:none">
+      <p class="muted" style="margin-top:0">1. Abra o link abaixo e entre no
+        <b>Portal do Parceiro</b> logado <b>como esta loja</b>.<br>
+        2. Confira o código de vínculo e toque em <b>Autorizar</b>.<br>
+        3. O portal mostra um <b>código de autorização</b>: copie e cole aqui embaixo.</p>
+      <div class="codigo-vinculo" id="cfgUserCode">—</div>
+      <p style="text-align:center;margin:6px 0">
+        <a id="cfgVerificationUrl" href="#" target="_blank" rel="noopener noreferrer">
+          Abrir o Portal do Parceiro para autorizar</a></p>
+      <p class="muted" id="cfgConectarExpira" style="text-align:center"></p>
+      <div class="linha-form">
+        <input id="cfgAuthorizationCode" placeholder="cole aqui o código de autorização do portal"
+          style="flex:1" autocomplete="off"
+          onkeydown="if(event.key==='Enter')conectarIfoodConcluir()">
+        <button type="button" class="btn cfg-admin" onclick="conectarIfoodConcluir()">
+          Já autorizei</button>
+      </div>
+    </div>
+    <p id="cfgConectarResultado" class="muted" role="status"></p>
+    <div id="cfgEscolhaLojaIfood" class="lojas-autorizadas"></div>
     <label class="rotulo-local" for="cfgMerchantId">ID da loja no iFood (merchantId)</label>
     <p class="muted dica-local">É o código que identifica ESTA loja dentro do iFood —
       é ele que faz os pedidos caírem na loja certa aqui no RotaCerta. Você não precisa
@@ -617,16 +651,20 @@
     <h3>Como ligar o iFood (passo a passo)</h3>
     <ol class="passos-ifood">
       <li>No <b>Portal do Desenvolvedor do iFood</b>, abra <b>Meus Apps</b>, entre no
-        aplicativo de teste <b>Distribuído</b> e copie o <b>client_id</b> e o
-        <b>client_secret</b> dele.</li>
+        aplicativo <b>Distribuído</b> e copie o <b>client_id</b> e o
+        <b>client_secret</b> dele. (Uma vez só: é a credencial do RotaCerta, vale
+        para todas as lojas.)</li>
       <li>No <b>Render</b>, abra o serviço <b>rotacerta-teste</b> → <b>Environment</b> e cole:
         <b>IFOOD_CLIENT_ID</b> = client_id e <b>IFOOD_CLIENT_SECRET</b> = client_secret.
         Salve — o Render reinicia o serviço sozinho.</li>
-      <li>Volte aqui e toque em <b>Testar conexão com o iFood</b>. O sistema autentica e
-        lista as <b>lojas autorizadas</b> para o aplicativo. Na loja de teste certa, toque
-        em <b>Usar este ID</b> e depois em <b>Salvar</b> (ao lado do merchantId).</li>
-      <li>Se a lista vier vazia, ainda falta <b>autorizar a loja de teste</b> para o
-        aplicativo Distribuído no Portal do Desenvolvedor. Autorize lá e teste de novo aqui.</li>
+      <li>Aqui nesta página, toque em <b>Conectar loja ao iFood</b>. Aparece um
+        <b>código de vínculo</b> e um link para o <b>Portal do Parceiro</b>.</li>
+      <li>Abra o link <b>logado como a loja</b> no Portal do Parceiro, confira o código
+        e toque em <b>Autorizar</b>. O portal mostra um <b>código de autorização</b>:
+        copie, volte aqui, cole no campo e toque em <b>Já autorizei</b> (vale
+        10 minutos). A loja fica conectada e o <b>merchantId é vinculado
+        automaticamente</b> — se a autorização cobrir mais de uma loja, você
+        escolhe qual delas é esta loja aqui na tela.</li>
       <li>Se o portal pedir uma <b>URL de webhook</b>, cadastre esta:
         <br><code id="cfgWebhookUrl">…</code>
         <button type="button" class="sec" onclick="copiarWebhook()">Copiar</button>
@@ -637,6 +675,11 @@
         na área de testes/simulador de pedidos — confira os nomes dos menus no portal,
         eles podem mudar) e veja o pedido aparecer na aba Pedidos.</li>
     </ol>
+    <p class="muted"><b>E o botão “Testar conexão”?</b> Ele testa o modo
+      <b>Centralizado</b> (só a credencial do aplicativo, sem autorização da loja) e
+      lista as lojas autorizadas para preencher o merchantId com <b>Usar este ID</b>.
+      Com aplicativo Distribuído ele pode ser recusado — nesse caso, o caminho certo
+      é o <b>Conectar loja ao iFood</b> acima.</p>
     <p class="muted"><b>Por que a senha do iFood não fica aqui dentro do app?</b>
       Porque segredo guardado na tela pode vazar para qualquer pessoa com acesso ao painel.
       No Render, só quem tem a conta do servidor vê — e o RotaCerta usa sem nunca mostrar.
@@ -954,7 +997,7 @@ function capturarCampos(){
   const mapa = {};
   document.querySelectorAll('#app input[id], #app select[id], #app textarea[id]').forEach(el=>{
     if(el.classList.contains('selPedido')) return;
-    if(['locLat','locLng','cfgNomeLoja','cfgMerchantId'].includes(el.id)) return; // localização/configurações têm dono próprio
+    if(['locLat','locLng','cfgNomeLoja','cfgMerchantId','cfgAuthorizationCode'].includes(el.id)) return; // localização/configurações têm dono próprio
     mapa[el.id] = el.type==='checkbox' ? {checked:el.checked} : {value:el.value};
   });
   return mapa;
@@ -1509,6 +1552,22 @@ function renderConfiguracoes(){
       + 'Siga o passo a passo abaixo (modo manual/simulador continua funcionando).';
   const wh = $('cfgWebhookUrl');
   if(wh) wh.textContent = integ.webhookUrl || (location.origin + '/api/ifood/webhook');
+  const dist = integ.distribuido || {conectado:false, precisaReconectar:false};
+  const stDist = $('cfgStatusDistribuido');
+  if(stDist) stDist.innerHTML = dist.conectado
+    ? '<b style="color:var(--rota)">● Esta loja está conectada ao iFood</b> (autorização da loja ativa'
+      + (dist.conectadoEm ? ' desde ' + new Date(dist.conectadoEm).toLocaleString('pt-BR') : '') + ').'
+    : dist.precisaReconectar
+      ? '<b style="color:var(--alerta)">● A autorização desta loja venceu ou foi revogada.</b> '
+        + 'Toque em “Conectar loja ao iFood” para autorizar de novo.'
+      : '<b>○ Esta loja ainda não autorizou o RotaCerta no iFood.</b> '
+        + 'Toque em “Conectar loja ao iFood” para autorizar.';
+  const btnDesconectar = $('btnDesconectarIfood');
+  if(btnDesconectar) btnDesconectar.style.display =
+    (ehAdmin && (dist.conectado || dist.precisaReconectar)) ? '' : 'none';
+  const btnConectar = $('btnConectarIfood');
+  if(btnConectar) btnConectar.textContent = dist.conectado
+    ? 'Reconectar loja ao iFood' : 'Conectar loja ao iFood';
 }
 async function salvarConfiguracoes(){
   try{
@@ -1574,6 +1633,82 @@ async function testarConexaoIfood(){
     mostrarLojasAutorizadas(d.lojasAutorizadas || []);
     toast(d.mensagem, !d.ok);
   }catch(e){ if(el) el.textContent = '✗ ' + e.message; toast(e.message,true); }
+}
+async function conectarIfoodIniciar(){
+  const res = $('cfgConectarResultado');
+  try{
+    const d = await api('/api/ifood/conectar/iniciar','POST',{});
+    $('cfgUserCode').textContent = d.userCode;
+    const link = $('cfgVerificationUrl');
+    link.href = d.verificationUrlComplete || d.verificationUrl;
+    $('cfgConectarExpira').textContent = 'Código válido até ' +
+      new Date(d.expiraEm).toLocaleTimeString('pt-BR') + ' (10 minutos).';
+    $('fluxoConectarIfood').style.display = 'block';
+    $('cfgAuthorizationCode').value = '';
+    $('cfgAuthorizationCode').focus();
+    if(res) res.textContent = d.mensagem;
+  }catch(e){ if(res) res.textContent = '✗ ' + e.message; toast(e.message,true); }
+}
+function mostrarEscolhaLojasIfood(lojas){
+  const caixa = $('cfgEscolhaLojaIfood');
+  if(!caixa) return;
+  caixa.innerHTML = '';
+  (lojas || []).forEach(loja => {
+    const linha = document.createElement('div');
+    linha.className = 'loja-autorizada';
+    const dados = document.createElement('div');
+    dados.className = 'dados';
+    const nome = document.createElement('div');
+    nome.className = 'nome';
+    nome.textContent = loja.nome || 'Loja sem nome no iFood';
+    const codigo = document.createElement('code');
+    codigo.textContent = loja.id;
+    dados.appendChild(nome); dados.appendChild(codigo);
+    const botao = document.createElement('button');
+    botao.type = 'button';
+    botao.className = 'btn cfg-admin';
+    botao.textContent = 'Esta é a minha loja';
+    botao.onclick = () => escolherLojaIfood(loja.id);
+    linha.appendChild(dados); linha.appendChild(botao);
+    caixa.appendChild(linha);
+  });
+}
+async function conectarIfoodConcluir(){
+  const res = $('cfgConectarResultado');
+  const codigo = $('cfgAuthorizationCode').value.trim();
+  if(!codigo){ toast('Cole o código de autorização que o Portal do Parceiro mostrou.',true); return; }
+  try{
+    const d = await api('/api/ifood/conectar/concluir','POST',{authorizationCode:codigo});
+    if(res) res.textContent = '✓ ' + d.mensagem;
+    toast(d.mensagem);
+    $('fluxoConectarIfood').style.display = 'none';
+    $('cfgAuthorizationCode').value = '';
+    mostrarEscolhaLojasIfood(d.precisaEscolherLoja ? d.lojasAutorizadas : []);
+    if(d.merchantId){ $('cfgMerchantId').value = d.merchantId; delete $('cfgMerchantId').dataset.sujo; }
+    recarregar();
+  }catch(e){ if(res) res.textContent = '✗ ' + e.message; toast(e.message,true); }
+}
+async function escolherLojaIfood(merchantId){
+  const res = $('cfgConectarResultado');
+  try{
+    const d = await api('/api/ifood/conectar/escolher-loja','POST',{merchantId});
+    if(res) res.textContent = '✓ ' + d.mensagem;
+    toast(d.mensagem);
+    mostrarEscolhaLojasIfood([]);
+    if(d.merchantId){ $('cfgMerchantId').value = d.merchantId; delete $('cfgMerchantId').dataset.sujo; }
+    recarregar();
+  }catch(e){ if(res) res.textContent = '✗ ' + e.message; toast(e.message,true); }
+}
+async function desconectarIfood(){
+  if(!confirm('Desconectar esta loja do iFood? Os tokens de autorização serão apagados (o merchantId fica guardado para reconectar depois).')) return;
+  const res = $('cfgConectarResultado');
+  try{
+    const d = await api('/api/ifood/desconectar','POST',{});
+    if(res) res.textContent = '✓ ' + d.mensagem;
+    toast(d.mensagem);
+    mostrarEscolhaLojasIfood([]);
+    recarregar();
+  }catch(e){ if(res) res.textContent = '✗ ' + e.message; toast(e.message,true); }
 }
 async function copiarWebhook(){
   const url = $('cfgWebhookUrl') ? $('cfgWebhookUrl').textContent : '';

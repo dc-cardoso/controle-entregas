@@ -5,6 +5,14 @@
 // IFOOD_CLIENT_SECRET estiverem no ambiente (.env, nunca no código/git).
 // Daniel passa as credenciais do sandbox pelo cofre seguro — nunca pelo chat.
 //
+// Dois modos de autenticação coexistem:
+//  - Centralizado: OAuth client_credentials (credencial do aplicativo).
+//    Serve para operação própria e para o teste rápido de conexão.
+//  - Distribuído (modelo de produção multi-loja): cada loja autoriza o
+//    aplicativo no Portal do Parceiro (userCode -> authorizationCode) e o
+//    sistema guarda o refresh token DAQUELA loja (cifrado no banco, ver
+//    src/ifood/conexao.ts). As chamadas da loja usam o token dela.
+//
 // Módulos usados (categoria Logística): Autenticação, Ordem, Eventos, Comerciante.
 // A confirmação do pedido no iFood continua como a loja já faz hoje; aqui só
 // cuidamos de logística: eventos, detalhes, pronto, despacho e confirmação
@@ -31,7 +39,7 @@ let tokenCache: {
 
 // Erro tipado para o "Testar conexão" explicar o problema sem vazar detalhes
 // internos nem valores de credenciais/token.
-class ErroIfood extends Error {
+export class ErroIfood extends Error {
   constructor(
     readonly etapa: "autenticacao" | "api",
     readonly status?: number,
@@ -40,48 +48,162 @@ class ErroIfood extends Error {
   }
 }
 
-// OAuth 2.0 client_credentials. Renova antes de vencer (boa prática oficial).
+export interface TokensIfood {
+  accessToken: string;
+  // A documentação oficial diz que a resposta traz um refresh token, mas a
+  // tabela de campos dela não lista o nome do campo. Aceitamos refreshToken
+  // (nome usado no parâmetro de renovação) e refresh_token como reserva —
+  // confirmar com credenciais reais no sandbox (docs/ifood-sandbox.md).
+  refreshToken?: string;
+  expiresIn: number; // segundos (documentação: 21600 = 6h)
+}
+
+function credenciais(): { clientId: string; clientSecret: string } {
+  if (!ifoodLigado())
+    throw new ErroIfood("autenticacao");
+  return {
+    clientId: process.env.IFOOD_CLIENT_ID!,
+    clientSecret: process.env.IFOOD_CLIENT_SECRET!,
+  };
+}
+
+async function postFormulario(caminho: string, campos: Record<string, string>): Promise<unknown> {
+  let resp: Response;
+  try {
+    resp = await fetch(`${BASE}${caminho}`, {
+      method: "POST",
+      signal: AbortSignal.timeout(10_000),
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams(campos),
+    });
+  } catch {
+    throw new ErroIfood("autenticacao");
+  }
+  if (!resp.ok) throw new ErroIfood("autenticacao", resp.status);
+  return resp.json().catch(() => null);
+}
+
+function interpretarTokens(dados: unknown): TokensIfood {
+  const d = (dados ?? {}) as Record<string, unknown>;
+  const accessToken = typeof d.accessToken === "string" ? d.accessToken : "";
+  if (!accessToken) throw new ErroIfood("autenticacao");
+  const refresh =
+    typeof d.refreshToken === "string" && d.refreshToken
+      ? d.refreshToken
+      : typeof d.refresh_token === "string" && d.refresh_token
+        ? d.refresh_token
+        : undefined;
+  return {
+    accessToken,
+    refreshToken: refresh,
+    expiresIn: typeof d.expiresIn === "number" && d.expiresIn > 0 ? d.expiresIn : 3600,
+  };
+}
+
+// OAuth 2.0 client_credentials (aplicativo Centralizado). Renova antes de
+// vencer (boa prática oficial).
 export async function obterToken(): Promise<string> {
-  if (!ifoodLigado()) throw new Error("Integração iFood desligada (sem credenciais no ambiente)");
-  const clientId = process.env.IFOOD_CLIENT_ID!;
-  const clientSecret = process.env.IFOOD_CLIENT_SECRET!;
+  const { clientId, clientSecret } = credenciais();
   if (
     tokenCache &&
     tokenCache.clientId === clientId &&
     tokenCache.clientSecret === clientSecret &&
     tokenCache.expiraEm > Date.now() + 5 * 60_000
   ) return tokenCache.valor;
-  let resp: Response;
-  try {
-    resp = await fetch(`${BASE}/authentication/v1.0/oauth/token`, {
-      method: "POST",
-      signal: AbortSignal.timeout(10_000),
-      headers: { "Content-Type": "application/x-www-form-urlencoded" },
-      body: new URLSearchParams({
-        grantType: "client_credentials",
-        clientId,
-        clientSecret,
-      }),
-    });
-  } catch {
-    throw new ErroIfood("autenticacao");
-  }
-  if (!resp.ok) throw new ErroIfood("autenticacao", resp.status);
-  const dados = (await resp.json().catch(() => null)) as
-    | { accessToken?: string; expiresIn?: number }
-    | null;
-  if (!dados?.accessToken) throw new ErroIfood("autenticacao");
+  const tokens = interpretarTokens(
+    await postFormulario("/authentication/v1.0/oauth/token", {
+      grantType: "client_credentials",
+      clientId,
+      clientSecret,
+    }),
+  );
   tokenCache = {
-    valor: dados.accessToken,
-    expiraEm: Date.now() + (dados.expiresIn ?? 3600) * 1000,
+    valor: tokens.accessToken,
+    expiraEm: Date.now() + tokens.expiresIn * 1000,
     clientId,
     clientSecret,
   };
-  return dados.accessToken;
+  return tokens.accessToken;
 }
 
-async function chamar(caminho: string, metodo: "GET" | "POST", corpo?: unknown) {
-  const token = await obterToken();
+// ------------------------------------------------ aplicativo Distribuído
+// Fluxo oficial (developer.ifood.com.br, "Fluxo para aplicativos
+// distribuídos"): 1) POST /oauth/userCode (só clientId) devolve userCode,
+// authorizationCodeVerifier, verificationUrl(Complete) e expiresIn (600s);
+// 2) o dono da loja autoriza no Portal do Parceiro e recebe um
+// authorizationCode, que ele cola aqui no RotaCerta; 3) POST /oauth/token
+// com grantType=authorization_code + authorizationCodeVerifier troca o
+// código por accessToken + refreshToken daquela loja; 4) renovação com
+// grantType=refresh_token. O verifier e os tokens nunca vão para a tela.
+export interface CodigoVinculoIfood {
+  userCode: string;
+  authorizationCodeVerifier: string; // SÓ servidor — nunca expor
+  verificationUrl: string;
+  verificationUrlComplete: string;
+  expiresIn: number; // segundos (documentação: 600 = 10 min)
+}
+
+export async function solicitarCodigoVinculoIfood(): Promise<CodigoVinculoIfood> {
+  const { clientId } = credenciais();
+  const dados = (await postFormulario("/authentication/v1.0/oauth/userCode", {
+    clientId,
+  })) as Record<string, unknown> | null;
+  const userCode = typeof dados?.userCode === "string" ? dados.userCode : "";
+  const verifier =
+    typeof dados?.authorizationCodeVerifier === "string" ? dados.authorizationCodeVerifier : "";
+  if (!userCode || !verifier) throw new ErroIfood("autenticacao");
+  const verificationUrl =
+    typeof dados?.verificationUrl === "string" && dados.verificationUrl
+      ? dados.verificationUrl
+      : "https://portal.ifood.com.br/apps/code";
+  return {
+    userCode,
+    authorizationCodeVerifier: verifier,
+    verificationUrl,
+    verificationUrlComplete:
+      typeof dados?.verificationUrlComplete === "string" && dados.verificationUrlComplete
+        ? dados.verificationUrlComplete
+        : verificationUrl,
+    expiresIn:
+      typeof dados?.expiresIn === "number" && dados.expiresIn > 0 ? dados.expiresIn : 600,
+  };
+}
+
+export async function trocarCodigoAutorizacaoIfood(
+  authorizationCode: string,
+  authorizationCodeVerifier: string,
+): Promise<TokensIfood> {
+  const { clientId, clientSecret } = credenciais();
+  return interpretarTokens(
+    await postFormulario("/authentication/v1.0/oauth/token", {
+      grantType: "authorization_code",
+      clientId,
+      clientSecret,
+      authorizationCode,
+      authorizationCodeVerifier,
+    }),
+  );
+}
+
+export async function renovarTokenLojaIfood(refreshToken: string): Promise<TokensIfood> {
+  const { clientId, clientSecret } = credenciais();
+  return interpretarTokens(
+    await postFormulario("/authentication/v1.0/oauth/token", {
+      grantType: "refresh_token",
+      clientId,
+      clientSecret,
+      refreshToken,
+    }),
+  );
+}
+
+async function chamar(
+  caminho: string,
+  metodo: "GET" | "POST",
+  corpo?: unknown,
+  tokenDaLoja?: string,
+) {
+  const token = tokenDaLoja ?? (await obterToken());
   let resp: Response;
   try {
     resp = await fetch(`${BASE}${caminho}`, {
@@ -109,29 +231,29 @@ export interface EventoIfood {
 
 // Polling de eventos (intervalo recomendado: 30s). Webhook entra depois,
 // com endpoint HTTPS público e validação de assinatura.
-export const buscarEventos = (): Promise<EventoIfood[]> =>
-  chamar("/order/v1.0/orders:polling", "GET") as Promise<EventoIfood[]>;
+export const buscarEventos = (tokenDaLoja?: string): Promise<EventoIfood[]> =>
+  chamar("/order/v1.0/orders:polling", "GET", undefined, tokenDaLoja) as Promise<EventoIfood[]>;
 
-export const confirmarLeituraEventos = (ids: string[]) =>
-  chamar("/order/v1.0/orders:acknowledgment", "POST", { acknowledgedEventIds: ids });
+export const confirmarLeituraEventos = (ids: string[], tokenDaLoja?: string) =>
+  chamar("/order/v1.0/orders:acknowledgment", "POST", { acknowledgedEventIds: ids }, tokenDaLoja);
 
 // Detalhes completos: itens, cliente, endereço escrito + coordenadas,
 // pagamento e localizador (phone.localizer). Disponíveis por 7 dias.
-export const detalhesPedido = (orderId: string) =>
-  chamar(`/order/v1.0/orders/${orderId}`, "GET");
+export const detalhesPedido = (orderId: string, tokenDaLoja?: string) =>
+  chamar(`/order/v1.0/orders/${orderId}`, "GET", undefined, tokenDaLoja);
 
 // Marcar pronto (antes do despacho, fluxo de entrega própria).
-export const marcarProntoIfood = (orderId: string) =>
-  chamar(`/order/v1.0/orders/${orderId}/readyToPickup`, "POST", {});
+export const marcarProntoIfood = (orderId: string, tokenDaLoja?: string) =>
+  chamar(`/order/v1.0/orders/${orderId}/readyToPickup`, "POST", {}, tokenDaLoja);
 
 // Despachar entrega própria: avisa o iFood (e o cliente) que saiu para entrega.
-export const despacharIfood = (orderId: string) =>
-  chamar(`/order/v1.0/orders/${orderId}/dispatch`, "POST", { deliveredBy: "MERCHANT" });
+export const despacharIfood = (orderId: string, tokenDaLoja?: string) =>
+  chamar(`/order/v1.0/orders/${orderId}/dispatch`, "POST", { deliveredBy: "MERCHANT" }, tokenDaLoja);
 
 // Confirmar entrega oficialmente: código = localizador do pedido.
 // O código do cliente digitado no app do motoboy fica como prova interna.
-export const confirmarEntregaIfood = (orderId: string, localizador: string) =>
-  chamar(`/order/v1.0/orders/${orderId}/verifyDeliveryCode`, "POST", { code: localizador });
+export const confirmarEntregaIfood = (orderId: string, localizador: string, tokenDaLoja?: string) =>
+  chamar(`/order/v1.0/orders/${orderId}/verifyDeliveryCode`, "POST", { code: localizador }, tokenDaLoja);
 
 export interface LojaAutorizadaIfood {
   id: string;
@@ -141,8 +263,10 @@ export interface LojaAutorizadaIfood {
 // Lojas (merchants) que autorizaram este aplicativo. Para o app Distribuído,
 // é assim que o Daniel descobre o merchantId de teste direto no painel, sem
 // caçar o ID no portal. Devolvemos SÓ id + nome, mesmo que a API mande mais.
-export async function listarLojasAutorizadasIfood(): Promise<LojaAutorizadaIfood[]> {
-  const dados = await chamar("/merchant/v1.0/merchants", "GET");
+export async function listarLojasAutorizadasIfood(
+  tokenDaLoja?: string,
+): Promise<LojaAutorizadaIfood[]> {
+  const dados = await chamar("/merchant/v1.0/merchants", "GET", undefined, tokenDaLoja);
   const lista = Array.isArray(dados)
     ? dados
     : Array.isArray((dados as { merchants?: unknown })?.merchants)
@@ -192,9 +316,11 @@ export async function testarConexaoIfood(): Promise<{
       ok: false,
       lojasAutorizadas: [],
       mensagem: recusada
-        ? "O iFood recusou as credenciais. Confira se o client_id e o " +
-          "client_secret do aplicativo de teste Distribuído foram colados " +
-          "corretamente no Environment do Render."
+        ? "O iFood recusou as credenciais neste teste. Confira se o " +
+          "client_id e o client_secret foram colados corretamente no " +
+          "Environment do Render. Se o aplicativo for do tipo Distribuído, " +
+          "este teste direto não vale para ele: use o botão “Conectar loja " +
+          "ao iFood” abaixo, em que a loja autoriza no Portal do Parceiro."
         : "As credenciais estão no servidor, mas o iFood não respondeu à " +
           "autenticação. Tente de novo em alguns instantes.",
     };
