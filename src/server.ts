@@ -76,7 +76,10 @@ function aplicarHeadersSeguranca(req: IncomingMessage, res: ServerResponse): voi
   res.setHeader("Permissions-Policy", "geolocation=(self), camera=(), microphone=()");
   res.setHeader(
     "Content-Security-Policy",
-    "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; " +
+    // unpkg só p/ Leaflet (seletor de localização da loja); tiles do
+    // OpenStreetMap já cabem em img-src https:. Nada mais foi afrouxado.
+    "default-src 'self'; script-src 'self' 'unsafe-inline' https://unpkg.com; " +
+      "style-src 'self' 'unsafe-inline' https://unpkg.com; " +
       "img-src 'self' data: https:; connect-src 'self' https: capacitor:; font-src 'self'; " +
       "frame-ancestors 'none'; base-uri 'self'; form-action 'self'",
   );
@@ -440,6 +443,18 @@ export function criarServidor({ pool }: OpcoesServidor) {
         const loja = await naLoja(async (b, tx) => {
           b.loja.aberta = corpo.aberta === true;
           await db.auditar(tx, lojaId, usuario.id, b.loja.aberta ? "loja.abriu" : "loja.fechou", {});
+          return b.loja;
+        });
+        return responder(res, 200, { loja });
+      }
+      if (metodo === "POST" && caminho === "/api/loja/localizacao") {
+        if (!ehAdmin) return responder(res, 403, { erro: "Só administrador" });
+        const lat = numeroValido(corpo.lat, "latitude da loja", { min: -90, max: 90 });
+        const lng = numeroValido(corpo.lng, "longitude da loja", { min: -180, max: 180 });
+        const loja = await naLoja(async (b, tx) => {
+          b.loja.lat = lat;
+          b.loja.lng = lng;
+          await db.auditar(tx, lojaId, usuario.id, "loja.localizacao_alterada", { lat, lng });
           return b.loja;
         });
         return responder(res, 200, { loja });

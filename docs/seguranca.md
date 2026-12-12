@@ -108,7 +108,13 @@ filtrado no servidor, nunca confiando na tela.
 ## Rede e navegador
 
 - HTTPS no hospedado (Render) + HSTS; headers de segurança (CSP,
-  anti-clickjacking, nosniff, referrer e permissions policy).
+  anti-clickjacking, nosniff, referrer e permissions policy). A CSP libera
+  apenas o `unpkg.com` em `script-src`/`style-src` para o Leaflet do seletor
+  de localização da loja (painel web); os tiles do OpenStreetMap entram por
+  `img-src https:`, que já existia. Sem internet/CDN, o cadastro e a edição
+  da localização continuam pelos campos de latitude/longitude. Alterar a
+  localização da loja é só do administrador e fica na auditoria
+  (`loja.localizacao_alterada`).
 - **CORS por lista de origens** (APK e painel) — nada de `*`.
 - Limite de tamanho de requisição (64 KB), validação de toda entrada
   (tipos, faixas, tamanhos, listas fechadas de opções), rate limiting geral.

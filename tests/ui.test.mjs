@@ -44,6 +44,10 @@ function abrirPainel(html, chamadas) {
         let corpo = {};
         if (caminho === "/api/estado") corpo = window.__estadoPosDespacho || estadoFake();
         if (caminho === "/api/despachar") corpo = { ifoodAvisado: false };
+        if (caminho === "/api/loja/localizacao") {
+          const c = opts.body ? JSON.parse(opts.body) : {};
+          corpo = { loja: { ...estadoFake().loja, lat: c.lat, lng: c.lng } };
+        }
         return { ok: true, status: 200, headers: { get: () => null }, json: async () => corpo };
       };
       window.scrollTo = () => {};
@@ -61,11 +65,144 @@ for (const [rotulo, caminho] of [
   const html = readFileSync(caminho, "utf8");
   ok(html.includes("viewport-fit=cover") && html.includes("safe-area-inset-top") && html.includes("safe-area-inset-bottom"),
      "safe-area (topo/rodapé) + viewport-fit=cover");
-  ok(!html.includes("unpkg.com") && !html.includes("leaflet"), "sem CDN do Leaflet (mapa offline)");
+  if (rotulo === "web") {
+    ok(html.includes("unpkg.com/leaflet@1.9.4/dist/leaflet.css") &&
+       html.includes("unpkg.com/leaflet@1.9.4/dist/leaflet.js"),
+       "Leaflet via CDN unpkg (CSS+JS) no painel web");
+    ok(html.includes("tile.openstreetmap.org") && html.includes("openstreetmap.org/copyright"),
+       "tiles OpenStreetMap com atribuição");
+    ok(html.includes('id="mapaCadastroLoja"') && html.includes('id="mapaEditarLoja"') &&
+       html.includes('id="cadUsarLocalizacao"') && html.includes('id="locUsarLocalizacao"') &&
+       html.includes('id="btnSalvarLocalizacao"') && html.includes("Usar minha localização"),
+       "mapa+pin no cadastro e na edição, com botão de localização");
+  } else {
+    ok(!html.includes("unpkg.com") && !html.includes("leaflet"), "sem CDN do Leaflet no APK (mapa offline)");
+  }
   ok(html.includes('id="manterConectado" checked') && html.includes("30 dias sem usar"),
      "login com 'manter conectado' marcado por padrão (30 dias sem uso)");
   ok(html.includes("sairTodos()") && html.includes("Sair de todos"),
      "botão sair de todos os aparelhos no painel");
+
+  if (rotulo === "web") {
+    // Seletor de localização da loja: lógica testável com Leaflet simulado
+    const wLoc = abrirPainel(html, []);
+    const dLoc = wLoc.document;
+    const dormir = ms => new Promise(r => setTimeout(r, ms));
+    ok(wLoc.eval("validarCoordenadas('-15,8267','-48,1139').ok"),
+       "coordenadas com vírgula decimal são aceitas");
+    ok(wLoc.eval("validarCoordenadas('-91','0').erro").includes("Latitude inválida"),
+       "latitude fora da faixa: mensagem amigável");
+    ok(wLoc.eval("validarCoordenadas('0','-181').erro").includes("Longitude inválida"),
+       "longitude fora da faixa: mensagem amigável");
+    ok(wLoc.eval("validarCoordenadas('','').ok") === false,
+       "coordenadas vazias são recusadas");
+    wLoc.eval(`
+      window.__mapas = []; window.__pins = [];
+      L = {
+        map(el, opts){ const m = { el, centro:null, zoom:0, handlers:{},
+          setView(c,z){ this.centro={lat:c[0],lng:c[1]}; this.zoom=z;
+            if(this.handlers.move) this.handlers.move(); return this; },
+          getCenter(){ return this.centro; }, getZoom(){ return this.zoom; },
+          panTo(c){ this.centro={lat:c.lat,lng:c.lng};
+            if(this.handlers.move) this.handlers.move(); },
+          on(ev,fn){ this.handlers[ev]=fn; return this; }, invalidateSize(){} };
+          window.__mapas.push(m); return m; },
+        tileLayer(url, opts){ window.__tiles = {url, opts};
+          return { addTo(){ return this; } }; },
+        marker(c, opts){ const mk = { latlng:{lat:c.lat,lng:c.lng}, opts, handlers:{},
+          addTo(){ return this; },
+          setLatLng(c2){ this.latlng = Array.isArray(c2)
+            ? {lat:c2[0],lng:c2[1]} : {lat:c2.lat,lng:c2.lng}; return this; },
+          getLatLng(){ return this.latlng; },
+          on(ev,fn){ this.handlers[ev]=fn; return this; } };
+          window.__pins.push(mk); return mk; },
+        divIcon(o){ return o; },
+      };`);
+    wLoc.eval("alternarCadastro()");
+    await dormir(60);
+    const mapaCad = wLoc.eval("window.__mapas[0]");
+    ok(!!mapaCad && dLoc.getElementById("cadLat").value === "-15.819000" &&
+       dLoc.getElementById("cadLng").value === "-48.108000",
+       "cadastro abre o mapa centrado em Ceilândia/DF e preenche os campos");
+    ok(wLoc.eval("window.__tiles.url").includes("tile.openstreetmap.org") &&
+       wLoc.eval("window.__pins[0].opts.draggable") === true,
+       "tiles OSM e pin arrastável");
+    // Arrastar o mapa move o pin central e os campos acompanham
+    mapaCad.centro = {lat:-15.83, lng:-48.12}; mapaCad.handlers.move();
+    ok(dLoc.getElementById("cadLat").value === "-15.830000" &&
+       dLoc.getElementById("cadLng").value === "-48.120000" &&
+       wLoc.eval("window.__pins[0].latlng.lat") === -15.83,
+       "arrastar o mapa atualiza pin e latitude/longitude ao vivo");
+    // Tocar no mapa posiciona
+    mapaCad.handlers.click({latlng:{lat:-15.84, lng:-48.13}});
+    ok(dLoc.getElementById("cadLat").value === "-15.840000",
+       "tocar no mapa posiciona o pin");
+    // Arrastar o próprio pin
+    const pinCad = wLoc.eval("window.__pins[0]");
+    pinCad.latlng = {lat:-15.845, lng:-48.135};
+    pinCad.handlers.dragstart(); pinCad.handlers.drag();
+    ok(dLoc.getElementById("cadLat").value === "-15.845000",
+       "arrastar o pin atualiza os campos");
+    pinCad.handlers.dragend();
+    ok(mapaCad.centro.lat === -15.845, "soltar o pin recentra o mapa nele");
+    // Editar o campo move o pin (ajuste fino)
+    const campoLat = dLoc.getElementById("cadLat");
+    campoLat.value = "-15.850000";
+    campoLat.dispatchEvent(new wLoc.Event("input"));
+    ok(mapaCad.centro.lat === -15.85 && pinCad.latlng.lat === -15.85,
+       "editar latitude move mapa e pin");
+    campoLat.value = "-100";
+    campoLat.dispatchEvent(new wLoc.Event("input"));
+    ok(dLoc.getElementById("cadLocalErro").textContent.includes("Latitude inválida"),
+       "latitude digitada inválida mostra erro amigável");
+    // Usar minha localização
+    Object.defineProperty(wLoc.navigator, "geolocation", { configurable:true,
+      value:{ getCurrentPosition(okCb){ okCb({coords:{latitude:-15.86, longitude:-48.14}}); } } });
+    wLoc.eval("usarMinhaLocalizacao('cadastro')");
+    ok(dLoc.getElementById("cadLat").value === "-15.860000" &&
+       dLoc.getElementById("cadLng").value === "-48.140000",
+       "'Usar minha localização' centra o pin no aparelho");
+
+    // Edição na aba Mapa e valores, a partir das coordenadas salvas
+    const chamadasLoc = [];
+    const wEd = abrirPainel(html, chamadasLoc);
+    const dEd = wEd.document;
+    wEd.eval(wLoc.eval("window.__stubLeaflet") || `
+      window.__mapas = []; window.__pins = [];
+      L = {
+        map(el, opts){ const m = { el, centro:null, zoom:0, handlers:{},
+          setView(c,z){ this.centro={lat:c[0],lng:c[1]}; this.zoom=z;
+            if(this.handlers.move) this.handlers.move(); return this; },
+          getCenter(){ return this.centro; }, getZoom(){ return this.zoom; },
+          panTo(c){ this.centro={lat:c.lat,lng:c.lng};
+            if(this.handlers.move) this.handlers.move(); },
+          on(ev,fn){ this.handlers[ev]=fn; return this; }, invalidateSize(){} };
+          window.__mapas.push(m); return m; },
+        tileLayer(url, opts){ return { addTo(){ return this; } }; },
+        marker(c, opts){ const mk = { latlng:{lat:c.lat,lng:c.lng}, opts, handlers:{},
+          addTo(){ return this; },
+          setLatLng(c2){ this.latlng = Array.isArray(c2)
+            ? {lat:c2[0],lng:c2[1]} : {lat:c2.lat,lng:c2.lng}; return this; },
+          getLatLng(){ return this.latlng; },
+          on(ev,fn){ this.handlers[ev]=fn; return this; } };
+          window.__pins.push(mk); return mk; },
+        divIcon(o){ return o; },
+      };`);
+    wEd.eval(`estado = ${JSON.stringify(estadoFake())}; render(); trocarAba('mapa');`);
+    await dormir(60);
+    ok(dEd.getElementById("locLat").value === "-15.826700" &&
+       dEd.getElementById("locLng").value === "-48.113900",
+       "edição abre centrada nas coordenadas salvas da loja");
+    const mapaEd = wEd.eval("window.__mapas[0]");
+    mapaEd.centro = {lat:-15.827, lng:-48.114}; mapaEd.handlers.move();
+    wEd.eval("render();"); // refresh automático não desfaz pin não salvo
+    ok(dEd.getElementById("locLat").value === "-15.827000",
+       "refresh automático preserva o pin ainda não salvo");
+    await wEd.eval("salvarLocalizacaoLoja()");
+    const postLoc = chamadasLoc.find(c => c.caminho === "/api/loja/localizacao");
+    ok(postLoc && postLoc.corpo.lat === -15.827 && postLoc.corpo.lng === -48.114,
+       "salvar localização envia as coordenadas do pin");
+  }
 
   const chamadas = [];
   const w = abrirPainel(html, chamadas);

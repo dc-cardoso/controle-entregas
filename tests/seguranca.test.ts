@@ -86,6 +86,9 @@ test("login emite cookie httpOnly e headers de segurança; sem login = 401", asy
   assert.equal(r.headers.get("x-content-type-options"), "nosniff");
   assert.equal(r.headers.get("x-frame-options"), "DENY");
   assert.match(r.headers.get("content-security-policy") ?? "", /frame-ancestors 'none'/);
+  // CSP libera só o unpkg (Leaflet do seletor de localização), nada além disso
+  assert.match(r.headers.get("content-security-policy") ?? "", /script-src 'self' 'unsafe-inline' https:\/\/unpkg\.com/);
+  assert.match(r.headers.get("content-security-policy") ?? "", /style-src 'self' 'unsafe-inline' https:\/\/unpkg\.com/);
   // CORS não reflete origem estranha
   const cors = await chamar("/api/saude", { headers: { Origin: "https://site-malicioso.example" } });
   assert.equal(cors.headers.get("access-control-allow-origin"), null);
@@ -168,6 +171,36 @@ test("autorização por perfil: motoboy não acessa painel; despachante não alt
     (await chamar(`/api/motoboys/${motoboyId}/diaria`, { metodo: "POST", token: tokenD, corpo: { diaria: 1 } })).status,
     403,
   );
+});
+
+test("localização da loja: só administrador altera, com validação de faixa", async () => {
+  const despacho = await login("despacho@loja.demo", "despacho123");
+  assert.equal(
+    (await chamar("/api/loja/localizacao", {
+      metodo: "POST", token: despacho.dados.token, corpo: { lat: -15.83, lng: -48.12 },
+    })).status,
+    403,
+  );
+  const admin = await login("admin@loja.demo", "admin123");
+  const token = admin.dados.token;
+  const antes = await chamar("/api/estado", { token });
+  const invalida = await chamar("/api/loja/localizacao", {
+    metodo: "POST", token, corpo: { lat: -91, lng: -48.12 },
+  });
+  assert.equal(invalida.status, 400);
+  const ok = await chamar("/api/loja/localizacao", {
+    metodo: "POST", token, corpo: { lat: -15.830123, lng: -48.120456 },
+  });
+  assert.equal(ok.status, 200);
+  assert.equal(ok.dados.loja.lat, -15.830123);
+  assert.equal(ok.dados.loja.lng, -48.120456);
+  const depois = await chamar("/api/estado", { token });
+  assert.equal(depois.dados.loja.lat, -15.830123);
+  // restaura o ponto original p/ não afetar os demais testes
+  await chamar("/api/loja/localizacao", {
+    metodo: "POST", token,
+    corpo: { lat: antes.dados.loja.lat, lng: antes.dados.loja.lng },
+  });
 });
 
 test("validação rejeita payload malicioso e payload gigante", async () => {

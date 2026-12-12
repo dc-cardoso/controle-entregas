@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>RotaCerta — Painel da loja</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
 <style>
   /* ===== RotaCerta · design system "asfalto e sinalização" ===== */
   :root{
@@ -349,6 +350,29 @@
   .editor-acoes{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
   .aviso-loja-aberta{background:var(--sinal-fundo);color:var(--sinal-texto);border-radius:11px;
     padding:11px 14px;font-weight:750;font-size:13.5px;margin:10px 0}
+  /* ---- seletor de localização da loja (Leaflet/OpenStreetMap) ---- */
+  #login.com-cadastro{max-width:560px}
+  .rotulo-local{font-weight:800;display:block;margin:14px 0 2px}
+  .dica-local{margin:0 0 8px}
+  .mapa-seletor{position:relative;z-index:0;height:300px;border:1.5px solid var(--linha);
+    border-radius:var(--raio);overflow:hidden;background:var(--papel)}
+  .mapa-seletor.alto{height:330px}
+  @media(max-width:560px){.mapa-seletor{height:280px}.mapa-seletor.alto{height:300px}}
+  .mapa-seletor .leaflet-container{height:100%;width:100%;z-index:0;
+    font-family:var(--fonte)}
+  .mapa-indisponivel{margin:0;padding:26px 18px;text-align:center;color:var(--suave);
+    font-size:13.5px}
+  .pin-loja-wrap{background:none;border:0}
+  .pin-loja{display:block;filter:drop-shadow(0 3px 4px rgba(14,27,24,.45))}
+  .btn-geo{width:100%;margin:10px 0 0}
+  .coords-linha{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:10px}
+  .coords-linha label{font-weight:750;font-size:13px;color:var(--suave)}
+  .coords-linha input{width:100%;margin:4px 0 0;font-variant-numeric:tabular-nums}
+  #login .coords-linha input{margin:4px 0 0}
+  input.invalido{border-color:var(--alerta)!important;box-shadow:0 0 0 3px var(--alerta-fundo)}
+  .erro-local{color:var(--alerta);font-weight:650;font-size:13.5px;min-height:1.2em;margin:8px 0 0}
+  .acoes-local{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+  .acoes-local .btn-geo{width:auto;margin:0;flex:1;min-width:190px}
 </style>
 </head>
 <body>
@@ -403,8 +427,20 @@
     <input id="cadNomeAdmin" placeholder="seu nome (administrador)">
     <input id="cadEmail" placeholder="seu e-mail (login)" autocomplete="email">
     <input id="cadSenha" type="password" placeholder="senha forte" autocomplete="new-password">
-    <input id="cadLat" placeholder="latitude da loja (ex.: -15.8267)" inputmode="decimal">
-    <input id="cadLng" placeholder="longitude da loja (ex.: -48.1139)" inputmode="decimal">
+    <span class="rotulo-local">Onde fica a loja?</span>
+    <p class="muted dica-local">Arraste o mapa até o pin ficar exatamente sobre a loja.
+      Você também pode tocar no ponto certo ou arrastar o próprio pin.</p>
+    <div id="mapaCadastroLoja" class="mapa-seletor" role="application"
+      aria-label="Mapa para marcar a localização da loja"></div>
+    <button type="button" class="sec btn-geo" id="cadUsarLocalizacao"
+      onclick="usarMinhaLocalizacao('cadastro')">◎ Usar minha localização</button>
+    <div class="coords-linha">
+      <label>Latitude
+        <input id="cadLat" placeholder="ex.: -15.826700" inputmode="decimal" value="-15.819000"></label>
+      <label>Longitude
+        <input id="cadLng" placeholder="ex.: -48.113900" inputmode="decimal" value="-48.108000"></label>
+    </div>
+    <p id="cadLocalErro" class="erro-local" role="alert"></p>
     <button class="primario" onclick="criarLoja()">Criar loja e entrar</button>
     <p id="cadastroErro" style="color:var(--alerta);font-weight:600;min-height:1.2em"></p>
   </div>
@@ -504,6 +540,27 @@
       <span><i style="background:var(--rota)"></i> motoboy</span>
       <span><i style="background:rgba(242,169,0,.55)"></i> região (arraste para mover, com a loja fechada)</span>
     </div>
+    <div id="blocoLocalizacaoLoja">
+      <h3>Localização da loja</h3>
+      <p class="desc">O pin marca o ponto exato da loja — é dele que saem os raios de valor.
+        Arraste o mapa, toque no ponto certo ou arraste o pin, e salve. Vale para os próximos pedidos.</p>
+      <div id="mapaEditarLoja" class="mapa-seletor alto" role="application"
+        aria-label="Mapa para ajustar a localização da loja"></div>
+      <div class="coords-linha">
+        <label>Latitude
+          <input id="locLat" placeholder="ex.: -15.826700" inputmode="decimal"></label>
+        <label>Longitude
+          <input id="locLng" placeholder="ex.: -48.113900" inputmode="decimal"></label>
+      </div>
+      <p id="locErro" class="erro-local" role="alert"></p>
+      <div class="acoes-local">
+        <button type="button" class="sec btn-geo" id="locUsarLocalizacao"
+          onclick="usarMinhaLocalizacao('edicao')">◎ Usar minha localização</button>
+        <button type="button" class="btn" id="btnSalvarLocalizacao"
+          onclick="salvarLocalizacaoLoja()">Salvar localização</button>
+      </div>
+    </div>
+    <hr class="sep">
     <div id="tabela"></div>
     <div id="editorTabela"></div>
     <div class="editor-acoes">
@@ -542,6 +599,7 @@
 </main>
 <div id="toast" role="status"></div>
 
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 <script>
 // Sessão em cookie httpOnly (o JS não vê o token — proteção contra XSS).
 let token = ''; // só marca 'logado' nesta aba
@@ -565,6 +623,7 @@ function trocarAba(nome){
     el.setAttribute('aria-selected', el.dataset.abaBtn===nome ? 'true' : 'false');
   });
   window.scrollTo({top:0});
+  if(nome==='mapa') setTimeout(sincronizarEdicaoLocalizacao, 30);
 }
 function alternarSelecao(id, marcado){
   if(marcado) selecionados.add(id); else selecionados.delete(id);
@@ -620,11 +679,198 @@ document.addEventListener('focusout', ()=>{
   }, 60);
 });
 const parseNumero = v => Number(String(v ?? '').trim().replace(',', '.'));
+/* ===== Seletor de localização da loja (Leaflet + OpenStreetMap) =====
+   Mesmo componente no cadastro da primeira loja e na edição em
+   "Mapa e valores": pin central — arrastar o mapa move o ponto, tocar no
+   mapa posiciona, o pin também pode ser arrastado. Latitude/longitude
+   atualizam ao vivo e continuam editáveis (ajuste fino move o pin).
+   Sem internet/CDN, os campos manuais continuam funcionando. */
+const CENTRO_PADRAO_LOJA = {lat:-15.819, lng:-48.108}; // Ceilândia/DF
+const formatarCoordenada = v => Number(v).toFixed(6);
+function validarCoordenadas(latTexto, lngTexto){
+  const lat = parseNumero(latTexto), lng = parseNumero(lngTexto);
+  if(String(latTexto ?? '').trim()==='' || !Number.isFinite(lat) || lat < -90 || lat > 90)
+    return {ok:false, erro:'Latitude inválida: use um número entre -90 e 90 (ex.: -15.826700).'};
+  if(String(lngTexto ?? '').trim()==='' || !Number.isFinite(lng) || lng < -180 || lng > 180)
+    return {ok:false, erro:'Longitude inválida: use um número entre -180 e 180 (ex.: -48.113900).'};
+  return {ok:true, lat, lng};
+}
+const PIN_LOJA_SVG = '<svg class="pin-loja" width="38" height="46" viewBox="0 0 38 46" aria-hidden="true">'
+  + '<path d="M19 1c8.8 0 16 7 16 15.6C35 27.4 19 45 19 45S3 27.4 3 16.6C3 8 10.2 1 19 1Z" fill="#c93a2a" stroke="#fff" stroke-width="2.4"/>'
+  + '<circle cx="19" cy="16.5" r="6.4" fill="#fff"/></svg>';
+function criarSeletorLocalizacao(opcoes){
+  const elMapa = $(opcoes.mapaId), elLat = $(opcoes.latId), elLng = $(opcoes.lngId);
+  const elErro = opcoes.erroId ? $(opcoes.erroId) : null;
+  const centroInicial = opcoes.centroInicial || CENTRO_PADRAO_LOJA;
+  let mapa = null, pin = null, sujo = false, fallbackMostrado = false;
+  let programatico = false, arrastandoPin = false;
+  function mostrarErro(msg){
+    if(elErro) elErro.textContent = msg || '';
+    elLat.classList.toggle('invalido', !!msg);
+    elLng.classList.toggle('invalido', !!msg);
+    elLat.setAttribute('aria-invalid', msg ? 'true' : 'false');
+    elLng.setAttribute('aria-invalid', msg ? 'true' : 'false');
+  }
+  function escreverCampos(lat, lng){
+    elLat.value = formatarCoordenada(lat);
+    elLng.value = formatarCoordenada(lng);
+  }
+  function definir(lat, lng, opts = {}){
+    escreverCampos(lat, lng);
+    mostrarErro('');
+    if(mapa){
+      programatico = true;
+      mapa.setView([lat, lng], opts.zoom || mapa.getZoom(), {animate: !!opts.animar});
+      if(pin) pin.setLatLng([lat, lng]);
+      programatico = false;
+    }
+    if(opts.limpo) sujo = false;
+    else if(opts.marcarSujo) sujo = true;
+  }
+  function aoDigitar(){
+    const v = validarCoordenadas(elLat.value, elLng.value);
+    if(!v.ok){ mostrarErro(v.erro); return; }
+    mostrarErro('');
+    sujo = true;
+    if(mapa){
+      programatico = true;
+      mapa.setView([v.lat, v.lng], mapa.getZoom(), {animate:false});
+      if(pin) pin.setLatLng([v.lat, v.lng]);
+      programatico = false;
+    }
+  }
+  elLat.addEventListener('input', aoDigitar);
+  elLng.addEventListener('input', aoDigitar);
+  [elLat, elLng].forEach(el => el.addEventListener('change', () => {
+    const v = validarCoordenadas(elLat.value, elLng.value);
+    if(v.ok) escreverCampos(v.lat, v.lng);
+  }));
+  function iniciar(){
+    if(mapa){ setTimeout(() => mapa.invalidateSize(), 30); return true; }
+    if(typeof L === 'undefined'){
+      if(fallbackMostrado) return false; // não desfaz coordenadas já digitadas
+      fallbackMostrado = true;
+      elMapa.innerHTML = '<p class="mapa-indisponivel">Mapa indisponível agora '
+        + '(sem conexão com o OpenStreetMap). Você ainda pode digitar a latitude '
+        + 'e a longitude nos campos abaixo.</p>';
+      if(!validarCoordenadas(elLat.value, elLng.value).ok)
+        escreverCampos(centroInicial.lat, centroInicial.lng);
+      return false;
+    }
+    mapa = L.map(elMapa, {scrollWheelZoom:true})
+      .setView([centroInicial.lat, centroInicial.lng], opcoes.zoom || 16);
+    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      maxZoom: 19,
+      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>',
+    }).addTo(mapa);
+    pin = L.marker(mapa.getCenter(), {
+      draggable: true,
+      title: 'Localização da loja',
+      alt: 'Pin da localização da loja',
+      icon: L.divIcon({className:'pin-loja-wrap', html:PIN_LOJA_SVG,
+        iconSize:[38,46], iconAnchor:[19,44]}),
+    }).addTo(mapa);
+    // Pin central: arrastar o mapa move o ponto e os campos acompanham.
+    mapa.on('move', () => {
+      if(arrastandoPin) return;
+      const c = mapa.getCenter();
+      pin.setLatLng(c);
+      escreverCampos(c.lat, c.lng);
+      mostrarErro('');
+      if(!programatico) sujo = true;
+    });
+    mapa.on('click', e => { sujo = true; mapa.panTo(e.latlng); });
+    pin.on('dragstart', () => { arrastandoPin = true; });
+    pin.on('drag', () => {
+      const c = pin.getLatLng();
+      escreverCampos(c.lat, c.lng);
+      mostrarErro('');
+      sujo = true;
+    });
+    pin.on('dragend', () => {
+      arrastandoPin = false;
+      mapa.panTo(pin.getLatLng()); // recentra: o pin volta a ser o centro
+    });
+    escreverCampos(centroInicial.lat, centroInicial.lng);
+    sujo = false;
+    setTimeout(() => mapa.invalidateSize(), 50);
+    return true;
+  }
+  return {
+    iniciar, definir, mostrarErro,
+    obter: () => validarCoordenadas(elLat.value, elLng.value),
+    estaSujo: () => sujo,
+    limpar: () => { sujo = false; },
+  };
+}
+let seletorCadastro = null, seletorEdicao = null;
+function garantirSeletorCadastro(){
+  if(!seletorCadastro) seletorCadastro = criarSeletorLocalizacao({
+    mapaId:'mapaCadastroLoja', latId:'cadLat', lngId:'cadLng', erroId:'cadLocalErro',
+    centroInicial:CENTRO_PADRAO_LOJA, zoom:15});
+  seletorCadastro.iniciar();
+  return seletorCadastro;
+}
+function garantirSeletorEdicao(){
+  if(!estado || !estado.loja) return null;
+  if(!seletorEdicao) seletorEdicao = criarSeletorLocalizacao({
+    mapaId:'mapaEditarLoja', latId:'locLat', lngId:'locLng', erroId:'locErro',
+    centroInicial:{lat:estado.loja.lat, lng:estado.loja.lng}, zoom:16});
+  seletorEdicao.iniciar();
+  return seletorEdicao;
+}
+function usarMinhaLocalizacao(qual){
+  const seletor = qual === 'cadastro' ? garantirSeletorCadastro() : garantirSeletorEdicao();
+  if(!navigator.geolocation){
+    toast('Este aparelho não oferece localização. Arraste o mapa até a loja.', true);
+    return;
+  }
+  toast('Buscando sua localização…');
+  navigator.geolocation.getCurrentPosition(
+    pos => {
+      if(seletor) seletor.definir(pos.coords.latitude, pos.coords.longitude,
+        {zoom:17, animar:true, marcarSujo:true});
+      toast('Pronto: confira se o pin está exatamente sobre a loja e ajuste arrastando o mapa.');
+    },
+    erro => toast(erro && erro.code === 1
+      ? 'Localização não autorizada. Permita o acesso ou arraste o mapa até a loja.'
+      : 'Não consegui obter sua localização agora. Arraste o mapa até a loja.', true),
+    {enableHighAccuracy:true, timeout:10000, maximumAge:60000});
+}
+// Refresh automático não pode desfazer um pin ainda não salvo.
+function sincronizarEdicaoLocalizacao(){
+  const bloco = $('blocoLocalizacaoLoja');
+  if(!bloco || !estado || !estado.loja) return;
+  const podeEditar = !estado.eu || estado.eu.perfil === 'administrador';
+  bloco.style.display = podeEditar ? '' : 'none';
+  if(!podeEditar || abaAtual !== 'mapa') return; // Leaflet precisa do mapa visível p/ medir
+  const seletor = garantirSeletorEdicao();
+  if(!seletor || seletor.estaSujo()) return;
+  if(document.activeElement && ['locLat','locLng'].includes(document.activeElement.id)) return;
+  const atual = seletor.obter();
+  if(!atual.ok || Math.abs(atual.lat - estado.loja.lat) > 1e-9
+     || Math.abs(atual.lng - estado.loja.lng) > 1e-9)
+    seletor.definir(estado.loja.lat, estado.loja.lng, {limpo:true});
+}
+async function salvarLocalizacaoLoja(){
+  const seletor = garantirSeletorEdicao();
+  const v = seletor ? seletor.obter() : validarCoordenadas($('locLat').value, $('locLng').value);
+  if(!v.ok){ if(seletor) seletor.mostrarErro(v.erro); toast(v.erro, true); return; }
+  try{
+    const d = await api('/api/loja/localizacao', 'POST', {lat:v.lat, lng:v.lng});
+    estado.loja.lat = d.loja.lat; estado.loja.lng = d.loja.lng;
+    if(seletor) seletor.definir(d.loja.lat, d.loja.lng, {limpo:true});
+    toast('Localização da loja salva. Os próximos pedidos usam o novo ponto.');
+    recarregar();
+  }catch(e){ toast(e.message, true); }
+}
+
 // Preserva o que está sendo digitado (chat, observações, formulários) entre refreshes.
 function capturarCampos(){
   const mapa = {};
   document.querySelectorAll('#app input[id], #app select[id], #app textarea[id]').forEach(el=>{
     if(el.classList.contains('selPedido')) return;
+    if(el.id==='locLat' || el.id==='locLng') return; // quem manda é o seletor de localização
     mapa[el.id] = el.type==='checkbox' ? {checked:el.checked} : {value:el.value};
   });
   return mapa;
@@ -671,15 +917,23 @@ async function entrar(){
 }
 function alternarCadastro(){
   const d=$('cadastroLoja');
-  d.style.display = d.style.display==='none' ? 'block' : 'none';
+  const abrir = d.style.display==='none';
+  d.style.display = abrir ? 'block' : 'none';
+  $('login').classList.toggle('com-cadastro', abrir);
+  if(abrir) setTimeout(garantirSeletorCadastro, 30); // Leaflet precisa do mapa visível p/ medir
 }
 async function criarLoja(){
+  const local = validarCoordenadas($('cadLat').value, $('cadLng').value);
+  if(!local.ok){
+    $('cadLocalErro').textContent = local.erro;
+    $('cadastroErro').textContent = 'Confira a localização da loja no mapa antes de criar.';
+    return;
+  }
   try{
     await api('/api/lojas/cadastro','POST',{
       nomeLoja:$('cadNomeLoja').value, nomeAdmin:$('cadNomeAdmin').value,
       emailAdmin:$('cadEmail').value, senhaAdmin:$('cadSenha').value,
-      lat:Number(String($('cadLat').value).replace(',','.')),
-      lng:Number(String($('cadLng').value).replace(',','.')),
+      lat:local.lat, lng:local.lng,
     });
     $('loginUsuario').value=$('cadEmail').value;
     $('loginSenha').value=$('cadSenha').value;
@@ -921,6 +1175,7 @@ function render(){
   const editando = document.activeElement && document.activeElement.closest &&
     document.activeElement.closest('#editorTabela, #mapaSvg');
   if(!editando){ desenharMapaSvg(); renderEditorTabela(); }
+  sincronizarEdicaoLocalizacao();
   atualizarContagemSelecao();
   restaurarCampos(campos);
   restaurarFoco(foco);

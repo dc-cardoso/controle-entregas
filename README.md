@@ -122,9 +122,13 @@ de migração.
 ### 4. Primeiro acesso e primeira loja
 
 1. Abra `https://<seu-servico>.onrender.com/painel`.
-2. **Primeira vez? Criar minha loja** — nome da loja, seu nome, e-mail,
-   senha forte (10+ caracteres, letras e números) e latitude/longitude da
-   loja (pegue no Google Maps: botão direito no ponto → copiar coordenadas).
+2. **Primeira vez? Criar minha loja** — nome da loja, seu nome, e-mail e
+   senha forte (10+ caracteres, letras e números). A localização é marcada
+   num mapa (Leaflet/OpenStreetMap): arraste o mapa até o pin ficar sobre a
+   loja, toque no ponto certo, arraste o pin ou use **Usar minha
+   localização**; latitude/longitude acompanham ao vivo e podem ser
+   digitadas para ajuste fino. Depois, o administrador pode corrigir o
+   ponto em **Mapa e valores → Localização da loja**.
 3. Você entra como administrador. Cadastre despachante e motoboys (cada
    motoboy ganha login pelo telefone + senha forte que você define e passa
    para ele), ajuste a tabela de valores com a loja fechada e abra a loja.
