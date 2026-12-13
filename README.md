@@ -1,10 +1,12 @@
 # RotaCerta — controle de entregas próprias (multi-loja)
 
 Aplicação para lojas que vendem pelo iFood com **motoboys próprios**: despacho,
-rota, confirmação de entrega por código + localização, cancelamento com
-devolução e decisão de pagamento da rota, e faturamento dos motoboys
-(diária + taxas, pagamento e vale). A confirmação do pedido no iFood continua
-como a loja já faz hoje — o RotaCerta é **só logística**, do despacho em diante.
+rota, confirmação de entrega por código + localização, devolução de pedido
+cancelado já despachado com decisão de pagamento da rota, e faturamento dos
+motoboys (diária por turno + taxas, pagamento, vale e valores recebidos a
+devolver). A confirmação **e o cancelamento** do pedido no iFood continuam
+como a loja já faz hoje, direto no painel do iFood — o RotaCerta é **só
+logística**, do despacho em diante, e não solicita cancelamento.
 
 - Especificação: [`docs/especificacao-v1.md`](docs/especificacao-v1.md)
 - Arquitetura e endpoints: [`docs/arquitetura.md`](docs/arquitetura.md)
@@ -26,16 +28,24 @@ como a loja já faz hoje — o RotaCerta é **só logística**, do despacho em d
 - Camada iFood (`src/ifood/`) implementada contra a API oficial e
   **desligada por padrão**; liga com as credenciais do sandbox no ambiente.
   Webhook com assinatura HMAC pronto.
-- Seed de demonstração **só** com `SEED_DEMO=1` (proibido em produção).
-  Loja real nasce pelo cadastro na tela do painel — até o superadmin da
+- Loja nasce pelo cadastro na tela do painel — até o superadmin da
   plataforma existir; depois, só pelo provisionamento (ver abaixo).
+  Não há modo de demonstração nem dados fictícios em produção.
 - **Painel da plataforma** (`/plataforma`): acesso do dono do RotaCerta,
   separado das lojas. Vê todas as lojas, ativa/desativa cada uma,
   configura os administradores de cada loja e provisiona loja nova com
   senha temporária. Não enxerga pedidos nem faturamento das lojas.
-- APK de teste (projeto irmão `controle-entregas-apk`): demonstração offline
-  ou conectado nesta API pelo card "Servidor de teste" — login digitado,
-  multi-loja transparente para o motoboy.
+- APKs (projeto irmão `controle-entregas-apk`): **RotaCerta Loja**,
+  **RotaCerta Despachante** e **RotaCerta Motoboy**, ícones/pacotes
+  distintos, já configurados para a API hospedada (sem seletor de servidor
+  e sem modo offline), login digitado.
+- **Despachados** em aba própria (quem está com cada pedido e desde
+  quando), retorno de pedido despachado dentro do app para trocar o
+  motoboy (sem comunicar o iFood), **diária por turno** (manhã/tarde/noite
+  configuráveis; contabiliza na conclusão da primeira rota **recebida**
+  dentro do turno), **chat flutuante** com bolinha de não-lidas em todas
+  as telas e **valores a receber/devolver** (dinheiro/notinha da
+  maquininha descontam do saldo do motoboy até a loja confirmar).
 
 ### Sessões: ninguém reloga no uso normal
 
@@ -55,7 +65,7 @@ Requer Node.js 20+ e PostgreSQL local (docker-compose incluído):
 
 ```bash
 docker compose up -d
-cp .env.example .env   # ajuste DATABASE_URL se precisar; SEED_DEMO=1 p/ demo
+cp .env.example .env   # ajuste DATABASE_URL se precisar
 npm install
 npm run dev
 ```
@@ -73,14 +83,6 @@ npm run bench     # benchmark local de performance (fictício, sem rede)
 npm run typecheck
 npm run build     # compila para dist/ (start de produção: npm start)
 ```
-
-### Logins de demonstração (só com `SEED_DEMO=1`, dados fictícios)
-
-| Perfil | Login | Senha |
-|---|---|---|
-| Administrador | `admin@loja.demo` | `admin123` |
-| Despachante | `despacho@loja.demo` | `despacho123` |
-| Motoboy Carlos | `61999990001` | `1234` |
 
 ## Hospedar para teste (Render + Neon) — passo a passo
 
@@ -144,8 +146,8 @@ de migração.
    senha. Esqueceu? **Resetar senha** no card da pessoa digita uma nova
    temporária e derruba as sessões. Ajuste a tabela de valores com a loja
    fechada e abra a loja.
-4. No APK, card **Servidor de teste**: cole a URL do Render e salve. Painel
-   e motoboy passam a usar a API hospedada, com login digitado.
+4. Nos APKs não há o que configurar: eles já nascem apontando para a API
+   hospedada, com login digitado.
 
 ### 5. Seu acesso de administrador da plataforma (`/plataforma`)
 
@@ -203,6 +205,51 @@ pedido no painel em até ~30s → despacho avisa o iFood → motoboy confirma
 com o código do cliente → confirmação oficial. Detalhes, fontes e
 incertezas em `docs/ifood-sandbox.md`.
 
+## Regras da operação (resumo)
+
+- **Cancelamento**: só no painel do iFood. Cancelado sem despacho some
+  das telas; já despachado permanece na aba Despachados e na tela do
+  motoboy como "cancelado — retornar à loja": ele volta com o pedido,
+  solicita o código de devolução à loja/despachante (pode pedir pelo
+  chat) e a devolução só conclui com o código. A loja decide o pagamento
+  da rota: integral, metade ou nenhum.
+- **Diária por turno**: a loja configura manhã/tarde/noite (ativos,
+  horários — turno pode cruzar a meia-noite — e valor opcional por turno;
+  sem valor do turno, vale a diária individual do motoboy). A diária é
+  contabilizada na conclusão da primeira rota **recebida** (despachada)
+  dentro do horário do turno; rota recebida antes do turno e concluída
+  depois não gera a diária do novo turno. Registro auditável com turno,
+  data de início do turno e pedido que gerou.
+- **Retornar pedido despachado**: loja/despachante desfaz o despacho
+  local (volta à fila como pronto, com auditoria) sem comunicar o iFood,
+  para trocar o motoboy. Não gera taxa nem diária.
+- **Despachante**: vê fila, Despachados e motoboys; despacha, retorna
+  pedido, gera código de devolução, controla a escala, usa o chat e
+  **pode receber valores** dos motoboys (o nome dele aparece como quem
+  confirmou o recebimento). **Não** acessa configurações, integração
+  iFood, mapa/valores, faturamento, cadastro/edição de usuários e
+  motoboys nem a plataforma, e **não** decide desconto de pedido não
+  devolvido — imposto no servidor, não só na tela.
+  Cadastro pela loja com senha temporária digitada + troca obrigatória.
+- **Chat**: botão flutuante no canto inferior direito em todas as telas,
+  com bolinha vermelha de não-lidas. Loja/despachante escolhem o motoboy
+  ativo; o motoboy abre direto a conversa com a loja.
+- **Valores recebidos**: dinheiro/notinha da maquininha recebidos na
+  entrega viram **saldo a devolver** do motoboy (pedido, valor, forma e
+  horário), descontando do saldo a receber dele até a loja ou o
+  despachante confirmar o recebimento na aba **Valores a receber**
+  (seleciona o motoboy e toca no valor); depois, o motoboy vê quem
+  confirmou (nome) e o horário no histórico.
+- **Pedido não devolvido**: cancelado já despachado tem **24h do
+  cancelamento** para devolver (prazo restante na tela da loja). Antes
+  disso, a loja pode encerrar pelo botão **Pedido não devolvido**
+  escolhendo não descontar, descontar metade ou o valor total do pedido
+  (só administrador; a decisão cancela o prazo automático). Vencidas as
+  24h sem devolução nem decisão, encerra automático **sem desconto**
+  (verificação no servidor a cada 5 min e ao carregar as telas). Depois
+  do encerramento o pedido some das telas e fica só no extrato de rotas,
+  com número do pedido e o desfecho/desconto.
+
 ## Backup e exportação
 
 - **Neon**: histórico e restauração pelo painel do Neon (branches/PITR
@@ -216,7 +263,7 @@ incertezas em `docs/ifood-sandbox.md`.
 
 Ver `.env.example`. Obrigatórias em produção (`NODE_ENV=production`, o
 servidor recusa subir sem): `DATABASE_URL`, `SESSION_SECRET` (32+
-caracteres), `DATA_ENCRYPTION_KEY`. `SEED_DEMO=1` é proibido em produção.
+caracteres), `DATA_ENCRYPTION_KEY`.
 `PLATAFORMA_ADMIN_USUARIO`/`PLATAFORMA_ADMIN_SENHA` criam o acesso do dono
 em `/plataforma` (sem elas, o painel da plataforma fica indisponível e o
 cadastro público de lojas continua aberto).

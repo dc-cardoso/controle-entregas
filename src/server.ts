@@ -20,11 +20,9 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import * as dom from "./dominio.js";
 import * as db from "./db.js";
-import { bancoSeed, LOJA_DEMO_ID } from "./banco.js";
 import {
   ErroIfood,
   erroCodigoEntregaRecusado,
-  erroPedeItensCancelamento,
   ifoodLigado,
   listarLojasAutorizadasIfood,
   solicitarCodigoVinculoIfood,
@@ -39,14 +37,10 @@ import {
   guardarAccessTokenLoja,
   marcarProntoDaLoja,
   detalhesPedidoDaLoja,
-  motivosCancelamentoDaLoja,
-  solicitarCancelamentoDaLoja,
   tokenDaLoja,
 } from "./ifood/conexao.js";
-import { pedidoSimulado } from "./ifood/simulador.js";
 import {
   criarSincronizadorIfood,
-  extrairItensIfood,
   processarEventoIfood,
   type SincronizadorIfood,
 } from "./ifood/ingestao.js";
@@ -55,7 +49,7 @@ import {
   registrarErroIfood,
   registrarErroManualIfood,
 } from "./ifood/diagnostico.js";
-import type { Banco, ItemPedidoIfood, Usuario } from "./tipos.js";
+import type { Banco, Usuario } from "./tipos.js";
 import { agora, mascararCpf, novoId } from "./util.js";
 import {
   ErroValidacao,
@@ -86,7 +80,6 @@ export function conferirAmbienteProducao(): void {
   if (!process.env.SESSION_SECRET || process.env.SESSION_SECRET.length < 32)
     faltas.push("SESSION_SECRET (mín. 32 caracteres)");
   if (!process.env.DATA_ENCRYPTION_KEY) faltas.push("DATA_ENCRYPTION_KEY (32 bytes base64)");
-  if (process.env.SEED_DEMO === "1") faltas.push("SEED_DEMO deve ficar desligado em produção");
   if (faltas.length) throw new Error(`Ambiente de produção incompleto: ${faltas.join(", ")}`);
 }
 
@@ -417,7 +410,7 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
 
     try {
       // ---- arquivos web ----
-      if (metodo === "GET" && (caminho === "/" || caminho === "/painel")) {
+      if (metodo === "GET" && (caminho === "/" || caminho === "/painel" || caminho === "/despachante")) {
         return servirHtml(req, res, "painel.html");
       }
       if (metodo === "GET" && caminho === "/plataforma") {
@@ -1072,8 +1065,57 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
               ? db.listarErrosIntegracaoIfood(pool, lojaId, 20).catch(() => [])
               : Promise.resolve([]),
           ]);
-        const estado = await naLoja((b) => {
-          db.garantirDiarias(b);
+        const estado = await naLoja(async (b, tx) => {
+          for (const p of dom.verificarPrazosDevolucao(b)) {
+            await db.auditar(tx, lojaId, usuario.id, "pedido.nao_devolvido_automatico", {
+              codigo: p.codigo, motoboyId: p.motoboyId,
+            });
+          }
+          // Despachante: só o necessário para controlar pedidos e
+          // motoboys. Sem tabela de valores, faturamento, configurações
+          // da loja/integração iFood nem usuários (imposto aqui, no
+          // servidor — não é só esconder botão na tela).
+          const pedidosAtivos = (enxuto
+            ? b.pedidos.filter(
+                (p) =>
+                  (!["entregue", "cancelado", "devolvido", "nao_devolvido"].includes(p.status) &&
+                    !p.conclusaoIfood && !p.encerramentoManual) ||
+                  p.pagamentoRotaCancelada?.status === "pendente",
+              )
+            : b.pedidos
+          ).map(pedidoParaLoja);
+          const mensagens = enxuto ? ultimosPorMotoboy(b.mensagens, 100) : b.mensagens;
+          // Não lidas do chat (bolinha vermelha): mensagens do motoboy
+          // ainda não abertas pela loja/despachante, por conversa.
+          const chatNaoLidasPorMotoboy: Record<string, number> = {};
+          for (const m of b.mensagens) {
+            if (m.de === "motoboy" && !m.lidaPelaLojaEm) {
+              chatNaoLidasPorMotoboy[m.motoboyId] =
+                (chatNaoLidasPorMotoboy[m.motoboyId] ?? 0) + 1;
+            }
+          }
+          const chatNaoLidas = Object.values(chatNaoLidasPorMotoboy).reduce((a, v) => a + v, 0);
+          if (!ehAdmin) {
+            return {
+              eu: usuarioPublico(usuario),
+              loja: { id: b.loja.id, nome: b.loja.nome, aberta: b.loja.aberta, lat: b.loja.lat, lng: b.loja.lng },
+              motoboys: b.motoboys.map((m) => {
+                const { diaria: _d, diariaAlteradaEm: _da, diariaAlteradaPor: _dp, ...pub } = motoboyPublico(m);
+                return pub;
+              }),
+              pedidos: pedidosAtivos.map((p) => {
+                const { valorRota: _v, pagamentoRotaCancelada: _pr, ...pub } = p as Record<string, unknown>;
+                return pub;
+              }),
+              mensagens,
+              chatNaoLidas,
+              chatNaoLidasPorMotoboy,
+              // Despachante pode receber valores (nome dele aparece como
+              // quem confirmou); decisão de desconto continua só da loja.
+              saldosADevolver: b.saldosADevolver ?? [],
+              ifoodLigado: ifoodLigado(),
+            };
+          }
           // Agregados do histórico inteiro (só no v2): a tela mostra os
           // mesmos saldos/caixa de sempre sem baixar todas as linhas.
           const resumo = enxuto
@@ -1086,10 +1128,10 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
                   if (l.tipo === "taxa_entrega")
                     rotasPorMotoboy[l.motoboyId] = (rotasPorMotoboy[l.motoboyId] ?? 0) + 1;
                 }
-                for (const p of b.pedidos) {
-                  if (p.motoboyId && p.valorRecebido)
-                    caixaPorMotoboy[p.motoboyId] =
-                      (caixaPorMotoboy[p.motoboyId] ?? 0) + p.valorRecebido;
+                for (const x of b.saldosADevolver ?? []) {
+                  if (x.status !== "pendente") continue;
+                  caixaPorMotoboy[x.motoboyId] = (caixaPorMotoboy[x.motoboyId] ?? 0) + x.valor;
+                  saldoPorMotoboy[x.motoboyId] = (saldoPorMotoboy[x.motoboyId] ?? 0) - x.valor;
                 }
                 return {
                   saldoTotal: Object.values(saldoPorMotoboy).reduce((a, v) => a + v, 0),
@@ -1101,25 +1143,20 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
             : undefined;
           return {
             eu: usuarioPublico(usuario),
-            loja: b.loja,
+            loja: { ...b.loja, turnos: dom.turnosDaLoja(b) },
             motoboys: b.motoboys.map(motoboyPublico),
-            pedidos: (enxuto
-              ? b.pedidos.filter(
-                  (p) =>
-                    (!["entregue", "cancelado", "devolvido"].includes(p.status) &&
-                      !p.conclusaoIfood && !p.encerramentoManual) ||
-                    p.pagamentoRotaCancelada?.status === "pendente",
-                )
-              : b.pedidos
-            ).map(pedidoParaLoja),
+            pedidos: pedidosAtivos,
             tabela: b.tabelas[b.tabelas.length - 1],
             lancamentos: enxuto ? ultimosPorMotoboy(b.lancamentos, 30) : b.lancamentos,
             solicitacoes: enxuto
               ? b.solicitacoes.filter(solicitacaoRecente)
               : b.solicitacoes,
-            mensagens: enxuto ? ultimosPorMotoboy(b.mensagens, 100) : b.mensagens,
+            saldosADevolver: b.saldosADevolver ?? [],
+            mensagens,
+            chatNaoLidas,
+            chatNaoLidasPorMotoboy,
             ...(resumo ? { resumo } : {}),
-            usuarios: ehAdmin ? b.usuarios.map(usuarioPublico) : [],
+            usuarios: b.usuarios.map(usuarioPublico),
             ifoodLigado: ifoodLigado(),
             // Página de Configurações: status (sem valores de segredo),
             // merchantId desta loja e URL do webhook para o portal iFood.
@@ -1159,6 +1196,19 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
           return b.loja;
         });
         return responder(res, 200, { loja });
+      }
+      // Turnos de trabalho (manhã/tarde/noite) e diária por turno:
+      // só administrador configura; despachante nem recebe os valores.
+      if (metodo === "POST" && caminho === "/api/loja/turnos") {
+        if (!ehAdmin) return responder(res, 403, { erro: "Só administrador" });
+        const turnos = await naLoja(async (b, tx) => {
+          const t = dom.atualizarTurnosLoja(b, corpo.turnos);
+          await db.auditar(tx, lojaId, usuario.id, "loja.turnos_alterados", {
+            turnos: t.map((x) => ({ id: x.id, ativo: x.ativo, inicio: x.inicio, fim: x.fim, valorDiaria: x.valorDiaria ?? null })),
+          });
+          return t;
+        });
+        return responder(res, 200, { turnos });
       }
       // ---- configurações da loja e integração iFood (administrador) ----
       if (metodo === "POST" && caminho === "/api/loja/configuracoes") {
@@ -1286,7 +1336,7 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
       // ciclo automático de 30s. Respeita intervalo oficial/backoff no
       // sincronizador e não duplica (mesmo caminho idempotente).
       if (metodo === "POST" && caminho === "/api/ifood/atualizar-pedidos") {
-        if (!ehLoja) return responder(res, 403, { erro: "Sem acesso" });
+        if (!ehAdmin) return responder(res, 403, { erro: "Só administrador" });
         if (!limiteAtualizarPedidos.permitir(lojaId))
           return responder(res, 429, {
             erro: "Muitas atualizações seguidas. Aguarde alguns segundos — os pedidos também chegam sozinhos a cada ~30s.",
@@ -1870,6 +1920,14 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
             : Math.round(numeroValido(c.trocoPara, "troco para", { min: 0, max: 100_000 }) * 100) / 100,
         valorPedido:
           Math.round(numeroValido(c.valorPedido ?? 0, "valor do pedido", { min: 0, max: 1_000_000 }) * 100) / 100,
+        // A cobrar na entrega: informado pela loja ou, em dinheiro/
+        // maquininha sem informe, o próprio valor do pedido manual.
+        valorACobrar:
+          c.valorACobrar === undefined || c.valorACobrar === null
+            ? c.pagamento === "dinheiro" || c.pagamento === "maquininha"
+              ? Math.round(numeroValido(c.valorPedido ?? 0, "valor do pedido", { min: 0, max: 1_000_000 }) * 100) / 100 || undefined
+              : undefined
+            : Math.round(numeroValido(c.valorACobrar, "valor a cobrar", { min: 0, max: 1_000_000 }) * 100) / 100,
         temBebida: typeof c.temBebida === "boolean" ? c.temBebida : undefined,
         observacaoCliente: textoValido(c.observacaoCliente, "observação do cliente", {
           max: 500,
@@ -1884,45 +1942,9 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
                 textoValido(c.codigoClienteEsperado, "código do cliente", { max: 32 }),
               ),
       });
-      // Itens estruturados do pedido iFood para o cancelamento com
-      // seleção: usa os guardados na ingestão; pedido antigo sem itens
-      // busca os detalhes oficiais uma vez e persiste. Falha vira lista
-      // vazia + diagnóstico (o modal avisa; nunca inventa item).
-      const itensDoPedidoIfood = async (
-        pedidoId: string,
-        ifoodOrderId: string,
-        guardados: ItemPedidoIfood[] | undefined,
-      ): Promise<ItemPedidoIfood[]> => {
-        if (guardados && guardados.length) return guardados;
-        try {
-          const detalhes = await detalhesPedidoDaLoja(pool, lojaId, ifoodOrderId);
-          const itens = extrairItensIfood(detalhes);
-          if (itens.length) {
-            await naLoja((b) => {
-              const p = b.pedidos.find((x) => x.id === pedidoId);
-              if (p) p.itensIfood = itens;
-            });
-          }
-          return itens;
-        } catch (e) {
-          await registrarErroIfood(pool, e, { lojaId, contexto: { origem: "itens_cancelamento" } });
-          return [];
-        }
-      };
       if (metodo === "POST" && caminho === "/api/pedidos") {
         if (!ehLoja) return responder(res, 403, { erro: "Sem acesso" });
         const pedido = await naLoja((b) => pedidoParaLoja(dom.criarPedido(b, validarNovoPedido(corpo))));
-        return responder(res, 201, { pedido });
-      }
-      if (metodo === "POST" && caminho === "/api/pedidos/simulado") {
-        if (!ehLoja) return responder(res, 403, { erro: "Sem acesso" });
-        // Simulador é só desenvolvimento/demonstração: em produção
-        // hospedada fica desligado mesmo se a variável estiver ligada
-        // (a aplicação já lê os pedidos reais do iFood).
-        if (PRODUCAO || (process.env.SEED_DEMO !== "1" && process.env.PERMITIR_SIMULADOR !== "1")) {
-          return responder(res, 403, { erro: "Simulador desligado neste ambiente" });
-        }
-        const pedido = await naLoja((b) => pedidoParaLoja(dom.criarPedido(b, pedidoSimulado())));
         return responder(res, 201, { pedido });
       }
       if (metodo === "POST" && caminho === "/api/despachar") {
@@ -1960,21 +1982,54 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
               : "desligado",
         });
       }
+      const rotaSaldo = caminho.match(/^\/api\/saldos-a-devolver\/([^/]+)\/confirmar$/);
+      if (metodo === "POST" && rotaSaldo) {
+        // Loja e despachante confirmam o recebimento (o nome de quem
+        // confirmou aparece para o motoboy); motoboy não confirma o próprio.
+        if (!ehLoja) return responder(res, 403, { erro: "Só a loja/despachante confirma o recebimento de valores" });
+        const saldo = await naLoja(async (b, tx) => {
+          const confirmado = dom.confirmarRecebimentoValor(b, rotaSaldo[1], usuario.nome);
+          await db.auditar(tx, lojaId, usuario.id, "valor.recebimento_confirmado", {
+            saldoId: confirmado.id, motoboyId: confirmado.motoboyId,
+            pedidoCodigo: confirmado.pedidoCodigo, valor: confirmado.valor,
+            forma: confirmado.forma,
+          });
+          return confirmado;
+        });
+        return responder(res, 200, { saldo });
+      }
       const rotaPedido = caminho.match(/^\/api\/pedidos\/([^/]+)\/([a-z-]+)$/);
       if (metodo === "POST" && rotaPedido) {
         const [, id, acao] = rotaPedido;
-        // Cancelamento é decisão SÓ da loja (administrador/despachante):
-        // motoboy nunca solicita — nem iFood, nem manual/local, nem
-        // consulta motivos. Garantido no servidor, não só escondendo botão.
+        // Cancelamento não existe no RotaCerta (logística): a loja cancela
+        // direto no painel do iFood. Decisão de pagamento da rota
+        // cancelada e encerramento manual são só do administrador;
+        // despachar/retornar/código de devolução também são do despachante.
         if (
-          usuario.perfil === "motoboy" &&
-          ["cancelar", "motivos-cancelamento", "decidir-pagamento-cancelamento", "encerrar-preso"].includes(acao)
+          ["decidir-pagamento-cancelamento", "encerrar-preso", "aprovar-localizacao", "nao-devolvido"].includes(acao) &&
+          !ehAdmin
         ) {
-          return responder(res, 403, {
-            erro: "Só a loja pode solicitar o cancelamento de um pedido. Fale com a loja pelo chat.",
+          return responder(res, 403, { erro: "Só administrador" });
+        }
+        if (acao === "retornar" && ehLoja) {
+          // Retornar pedido despachado dentro do app (troca de motoboy):
+          // desfaz só o despacho local, sem comunicar nada ao iFood.
+          const pedido = await naLoja(async (b, tx) => {
+            const p = dom.retornarPedidoDespachado(b, id, usuario.nome);
+            const ultimo = p.retornosDespacho?.[p.retornosDespacho.length - 1];
+            await db.auditar(tx, lojaId, usuario.id, "pedido.despacho_retornado", {
+              codigo: p.codigo,
+              motoboyAnteriorId: ultimo?.motoboyAnteriorId,
+              perfil: usuario.perfil,
+            });
+            return pedidoParaLoja(p);
+          });
+          return responder(res, 200, {
+            pedido,
+            mensagem: "Pedido retornado para a fila. Despache para o motoboy certo quando quiser — nada foi comunicado ao iFood.",
           });
         }
-        if (acao === "encerrar-preso" && ehLoja) {
+        if (acao === "encerrar-preso" && ehAdmin) {
           // Saída manual de emergência: pedido despachado preso já
           // concluído/cancelado fora do app. Exige confirmação
           // explícita, encerra só localmente (sem chamar o iFood),
@@ -2029,244 +2084,25 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
             pedido: await naLoja((b) => pedidoParaLoja(dom.editarAntesDoDespacho(b, id, mudancas, usuario.nome))),
           });
         }
-        if (acao === "motivos-cancelamento" && ehLoja) {
-          const alvo = await naLoja(
-            (b) => b.pedidos.find((p) => p.id === id) ?? null,
-            false,
-          );
-          if (!alvo) return responder(res, 404, { erro: "Pedido não encontrado" });
-          if (!alvo.ifoodOrderId)
-            return responder(res, 200, { ifood: false, motivos: [], itens: [] });
-          if (["entregue", "cancelado", "devolvido", "devolucao_pendente"].includes(alvo.status))
-            return responder(res, 409, {
-              erro: "Este pedido já foi encerrado e não pode mais ser cancelado.",
-            });
-          try {
-            const motivos = await motivosCancelamentoDaLoja(pool, lojaId, alvo.ifoodOrderId);
-            const itens = motivos.some((m) => m.exigeItens)
-              ? await itensDoPedidoIfood(alvo.id, alvo.ifoodOrderId, alvo.itensIfood)
-              : (alvo.itensIfood ?? []);
-            return responder(res, 200, {
-              ifood: true,
-              motivos,
-              itens,
-              mensagem: motivos.length
-                ? "Escolha o motivo do cancelamento. O iFood ainda precisa confirmar."
-                : "O iFood não oferece cancelamento para este pedido agora (pode ter passado do prazo ou já estar em andamento). Trate pelo Gestor se precisar.",
-            });
-          } catch (e) {
-            await registrarErroIfood(pool, e, {
-              lojaId, contexto: { pedidoCodigo: alvo.codigo },
-            });
-            return responder(res, 502, { erro: mensagemSimplesErroIfood(e) });
-          }
-        }
-        if (acao === "cancelar" && ehLoja) {
-          const alvo = await naLoja(
-            (b) => b.pedidos.find((p) => p.id === id) ?? null,
-            false,
-          );
-          if (!alvo) return responder(res, 404, { erro: "Pedido não encontrado" });
-          if (!alvo.ifoodOrderId) {
-            // Pedido manual/local: cancela aqui mesmo, como antes.
-            const pedido = await naLoja(async (b, tx) => {
-              const p = dom.cancelarPedido(b, id, usuario.nome);
-              await db.auditar(tx, lojaId, usuario.id, "pedido.cancelado", { codigo: p.codigo, status: p.status });
-              return pedidoParaLoja(p);
-            });
-            return responder(res, 200, {
-              pedido,
-              cancelamento: { status: "confirmado", mensagem: "Pedido cancelado." },
-            });
-          }
-          // Pedido do iFood: cancelar SÓ pela API oficial, com motivo
-          // válido para este pedido. Antes o botão cancelava só local —
-          // o iFood nunca era avisado e o pedido continuava válido lá.
-          if (["entregue", "cancelado", "devolvido", "devolucao_pendente"].includes(alvo.status))
-            return responder(res, 409, {
-              erro: "Este pedido já foi encerrado e não pode mais ser cancelado.",
-            });
-          if (["solicitado", "aguardando_cliente"].includes(alvo.cancelamentoIfood?.status ?? ""))
-            return responder(res, 409, {
-              erro: "Já existe um cancelamento em andamento para este pedido no iFood. Aguarde o resultado — a tela atualiza sozinha.",
-            });
-          const codigoMotivo = textoValido(corpo.motivoCodigo, "motivo do cancelamento", {
-            max: 32,
-          });
-          let motivos;
-          try {
-            motivos = await motivosCancelamentoDaLoja(pool, lojaId, alvo.ifoodOrderId);
-          } catch (e) {
-            await registrarErroIfood(pool, e, {
-              lojaId, contexto: { pedidoCodigo: alvo.codigo },
-            });
-            return responder(res, 502, { erro: mensagemSimplesErroIfood(e) });
-          }
-          const motivo = motivos.find((m) => m.codigo === codigoMotivo);
-          if (!motivo) {
-            await registrarErroManualIfood(pool, {
-              lojaId, operacao: "solicitar_cancelamento",
-              endpoint: "/order/v1.0/orders/{id}/requestCancellation",
-              metodo: "POST", statusHttp: 400,
-              codigoErro: motivos.length ? "motivo_invalido" : "sem_motivos_disponiveis",
-              mensagemSimples: motivos.length
-                ? "Motivo de cancelamento não está entre os válidos para este pedido."
-                : "O iFood não oferece cancelamento para este pedido agora.",
-              contexto: { pedidoCodigo: alvo.codigo },
-            });
-            return responder(res, 409, {
-              erro: motivos.length
-                ? "Esse motivo não vale para este pedido agora. Abra o cancelamento de novo e escolha um dos motivos da lista."
-                : "O iFood não oferece cancelamento para este pedido agora (pode ter passado do prazo ou já estar em andamento). Trate pelo Gestor se precisar.",
-            });
-          }
-          // Seleção de itens: obrigatória quando o motivo exige (ex.:
-          // 503) ou quando a tela reenvia após um 400 pedindo itens.
-          // Validada no servidor contra os itens reais do pedido —
-          // item de outro pedido, duplicado ou quantidade inválida
-          // nunca chega ao iFood.
-          const brutoItens = Array.isArray(corpo.itensSelecionados)
-            ? corpo.itensSelecionados : null;
-          let itensSelecionados: ItemPedidoIfood[] = [];
-          if (motivo.exigeItens || (brutoItens && brutoItens.length)) {
-            const itensPedido = await itensDoPedidoIfood(
-              alvo.id, alvo.ifoodOrderId, alvo.itensIfood,
-            );
-            if (!brutoItens || !brutoItens.length) {
-              return responder(res, 400, {
-                erro: "Este motivo exige selecionar os itens do pedido a cancelar. Marque ao menos um item e solicite de novo.",
-                exigeItens: true,
-                itens: itensPedido,
-              });
-            }
-            if (brutoItens.length > 100)
-              return responder(res, 400, { erro: "Itens selecionados demais para este pedido.", exigeItens: true, itens: itensPedido });
-            const vistos = new Set<string>();
-            for (const bruto of brutoItens) {
-              const sel = (bruto && typeof bruto === "object")
-                ? bruto as Record<string, unknown> : {};
-              const chaveSel = String(sel.uniqueId ?? sel.id ?? "").trim();
-              const item = itensPedido.find(
-                (i) => chaveSel && (i.uniqueId === chaveSel || i.id === chaveSel),
-              );
-              if (!item) {
-                return responder(res, 400, {
-                  erro: "Um dos itens selecionados não pertence a este pedido. Atualize os pedidos e selecione de novo.",
-                  exigeItens: true, itens: itensPedido,
-                });
-              }
-              const chaveItem = item.uniqueId ?? item.id ?? item.nome;
-              if (vistos.has(chaveItem))
-                return responder(res, 400, { erro: "Item selecionado em duplicidade.", exigeItens: true, itens: itensPedido });
-              vistos.add(chaveItem);
-              const quantidade = sel.quantidade === undefined
-                ? item.quantidade : Number(sel.quantidade);
-              if (!Number.isFinite(quantidade) || quantidade <= 0 || quantidade > item.quantidade) {
-                return responder(res, 400, {
-                  erro: `Quantidade inválida para o item "${item.nome}": o pedido tem ${item.quantidade}.`,
-                  exigeItens: true, itens: itensPedido,
-                });
-              }
-              itensSelecionados.push({ ...item, quantidade });
-            }
-          }
-          let statusHttp: number;
-          try {
-            ({ statusHttp } = await solicitarCancelamentoDaLoja(
-              pool, lojaId, alvo.ifoodOrderId, motivo.codigo,
-              itensSelecionados.length
-                ? itensSelecionados.map((i) => ({
-                    id: i.id, uniqueId: i.uniqueId, externalCode: i.externalCode,
-                    quantity: i.quantidade, index: i.indice,
-                  }))
-                : undefined,
-            ));
-          } catch (e) {
-            await registrarErroIfood(pool, e, {
-              lojaId,
-              contexto: {
-                pedidoCodigo: alvo.codigo, motivoCodigo: motivo.codigo,
-                itensSelecionados: itensSelecionados.length,
-              },
-            });
-            await db.auditar(pool, lojaId, usuario.id, "pedido.cancelamento_ifood_falha", {
-              codigo: alvo.codigo, motivoCodigo: motivo.codigo,
-              itensSelecionados: itensSelecionados.length,
-            }).catch(() => {});
-            const recusado = e instanceof ErroIfood && e.status !== undefined && e.status < 500;
-            return responder(res, recusado ? 400 : 502, {
-              erro: mensagemSimplesErroIfood(e),
-              // 400 pedindo itens: o modal revela a seleção e reenvia.
-              ...(erroPedeItensCancelamento(e)
-                ? {
-                    exigeItens: true,
-                    itens: await itensDoPedidoIfood(alvo.id, alvo.ifoodOrderId, alvo.itensIfood),
-                  }
-                : {}),
-            });
-          }
-          if (statusHttp === 204) {
-            // Documentado: nenhuma política de cancelamento para o pedido.
-            await registrarErroManualIfood(pool, {
-              lojaId, operacao: "solicitar_cancelamento",
-              endpoint: "/order/v1.0/orders/{id}/requestCancellation",
-              metodo: "POST", statusHttp: 204,
-              codigoErro: "sem_politica_cancelamento",
-              mensagemSimples: "O iFood respondeu que não há política de cancelamento para este pedido (204).",
-              contexto: { pedidoCodigo: alvo.codigo, motivoCodigo: motivo.codigo },
-            });
-            const pedido = await naLoja(async (b, tx) => {
-              const p = b.pedidos.find((x) => x.id === id)!;
-              p.cancelamentoIfood = {
-                status: "recusado",
-                codigoMotivo: motivo.codigo,
-                motivo: motivo.descricao,
-                ...(itensSelecionados.length ? { itensSelecionados } : {}),
-                solicitadoEm: agora(),
-                solicitadoPor: usuario.nome,
-                atualizadoEm: agora(),
-                mensagem: "O iFood não permite cancelar este pedido pela API agora. Trate pelo Gestor se precisar.",
-              };
-              await db.auditar(tx, lojaId, usuario.id, "pedido.cancelamento_ifood_recusado", {
-                codigo: p.codigo, motivoCodigo: motivo.codigo, statusHttp,
-              });
-              return pedidoParaLoja(p);
-            });
-            return responder(res, 409, {
-              erro: "O iFood não permite cancelar este pedido pela API agora. Trate pelo Gestor se precisar.",
-              pedido,
-            });
-          }
-          // 202 = solicitação aceita, ainda NÃO cancelado. O status local
-          // só muda quando o evento CANCELLED chegar (polling/webhook);
-          // se vier CANCELLATION_REQUEST_FAILED, a tela mostra a recusa.
+        if (acao === "nao-devolvido") {
+          // Pedido não devolvido: decisão financeira só da loja
+          // (despachante não). Cancela o prazo automático de 24h.
+          if (!ehAdmin)
+            return responder(res, 403, { erro: "Só a loja decide o desconto de pedido não devolvido" });
+          const opcao = opcaoValida(corpo.opcao, "opção", ["nenhum", "parcial", "total"] as const);
+          const valorInformado =
+            corpo.valorPedido === undefined || corpo.valorPedido === null
+              ? undefined
+              : numeroValido(corpo.valorPedido, "valor do pedido", { min: 0, max: 1_000_000 });
           const pedido = await naLoja(async (b, tx) => {
-            const p = b.pedidos.find((x) => x.id === id)!;
-            p.cancelamentoIfood = {
-              status: "solicitado",
-              codigoMotivo: motivo.codigo,
-              motivo: motivo.descricao,
-              ...(itensSelecionados.length ? { itensSelecionados } : {}),
-              solicitadoEm: agora(),
-              solicitadoPor: usuario.nome,
-              atualizadoEm: agora(),
-              mensagem:
-                "Cancelamento solicitado ao iFood. Aguardando a confirmação — o pedido só cancela quando o iFood confirmar.",
-            };
-            await db.auditar(tx, lojaId, usuario.id, "pedido.cancelamento_ifood_solicitado", {
-              codigo: p.codigo, motivoCodigo: motivo.codigo, status: p.status,
-              itensSelecionados: itensSelecionados.length,
+            const p = dom.encerrarNaoDevolvido(b, id, opcao, usuario.nome, valorInformado);
+            await db.auditar(tx, lojaId, usuario.id, "pedido.nao_devolvido", {
+              codigo: p.codigo, motoboyId: p.motoboyId, opcao,
+              valorDescontado: p.naoDevolucao?.valorDescontado,
             });
             return pedidoParaLoja(p);
           });
-          return responder(res, 202, {
-            pedido,
-            cancelamento: {
-              status: "solicitado",
-              mensagem:
-                "Solicitação de cancelamento enviada ao iFood. Aguarde a confirmação — a tela atualiza sozinha quando o iFood responder.",
-            },
-          });
+          return responder(res, 200, { pedido });
         }
         if (acao === "decidir-pagamento-cancelamento") {
           if (!ehAdmin)
@@ -2288,7 +2124,7 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
             pedido: await naLoja((b) => pedidoParaLoja(dom.gerarCodigoDevolucao(b, id))),
           });
         }
-        if (acao === "aprovar-localizacao" && ehLoja) {
+        if (acao === "aprovar-localizacao" && ehAdmin) {
           const pedido = await naLoja(async (b, tx) => {
             const p = dom.aprovarLocalizacaoErrada(b, id, corpo.aprovar === true, usuario.nome);
             await db.auditar(tx, lojaId, usuario.id, "localizacao.decisao", {
@@ -2484,6 +2320,35 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
               mensagem: "Entrega confirmada. Boa rota!",
             });
           }
+          if (acao === "solicitar-codigo-devolucao") {
+            // Pedido cancelado já despachado: motoboy retorna à loja e
+            // pede o código de devolução. O pedido vai para o chat da
+            // loja (bolinha de notificação) e fica auditado; a devolução
+            // só conclui digitando o código informado pela loja.
+            const resultado = await naLoja(async (b, tx) => {
+              const p = b.pedidos.find((x) => x.id === id);
+              if (!p || p.motoboyId !== meuId || p.status !== "devolucao_pendente") {
+                throw new dom.ErroDominio("Este pedido não está aguardando devolução com você");
+              }
+              const msg: Banco["mensagens"][number] = {
+                id: novoId(),
+                motoboyId: meuId,
+                de: "motoboy",
+                autorNome: usuario.nome,
+                texto: `Pedido #${p.codigo} foi cancelado e estou retornando à loja para devolver. Pode me passar o código de devolução?`,
+                criadoEm: agora(),
+              };
+              b.mensagens.push(msg);
+              await db.auditar(tx, lojaId, usuario.id, "pedido.codigo_devolucao_solicitado", {
+                codigo: p.codigo,
+              });
+              return { mensagem: msg };
+            });
+            return responder(res, 200, {
+              ...resultado,
+              aviso: "Pedido de código enviado para a loja no chat. Ao chegar, digite aqui o código que a loja informar.",
+            });
+          }
           if (acao === "confirmar-devolucao") {
             if (!limiteCodigoDevolucao.permitir(`${usuario.id}:${id}`))
               return responder(res, 429, {
@@ -2512,8 +2377,12 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
         }
         const id = usuario.motoboyId;
         const enxuto = req.headers["x-rotacerta-estado"] === "2";
-        const meu = await naLoja((b) => {
-          db.garantirDiarias(b);
+        const meu = await naLoja(async (b, tx) => {
+          for (const p of dom.verificarPrazosDevolucao(b)) {
+            await db.auditar(tx, lojaId, usuario.id, "pedido.nao_devolvido_automatico", {
+              codigo: p.codigo, motoboyId: p.motoboyId,
+            });
+          }
           const eu = b.motoboys.find((m) => m.id === id);
           if (!eu) throw new ErroHttp(404, "Motoboy não encontrado");
           const meusLancamentos = b.lancamentos.filter((l) => l.motoboyId === id);
@@ -2523,7 +2392,7 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
             pedidos: b.pedidos
               .filter(
                 (p) =>
-                  p.motoboyId === id &&
+                  p.motoboyId === id && p.status !== "nao_devolvido" &&
                   !p.conclusaoIfood && !p.encerramentoManual &&
                   (["despachado", "devolucao_pendente"].includes(p.status) ||
                     p.pagamentoRotaCancelada?.status === "pendente"),
@@ -2536,6 +2405,9 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
             lancamentos: enxuto ? meusLancamentos.slice(-100) : meusLancamentos,
             entregasTotal: meusLancamentos.filter((l) => l.tipo === "taxa_entrega").length,
             saldo: dom.saldoMotoboy(b, id),
+            saldoBruto: dom.saldoBrutoMotoboy(b, id),
+            totalADevolver: dom.totalADevolverMotoboy(b, id),
+            saldosADevolver: (b.saldosADevolver ?? []).filter((x) => x.motoboyId === id),
             solicitacoes: b.solicitacoes.filter(
               (s) => s.motoboyId === id && (!enxuto || solicitacaoRecente(s)),
             ),
@@ -2543,6 +2415,9 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
               const minhas = b.mensagens.filter((m) => m.motoboyId === id);
               return enxuto ? minhas.slice(-100) : minhas;
             })(),
+            chatNaoLidas: b.mensagens.filter(
+              (m) => m.motoboyId === id && m.de === "loja" && !m.lidaPeloMotoboyEm,
+            ).length,
           };
         });
         return responder(res, 200, meu);
@@ -2582,6 +2457,25 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
           return msg;
         });
         return responder(res, 201, { mensagem });
+      }
+
+      // Abrir a conversa marca como lida (bolinha vermelha some).
+      if (metodo === "POST" && caminho === "/api/chat/marcar-lido") {
+        const motoboyId = ehLoja ? textoValido(corpo.motoboyId, "motoboy", { max: 64 }) : usuario.motoboyId!;
+        const marcadas = await naLoja((b) => {
+          let n = 0;
+          for (const m of b.mensagens) {
+            if (m.motoboyId !== motoboyId) continue;
+            if (ehLoja && m.de === "motoboy" && !m.lidaPelaLojaEm) {
+              m.lidaPelaLojaEm = agora(); n++;
+            }
+            if (!ehLoja && m.de === "loja" && !m.lidaPeloMotoboyEm) {
+              m.lidaPeloMotoboyEm = agora(); n++;
+            }
+          }
+          return n;
+        });
+        return responder(res, 200, { ok: true, marcadas });
       }
 
       // ---- faturamento: pagamento e vale ----
@@ -2643,24 +2537,6 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
         return responder(res, 200, resultado);
       }
 
-      // ---- recomeçar demonstração (só ambiente demo) ----
-      if (metodo === "POST" && caminho === "/api/reiniciar") {
-        if (process.env.SEED_DEMO !== "1") return responder(res, 403, { erro: "Só no ambiente de demonstração" });
-        if (!ehAdmin || lojaId !== LOJA_DEMO_ID)
-          return responder(res, 403, { erro: "Só administrador da loja demo" });
-        await db.emTransacao(pool, async (tx) => {
-          await tx.query("DELETE FROM sessoes WHERE loja_id = $1", [lojaId]);
-          // Apaga as coleções antes de regravar o seed (IDs novos).
-          for (const tabela of ["pedidos", "lancamentos", "solicitacoes", "mensagens", "motoboys", "tabelas_valores", "diarias_lancadas"]) {
-            await tx.query(`DELETE FROM ${tabela} WHERE loja_id = $1`, [lojaId]);
-          }
-          await tx.query("DELETE FROM usuarios WHERE loja_id = $1", [lojaId]);
-          await db.salvarLoja(tx, bancoSeed());
-          await db.auditar(tx, lojaId, usuario.id, "demo.reiniciada", {});
-        });
-        return responder(res, 200, { ok: true, aviso: "Demonstração reiniciada; faça login de novo" });
-      }
-
       return responder(res, 404, { erro: "Rota não encontrada" });
     } catch (e) {
       if (e instanceof ErroHttp) {
@@ -2684,7 +2560,7 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
     }
   });
   // Conexão lenta/pendurada não segura o processo: cabeçalho em 10s,
-  // requisição inteira em 60s (cancelamento iFood faz até 3 chamadas).
+  // requisição inteira em 60s.
   servidor.headersTimeout = 10_000;
   servidor.requestTimeout = 60_000;
   return servidor;
@@ -2700,9 +2576,23 @@ async function principal(): Promise<void> {
     console.log("Senha do administrador da plataforma redefinida pelas variáveis — remova PLATAFORMA_ADMIN_REDEFINIR");
   if (plataforma === "sem-variaveis" && PRODUCAO)
     console.log("Painel da plataforma indisponível: defina PLATAFORMA_ADMIN_USUARIO e PLATAFORMA_ADMIN_SENHA no ambiente");
-  if (await db.semearDemoSePedido(pool)) console.log("Seed de demonstração criado (SEED_DEMO=1)");
   await db.expurgarDadosAntigos(pool).catch(() => undefined);
   setInterval(() => void db.expurgarDadosAntigos(pool).catch(() => undefined), 24 * 3600_000).unref();
+  // Prazo de 24h da devolução: encerra automático (sem desconto) mesmo
+  // sem ninguém abrir a tela.
+  const verificarPrazos = async () => {
+    const lojas = await db.listarLojasPlataforma(pool).catch(() => []);
+    for (const loja of lojas) {
+      await db.comLoja(pool, loja.id, async (b, tx) => {
+        for (const p of dom.verificarPrazosDevolucao(b)) {
+          await db.auditar(tx, loja.id, "sistema", "pedido.nao_devolvido_automatico", {
+            codigo: p.codigo, motoboyId: p.motoboyId,
+          });
+        }
+      }).catch(() => undefined);
+    }
+  };
+  setInterval(() => void verificarPrazos(), 5 * 60_000).unref();
   const porta = Number(process.env.PORT ?? 3333);
   // Polling de eventos do iFood (30s) só com a integração ligada; falha da
   // API nunca impede a subida nem derruba o servidor (backoff interno).
@@ -2711,7 +2601,7 @@ async function principal(): Promise<void> {
   criarServidor({ pool, sincronizadorIfood }).listen(porta, () => {
     console.log(`RotaCerta em http://localhost:${porta} (painel /painel, motoboy /motoboy, plataforma /plataforma)`);
     console.log(
-      `Integração iFood: ${ifoodLigado() ? "LIGADA" : "desligada (modo manual/simulador)"}` +
+      `Integração iFood: ${ifoodLigado() ? "LIGADA" : "desligada"}` +
         (pollingIfood ? " · polling de eventos a cada 30s" : ""),
     );
     if (!existsSync(join(pastaWeb, "painel.html"))) console.warn("Aviso: web/painel.html não encontrado");

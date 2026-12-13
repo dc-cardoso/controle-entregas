@@ -13,7 +13,6 @@
 import * as db from "../db.js";
 import {
   ErroIfood,
-  erroPedeItensCancelamento,
   sanitizarTextoErroIfood,
   type DiagnosticoErroIfood,
   type OperacaoIfood,
@@ -31,8 +30,6 @@ const ROTULO_OPERACAO: Record<OperacaoIfood, string> = {
   ready_to_pickup: "aviso de pedido pronto",
   dispatch: "aviso de despacho",
   verify_delivery_code: "confirmação de entrega",
-  motivos_cancelamento: "consulta dos motivos de cancelamento",
-  solicitar_cancelamento: "solicitação de cancelamento do pedido",
   webhook: "webhook",
   processar_evento: "processamento do evento",
 };
@@ -67,20 +64,10 @@ export function mensagemSimplesErroIfood(e: unknown): string {
     return `O iFood não encontrou o recurso na ${rotulo} (404). Nova tentativa automática; se repetir, o detalhe técnico abaixo ajuda no diagnóstico.`;
   if (status !== undefined && status >= 500)
     return `O iFood está fora do ar ou instável (${status}) na ${rotulo}. Nova tentativa automática.`;
-  if (e.codigoErro === "OrderExceededCancellationDeadline")
-    return "O iFood recusou o cancelamento: passou do prazo permitido para cancelar este pedido pela API. Se precisar, trate pelo Gestor/suporte do iFood.";
-  if (e.codigoErro === "OrderHasACancellationInProgress")
-    return "Já existe um cancelamento em andamento para este pedido no iFood. Aguarde o resultado (a tela atualiza sozinha).";
-  if (e.codigoErro === "OrderNotFound" || (status === 404 && e.operacao.includes("cancelamento")))
-    return "O iFood não encontrou este pedido para cancelar (404). Ele pode já ter sido concluído/cancelado; atualize os pedidos e confira.";
-  if (e.operacao === "solicitar_cancelamento" && erroPedeItensCancelamento(e))
-    return "O iFood exige selecionar os itens do pedido para este motivo de cancelamento (400). Marque os itens no modal de cancelamento e solicite de novo.";
   if (e.operacao === "verify_delivery_code" && (status === 400 || status === 422))
     return `O iFood recusou o código de entrega informado pelo cliente (${status}): confira o código com o cliente e tente novamente. O pedido continua em rota.`;
   if (e.operacao === "verify_delivery_code" && (status === 404 || status === 409 || status === 412))
     return `O iFood não aceitou confirmar a entrega agora (${status}): o pedido pode já ter sido concluído ou não estar elegível. Atualize os pedidos e confira; se repetir, trate pelo Gestor.`;
-  if (status === 400 && e.operacao === "solicitar_cancelamento")
-    return `O iFood recusou a solicitação de cancelamento (400)${e.codigoErro ? ` — código ${e.codigoErro}` : ""}. Confira o motivo e os itens selecionados; se repetir, trate pelo Gestor e veja o detalhe técnico no diagnóstico.`;
   if (status === 400)
     return `O iFood recusou a requisição na ${rotulo} (400)${e.codigoErro ? ` — código ${e.codigoErro}` : ""}. Veja o detalhe técnico no diagnóstico.`;
   if (status !== undefined)

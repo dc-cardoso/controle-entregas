@@ -13,8 +13,8 @@ operação (contas Render/Neon, segredos, backups).
 2. **Segredo nunca no código**: senhas, chaves e credenciais do iFood vivem
    só em variáveis de ambiente do servidor. O repositório não contém nenhum
    segredo (o `.env` é ignorado pelo git).
-3. **Falhar fechado**: em produção o servidor se recusa a subir sem banco,
-   sem segredos fortes ou com a demonstração ligada.
+3. **Falhar fechado**: em produção o servidor se recusa a subir sem banco
+   ou sem segredos fortes. Não há modo de demonstração.
 4. **Uma loja nunca vê outra**: isolamento multi-loja em todas as tabelas e
    consultas, com teste automatizado forçando IDs de outra loja.
 
@@ -23,9 +23,7 @@ operação (contas Render/Neon, segredos, backups).
 - Senhas guardadas com **scrypt** (derivação forte recomendada pelo OWASP),
   salt aleatório por senha. Nem o administrador consegue ver a senha de
   ninguém — nem no banco.
-- Política de senha nas contas reais: mínimo de 10 caracteres, letras e
-  números. (As senhas fracas da demonstração só existem com `SEED_DEMO=1`,
-  proibido em produção.)
+- Política de senha: mínimo de 10 caracteres, letras e números.
 - **Bloqueio de login**: 5 falhas bloqueiam aquele login+IP por 15 minutos;
   rate limiting adicional por IP. A resposta não revela se o login existe e
   o tempo de verificação é constante.

@@ -16,12 +16,11 @@ import * as db from "../src/db.js";
 import { criarServidor } from "../src/server.js";
 import { criarSincronizadorIfood } from "../src/ifood/ingestao.js";
 import { hashSenha } from "../src/seguranca.js";
-import { tabelaPadrao } from "../src/banco.js";
+import { tabelaPadrao } from "../src/db.js";
 import type { Banco } from "../src/tipos.js";
 
 process.env.IFOOD_CLIENT_ID = "bench-client-id";
 process.env.IFOOD_CLIENT_SECRET = "bench-client-secret";
-delete process.env.SEED_DEMO;
 
 const LAT_DB = Number(process.env.BENCH_LATENCIA_DB_MS ?? 10);
 const LAT_IFOOD = Number(process.env.BENCH_LATENCIA_IFOOD_MS ?? 120);
@@ -110,7 +109,7 @@ function cenario(): Banco {
     ],
     motoboys, pedidos,
     tabelas: [1, 2, 3, 4, 5].map((v) => ({ ...tabelaPadrao(isoDiasAtras(30 - v)), versao: v })),
-    lancamentos, solicitacoes, mensagens,
+    lancamentos, solicitacoes, saldosADevolver: [], mensagens,
     diariasLancadas: motoboys.slice(0, 5).map((m) => `${m.id}:${new Date().toISOString().slice(0, 10)}`),
   };
 }

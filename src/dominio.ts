@@ -7,8 +7,10 @@ import type {
   OpcaoPagamentoRotaCancelada,
   Pedido,
   TabelaValores,
+  TurnoConfig,
+  TurnoId,
 } from "./tipos.js";
-import { agora, codigoDevolucao, distanciaKm, hoje, novoId, sugereBebida } from "./util.js";
+import { agora, codigoDevolucao, distanciaKm, novoId, sugereBebida } from "./util.js";
 
 export class ErroDominio extends Error {}
 
@@ -32,8 +34,126 @@ function lancar(b: Banco, l: Omit<Lancamento, "id" | "criadoEm">): Lancamento {
   return lanc;
 }
 
-export const saldoMotoboy = (b: Banco, motoboyId: string): number =>
+// Saldo bruto: diárias + taxas − vales/pagamentos (lançamentos).
+export const saldoBrutoMotoboy = (b: Banco, motoboyId: string): number =>
   b.lancamentos.filter((l) => l.motoboyId === motoboyId).reduce((s, l) => s + l.valor, 0);
+
+// Valores recebidos pelo motoboy ainda não devolvidos à loja.
+export const totalADevolverMotoboy = (b: Banco, motoboyId: string): number =>
+  (b.saldosADevolver ?? [])
+    .filter((s) => s.motoboyId === motoboyId && s.status === "pendente")
+    .reduce((s, x) => s + x.valor, 0);
+
+// Saldo a receber: bruto menos o que ele ainda tem a devolver. Quando a
+// loja confirma o recebimento, o valor para de interferir.
+export const saldoMotoboy = (b: Banco, motoboyId: string): number =>
+  Math.round((saldoBrutoMotoboy(b, motoboyId) - totalADevolverMotoboy(b, motoboyId)) * 100) / 100;
+
+// Nasce na conclusão da entrega quando houve valor recebido pelo
+// motoboy: dinheiro (devolver o dinheiro) ou maquininha (entregar a
+// notinha/comprovante). Valor: o recebido informado na confirmação ou,
+// na falta, o valor a cobrar que veio do iFood/manual — nunca inventado:
+// sem nenhum dos dois, não nasce registro.
+function registrarSaldoADevolver(b: Banco, p: Pedido, motoboyId: string): void {
+  if (p.pagamento !== "dinheiro" && p.pagamento !== "maquininha") return;
+  const valor = p.valorRecebido && p.valorRecebido > 0 ? p.valorRecebido : p.valorACobrar;
+  if (!valor || valor <= 0) return;
+  b.saldosADevolver = b.saldosADevolver ?? [];
+  if (b.saldosADevolver.some((s) => s.pedidoId === p.id)) return; // idempotente
+  b.saldosADevolver.push({
+    id: novoId(),
+    motoboyId,
+    pedidoId: p.id,
+    pedidoCodigo: p.codigo,
+    valor: Math.round(valor * 100) / 100,
+    forma: p.pagamento,
+    status: "pendente",
+    criadoEm: agora(),
+  });
+}
+
+export const PRAZO_DEVOLUCAO_MS = 24 * 3600_000;
+export const prazoDevolucaoPedido = (p: Pedido): string | undefined =>
+  p.pagamentoRotaCancelada?.canceladoEm
+    ? new Date(Date.parse(p.pagamentoRotaCancelada.canceladoEm) + PRAZO_DEVOLUCAO_MS).toISOString()
+    : undefined;
+
+// Encerra pedido cancelado despachado como NÃO devolvido. Desconto (se
+// houver) vira lançamento negativo no extrato do motoboy, com referência
+// do pedido. Idempotente: já encerrado devolve o registro existente.
+export function encerrarNaoDevolvido(
+  b: Banco,
+  pedidoId: string,
+  opcao: "nenhum" | "parcial" | "total" | "automatico",
+  autor: string,
+  valorInformado?: number,
+) {
+  const p = buscarPedido(b, pedidoId);
+  if (p.naoDevolucao) return p;
+  if (p.status !== "devolucao_pendente" || !p.motoboyId) {
+    throw new ErroDominio("Pedido não está aguardando devolução");
+  }
+  const valorPedido = Math.round((valorInformado ?? p.valorPedido ?? 0) * 100) / 100;
+  if ((opcao === "parcial" || opcao === "total") && !(valorPedido > 0)) {
+    throw new ErroDominio(
+      "Valor do pedido desconhecido: informe o valor para descontar, ou escolha não descontar",
+    );
+  }
+  const valorDescontado =
+    opcao === "total" ? valorPedido
+    : opcao === "parcial" ? Math.round((valorPedido / 2) * 100) / 100
+    : 0;
+  p.naoDevolucao = {
+    opcao,
+    valorPedido,
+    valorDescontado,
+    decididoPor: autor,
+    decididoEm: agora(),
+    prazoEm: prazoDevolucaoPedido(p) ?? agora(),
+  };
+  if (valorDescontado > 0) {
+    const lanc = lancar(b, {
+      motoboyId: p.motoboyId,
+      tipo: "desconto_nao_devolucao",
+      valor: -valorDescontado,
+      descricao: `Pedido #${p.codigo} cancelado e não devolvido — desconto ${opcao === "total" ? "total" : "parcial (metade)"} do valor do pedido, decidido por ${autor}`,
+      pedidoCodigo: p.codigo,
+      pedidoId: p.id,
+      autor,
+    });
+    p.naoDevolucao.lancamentoId = lanc.id;
+  }
+  p.status = "nao_devolvido";
+  atualizarStatusMotoboy(b, p.motoboyId);
+  return p;
+}
+
+// Prazo de 24h do cancelamento: vencido sem devolução nem decisão da
+// loja, encerra automático SEM descontar do motoboy. Chamado no ciclo
+// do servidor e ao carregar as telas. Devolve os encerrados agora.
+export function verificarPrazosDevolucao(b: Banco, agoraMs = Date.now()) {
+  const encerrados: Pedido[] = [];
+  for (const p of b.pedidos) {
+    if (p.status !== "devolucao_pendente" || p.naoDevolucao) continue;
+    const prazo = prazoDevolucaoPedido(p);
+    if (prazo && Date.parse(prazo) <= agoraMs) {
+      encerrados.push(encerrarNaoDevolvido(b, p.id, "automatico", "sistema"));
+    }
+  }
+  return encerrados;
+}
+
+// Loja/despachante confirma que recebeu o dinheiro/notinha. Idempotente: clique
+// repetido devolve o registro já confirmado, sem duplicar efeito.
+export function confirmarRecebimentoValor(b: Banco, saldoId: string, autor: string) {
+  const saldo = (b.saldosADevolver ?? []).find((s) => s.id === saldoId);
+  if (!saldo) throw new ErroDominio("Valor a devolver não encontrado");
+  if (saldo.status === "devolvido") return saldo;
+  saldo.status = "devolvido";
+  saldo.confirmadoPor = autor;
+  saldo.confirmadoEm = agora();
+  return saldo;
+}
 
 // Diária editável por motoboy: muda o valor configurado daqui em diante.
 // Lançamentos já feitos NÃO mudam (extrato imutável); o próximo lançamento
@@ -50,8 +170,11 @@ export function alterarDiariaMotoboy(b: Banco, motoboyId: string, valor: number,
   return m;
 }
 
-// Ativar na escala do dia lança a diária uma única vez por dia.
+// Ativar na escala do dia: só escala/status. A diária NÃO entra aqui —
+// ela é contabilizada por turno, após a conclusão da primeira rota
+// recebida dentro do horário do turno (ver contabilizarDiariaTurno).
 export function definirAtivoHoje(b: Banco, motoboyId: string, ativo: boolean, autor: string) {
+  void autor;
   const m = b.motoboys.find((x) => x.id === motoboyId);
   if (!m) throw new ErroDominio("Motoboy não encontrado");
   if (ativo && m.desativado) throw new ErroDominio("Motoboy desativado pelo administrador");
@@ -62,14 +185,160 @@ export function definirAtivoHoje(b: Banco, motoboyId: string, ativo: boolean, au
     (p) => p.motoboyId === motoboyId && p.status === "devolucao_pendente",
   );
   m.status = !ativo ? "offline" : emRota ? "em_rota" : devolucao ? "retornando" : "na_loja";
-  if (ativo) {
-    const chave = `${motoboyId}:${hoje()}`;
-    if (!b.diariasLancadas.includes(chave)) {
-      b.diariasLancadas.push(chave);
-      lancar(b, { motoboyId, tipo: "diaria", valor: m.diaria, descricao: `Diária ${hoje()}`, autor });
+  return m;
+}
+
+// ------------------------------------------------------- turnos e diária
+// Desenho (decisão registrada): a loja configura os turnos com que
+// trabalha (manhã/tarde/noite: ativo, início, fim e, opcionalmente, o
+// valor da diária do turno; sem valor próprio vale a diária individual
+// do motoboy). A diária entra no faturamento logo após a CONCLUSÃO da
+// primeira rota RECEBIDA dentro do horário do turno — "recebida" é o
+// momento do despacho/atribuição ao motoboy. Dentro do mesmo turno não
+// contabiliza de novo; virou o turno, a próxima diária só vem com a
+// primeira rota concluída que tenha sido recebida já dentro do novo
+// turno (rota recebida antes do início e concluída depois não gera).
+// Turno pode cruzar a meia-noite; a instância é identificada pela data
+// de início (fuso America/Sao_Paulo). Idempotente por
+// motoboy+turno+data, inclusive em reprocessamento/reconciliação.
+export const TURNOS_PADRAO: TurnoConfig[] = [
+  { id: "manha", nome: "Manhã", ativo: true, inicio: "06:00", fim: "12:00" },
+  { id: "tarde", nome: "Tarde", ativo: true, inicio: "12:00", fim: "18:00" },
+  { id: "noite", nome: "Noite", ativo: true, inicio: "18:00", fim: "23:59" },
+];
+
+export const turnosDaLoja = (b: Banco): TurnoConfig[] =>
+  b.loja.turnos && b.loja.turnos.length ? b.loja.turnos : TURNOS_PADRAO;
+
+const HORA_RE = /^([01]\d|2[0-3]):([0-5]\d)$/;
+const minutosDoDia = (hhmm: string): number => {
+  const m = HORA_RE.exec(hhmm ?? "");
+  return m ? Number(m[1]) * 60 + Number(m[2]) : NaN;
+};
+
+export function atualizarTurnosLoja(b: Banco, turnos: unknown): TurnoConfig[] {
+  if (!Array.isArray(turnos) || turnos.length !== 3) {
+    throw new ErroDominio("Informe os três turnos (manhã, tarde e noite)");
+  }
+  const nomes: Record<TurnoId, string> = { manha: "Manhã", tarde: "Tarde", noite: "Noite" };
+  const vistos = new Set<string>();
+  const limpos: TurnoConfig[] = turnos.map((bruto) => {
+    const t = (bruto ?? {}) as Record<string, unknown>;
+    const id = String(t.id ?? "") as TurnoId;
+    if (!["manha", "tarde", "noite"].includes(id) || vistos.has(id)) {
+      throw new ErroDominio("Turnos inválidos: manhã, tarde e noite, uma vez cada");
+    }
+    vistos.add(id);
+    const inicio = String(t.inicio ?? "");
+    const fim = String(t.fim ?? "");
+    if (!HORA_RE.test(inicio) || !HORA_RE.test(fim)) {
+      throw new ErroDominio(`Turno ${nomes[id]}: horários no formato HH:MM`);
+    }
+    if (inicio === fim) {
+      throw new ErroDominio(`Turno ${nomes[id]}: início e fim não podem ser iguais`);
+    }
+    let valorDiaria: number | undefined;
+    if (t.valorDiaria !== undefined && t.valorDiaria !== null && t.valorDiaria !== "") {
+      valorDiaria = Number(t.valorDiaria);
+      if (!Number.isFinite(valorDiaria) || valorDiaria < 0 || valorDiaria > 100_000) {
+        throw new ErroDominio(`Turno ${nomes[id]}: diária do turno inválida`);
+      }
+      valorDiaria = Math.round(valorDiaria * 100) / 100;
+    }
+    return { id, nome: nomes[id], ativo: t.ativo === true, inicio, fim, valorDiaria };
+  });
+  // Ordem fixa manhã/tarde/noite na tela e no banco.
+  limpos.sort((a, c) => ["manha", "tarde", "noite"].indexOf(a.id) - ["manha", "tarde", "noite"].indexOf(c.id));
+  b.loja.turnos = limpos;
+  return limpos;
+}
+
+// Partes civis (data + minutos do dia) de um instante no fuso da loja.
+function partesLocais(iso: string): { data: string; minutos: number } | null {
+  const ms = Date.parse(iso);
+  if (!Number.isFinite(ms)) return null;
+  const partes = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "America/Sao_Paulo",
+    year: "numeric", month: "2-digit", day: "2-digit",
+    hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+  }).formatToParts(new Date(ms));
+  const v = (tipo: string) => partes.find((x) => x.type === tipo)?.value ?? "";
+  return {
+    data: `${v("year")}-${v("month")}-${v("day")}`,
+    minutos: Number(v("hour")) * 60 + Number(v("minute")),
+  };
+}
+
+const somarDias = (data: string, dias: number): string => {
+  const [a, m, d] = data.split("-").map(Number);
+  const dt = new Date(Date.UTC(a, m - 1, d + dias));
+  return dt.toISOString().slice(0, 10);
+};
+
+// Em qual instância de turno cai um instante (o despacho/recebimento da
+// rota)? Considera turno que cruza a meia-noite: 01:00 pode pertencer ao
+// turno da noite que começou ontem às 18:00. Se turnos ativos se
+// sobrepuserem, vale o de início mais recente (o último que começou).
+export function turnoDoInstante(
+  b: Banco,
+  iso: string,
+): { turno: TurnoConfig; dataInicio: string } | null {
+  const local = partesLocais(iso);
+  if (!local) return null;
+  let melhor: { turno: TurnoConfig; dataInicio: string; inicioAbs: number } | null = null;
+  for (const turno of turnosDaLoja(b)) {
+    if (!turno.ativo) continue;
+    const ini = minutosDoDia(turno.inicio);
+    const fim = minutosDoDia(turno.fim);
+    if (!Number.isFinite(ini) || !Number.isFinite(fim) || ini === fim) continue;
+    const duracao = (fim - ini + 1440) % 1440;
+    for (const desloc of [0, -1]) {
+      const dataInicio = somarDias(local.data, desloc);
+      const inicioAbs = desloc * 1440 + ini;
+      const instanteAbs = local.minutos;
+      if (instanteAbs >= inicioAbs && instanteAbs < inicioAbs + duracao) {
+        if (!melhor || inicioAbs > melhor.inicioAbs) {
+          melhor = { turno, dataInicio, inicioAbs };
+        }
+      }
     }
   }
-  return m;
+  return melhor ? { turno: melhor.turno, dataInicio: melhor.dataInicio } : null;
+}
+
+// Contabiliza a diária do turno ao concluir uma rota despachada, se for
+// a primeira rota concluída recebida dentro daquele turno. Chamada em
+// toda conclusão de rota (código aceito, conclusão confirmada pelo
+// iFood, encerramento manual de pedido preso). Sem turno ativo no
+// horário do recebimento = sem diária (a loja não trabalha nesse turno).
+export function contabilizarDiariaTurno(b: Banco, pedido: Pedido): Lancamento | null {
+  if (!pedido.motoboyId || !pedido.despachadoEm) return null;
+  const instancia = turnoDoInstante(b, pedido.despachadoEm);
+  if (!instancia) return null;
+  const { turno, dataInicio } = instancia;
+  const chave = `${pedido.motoboyId}:${turno.id}:${dataInicio}`;
+  if (b.diariasLancadas.includes(chave)) return null;
+  // Regra anterior (diária por dia) já lançou neste dia: não duplicar na
+  // virada de regra.
+  if (b.diariasLancadas.includes(`${pedido.motoboyId}:${dataInicio}`)) {
+    b.diariasLancadas.push(chave);
+    return null;
+  }
+  const m = b.motoboys.find((x) => x.id === pedido.motoboyId);
+  if (!m) return null;
+  b.diariasLancadas.push(chave);
+  const valor = turno.valorDiaria ?? m.diaria;
+  return lancar(b, {
+    motoboyId: pedido.motoboyId,
+    tipo: "diaria",
+    valor,
+    descricao: `Diária turno ${turno.nome.toLowerCase()} ${dataInicio} (primeira rota concluída: pedido ${pedido.codigo})`,
+    pedidoCodigo: pedido.codigo,
+    pedidoId: pedido.id,
+    turnoId: turno.id,
+    turnoData: dataInicio,
+    autor: "sistema",
+  });
 }
 
 export interface NovoPedido {
@@ -84,18 +353,19 @@ export interface NovoPedido {
   lng: number;
   pagamento: Pedido["pagamento"];
   trocoPara?: number;
+  valorACobrar?: number;
   valorPedido: number;
   temBebida?: boolean;
   observacaoCliente?: string;
   // Pedido vindo do iFood entra aguardando a confirmação que a loja já faz
-  // no Gestor/PDV; lançamento manual/simulador já nasce confirmado.
+  // no Gestor/PDV; lançamento manual já nasce confirmado.
   status?: Pedido["status"];
   codigoClienteEsperado?: string; // só pedido manual/local
   criadoEm?: string;
   itensIfood?: ItemPedidoIfood[];
 }
 
-// Lançamento manual (modo manual) ou vindo do simulador/API do iFood.
+// Lançamento manual ou vindo da API do iFood.
 export function criarPedido(b: Banco, dados: NovoPedido): Pedido {
   const sugestao = sugereBebida(dados.itensResumo);
   const pedido: Pedido = {
@@ -111,6 +381,7 @@ export function criarPedido(b: Banco, dados: NovoPedido): Pedido {
     lng: dados.lng,
     pagamento: dados.pagamento,
     trocoPara: dados.trocoPara,
+    valorACobrar: dados.valorACobrar,
     valorPedido: dados.valorPedido,
     temBebida: dados.temBebida ?? sugestao,
     bebidaSugerida: sugestao,
@@ -322,6 +593,8 @@ export function concluirEntregaLocal(
     pedidoCodigo: p.codigo,
     autor: "sistema",
   });
+  contabilizarDiariaTurno(b, p);
+  registrarSaldoADevolver(b, p, motoboyId);
   atualizarStatusMotoboy(b, motoboyId);
   return p;
 }
@@ -359,7 +632,41 @@ function atualizarStatusMotoboy(b: Banco, motoboyId: string) {
   m.status = emRota ? "em_rota" : devolucao ? "retornando" : m.ativoHoje ? "na_loja" : "offline";
 }
 
-// Cancelamento (evento do iFood ou manual no protótipo).
+// Retornar pedido despachado dentro do app (troca de motoboy alocado
+// errado): desfaz SÓ o despacho local, sem comunicar nada ao iFood.
+// Volta para a fila como pronto, some da tela do motoboy anterior e não
+// gera taxa nem diária por esse despacho desfeito (diária/taxa só nascem
+// na conclusão da rota; o novo despacho define o novo "recebida em").
+// Quem pode: loja e despachante (imposto no servidor). Motoboy não.
+export function retornarPedidoDespachado(b: Banco, pedidoId: string, autor: string) {
+  const p = buscarPedido(b, pedidoId);
+  if (p.status !== "despachado" || !p.motoboyId) {
+    throw new ErroDominio("Só pedido despachado pode ser retornado para a fila");
+  }
+  const anterior = b.motoboys.find((m) => m.id === p.motoboyId);
+  p.retornosDespacho = [
+    ...(p.retornosDespacho ?? []),
+    {
+      em: agora(),
+      autor,
+      motoboyAnteriorId: p.motoboyId,
+      motoboyAnteriorNome: anterior?.nome ?? "",
+      despachadoEmAnterior: p.despachadoEm,
+    },
+  ];
+  const motoboyAnteriorId = p.motoboyId;
+  p.status = "pronto";
+  p.motoboyId = undefined;
+  p.ordemEntrega = undefined;
+  p.valorRota = undefined;
+  p.tabelaVersao = undefined;
+  p.despachadoEm = undefined;
+  atualizarStatusMotoboy(b, motoboyAnteriorId);
+  return p;
+}
+
+// Cancelamento que chega do iFood (a loja cancela no painel do iFood;
+// o RotaCerta não solicita cancelamento).
 // Antes do despacho: só cancela, sem pagamento nem pendência.
 // Depois do despacho: devolução pendente e o pagamento da rota fica
 // PENDENTE de decisão da loja — nada entra no faturamento do motoboy
@@ -421,6 +728,7 @@ export function concluirPedidoIfood(b: Banco, pedidoId: string, em = agora()) {
       pedidoCodigo: p.codigo,
       autor: "iFood",
     });
+    contabilizarDiariaTurno(b, p);
     atualizarStatusMotoboy(b, p.motoboyId);
   } else if (anterior !== "entregue") {
     p.status = "entregue";
@@ -453,6 +761,7 @@ export function encerrarPedidoPreso(b: Banco, pedidoId: string, autor: string, e
         pedidoCodigo: p.codigo,
         autor,
       });
+    contabilizarDiariaTurno(b, p);
     atualizarStatusMotoboy(b, p.motoboyId);
   }
   return p;

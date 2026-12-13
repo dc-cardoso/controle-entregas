@@ -196,18 +196,6 @@
   .aviso-cancelamento-ifood{border:1.5px dashed var(--sinal);background:var(--sinal-fundo);
     color:var(--sinal-texto);border-radius:12px;padding:10px 12px;margin:10px 0;font-weight:700}
   .aviso-cancelamento-ifood.recusado{border-color:var(--alerta);background:var(--alerta-fundo);color:var(--alerta)}
-  .motivos-cancelamento{display:grid;gap:8px;margin:12px 0;text-align:left}
-  .motivo-cancelamento{display:flex;align-items:center;gap:10px;border:1.5px solid var(--linha);
-    border-radius:12px;padding:11px 12px;cursor:pointer;background:var(--cartao)}
-  .motivo-cancelamento input{width:20px;height:20px;accent-color:var(--alerta);margin:0;flex:none}
-  .motivo-cancelamento:has(input:checked){border-color:var(--alerta);background:var(--alerta-fundo)}
-  .itens-cancelamento{display:grid;gap:8px;margin:12px 0;text-align:left}
-  .itens-cancelamento .titulo-itens{font-weight:850}
-  .itens-cancelamento .explica-itens{color:var(--suave);font-size:13px}
-  .item-cancelamento{display:flex;align-items:center;gap:10px;border:1.5px solid var(--linha);
-    border-radius:12px;padding:11px 12px;cursor:pointer;background:var(--cartao)}
-  .item-cancelamento input{width:20px;height:20px;accent-color:var(--alerta);margin:0;flex:none}
-  .item-cancelamento:has(input:checked){border-color:var(--alerta);background:var(--alerta-fundo)}
   .status.pronto{background:var(--sinal-fundo);color:var(--sinal-texto)}
   .status.despachado{background:var(--maquininha-fundo);color:var(--maquininha)}
   .status.devolucao{background:var(--alerta);color:#fff}
@@ -363,6 +351,36 @@
     #lojaInfo{order:3;width:100%;text-align:center}
   }
 
+  /* ---- chat flutuante (todas as telas) ---- */
+  #chatFab{position:fixed;right:18px;bottom:calc(18px + env(safe-area-inset-bottom,0px));z-index:55;
+    width:60px;height:60px;border-radius:50%;border:0;background:var(--rota);color:#fff;
+    box-shadow:0 10px 26px -8px rgba(0,0,0,.45);display:none;align-items:center;justify-content:center;cursor:pointer}
+  #chatFab.visivel{display:flex}
+  #chatFab .bolinha{position:absolute;top:2px;right:2px;min-width:22px;height:22px;padding:0 6px;
+    border-radius:999px;background:#d92d20;color:#fff;font-size:12.5px;font-weight:850;
+    display:none;align-items:center;justify-content:center;border:2.5px solid var(--papel)}
+  #chatFab .bolinha.visivel{display:flex}
+  #chatPainel{position:fixed;right:14px;bottom:calc(88px + env(safe-area-inset-bottom,0px));z-index:56;
+    width:min(380px,calc(100vw - 28px));max-height:min(560px,calc(100dvh - 120px));display:none;
+    flex-direction:column;background:var(--cartao);border:1px solid var(--linha);border-radius:20px;
+    box-shadow:var(--sombra);overflow:hidden}
+  #chatPainel.aberto{display:flex}
+  #chatPainel .cab-chat{display:flex;align-items:center;gap:10px;padding:14px 16px;
+    background:var(--tinta);color:#eef6f2}
+  #chatPainel .cab-chat b{flex:1;font-size:16px}
+  #chatPainel .cab-chat button{background:rgba(255,255,255,.12);color:#eef6f2;border:0;
+    border-radius:999px;padding:7px 13px;font-weight:750;cursor:pointer}
+  #chatContatos{overflow:auto;padding:8px}
+  .contato-chat{display:flex;align-items:center;gap:11px;width:100%;text-align:left;background:none;
+    border:0;border-radius:14px;padding:11px 10px;cursor:pointer;color:var(--texto);font:inherit}
+  .contato-chat:hover{background:var(--rota-claro)}
+  .contato-chat .nome{flex:1;font-weight:750}
+  .contato-chat .bolinha{min-width:22px;height:22px;padding:0 6px;border-radius:999px;
+    background:#d92d20;color:#fff;font-size:12.5px;font-weight:850;display:flex;
+    align-items:center;justify-content:center}
+  #chatConversa{display:none;flex-direction:column;min-height:0}
+  #chatConversa.aberta{display:flex}
+  #chatConversa .chat-form{padding:10px;border-top:1px solid var(--linha)}
   /* ---- abas do painel ---- */
   nav.abas{display:flex;gap:8px;overflow-x:auto;padding:4px 2px 12px;scrollbar-width:none}
   nav.abas::-webkit-scrollbar{display:none}
@@ -442,7 +460,7 @@
     </svg>
     <div>
       <div class="nome">Rota<em>Certa</em></div>
-      <div class="sub">PAINEL DA LOJA</div>
+      <div class="sub" id="subTopo">PAINEL DA LOJA</div>
     </div>
   </div>
   <span id="lojaInfo">carregando…</span>
@@ -467,7 +485,6 @@
     <div class="sub" style="color:var(--suave)">ENTREGAS PRÓPRIAS SOB CONTROLE</div></div>
   </div>
   <h2>Entrar no painel</h2>
-  <p class="muted">Demonstração: admin@loja.demo / admin123<br>despacho@loja.demo / despacho123</p>
   <input id="loginUsuario" placeholder="login" autocomplete="username" aria-label="Login">
   <input id="loginSenha" type="password" placeholder="senha" autocomplete="current-password"
     onkeydown="if(event.key==='Enter')entrar()" aria-label="Senha">
@@ -508,28 +525,31 @@
     <div class="kpi"><div class="num" id="kpiFila">–</div><div class="rot">Pedidos na fila</div></div>
     <div class="kpi"><div class="num" id="kpiRota">–</div><div class="rot">Em rota agora</div></div>
     <div class="kpi"><div class="num" id="kpiMotoboys">–</div><div class="rot">Motoboys ativos hoje</div></div>
-    <div class="kpi destaque"><div class="num" id="kpiSaldo">–</div><div class="rot">A pagar aos motoboys</div></div>
+    <div class="kpi destaque" id="kpiSaldoCaixa"><div class="num" id="kpiSaldo">–</div><div class="rot">A pagar aos motoboys</div></div>
   </div>
 
   <nav class="abas" role="tablist" aria-label="Seções do painel">
     <button role="tab" data-aba-btn="pedidos" class="ativa" onclick="trocarAba('pedidos')">
       <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M4 6h16M4 12h16M4 18h10"/></svg>
       Pedidos <span class="badge" id="badgePedidos" hidden>0</span></button>
+    <button role="tab" data-aba-btn="despachados" onclick="trocarAba('despachados')">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="5.5" cy="17.5" r="3.5"/><circle cx="18.5" cy="17.5" r="3.5"/><path d="M5.5 17.5 9 9h4l2.5 5M13 9l1.5-3H17"/></svg>
+      Despachados <span class="badge" id="badgeDespachados" hidden>0</span></button>
     <button role="tab" data-aba-btn="motoboys" onclick="trocarAba('motoboys')">
       <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="5.5" cy="17.5" r="3.5"/><circle cx="18.5" cy="17.5" r="3.5"/><path d="M5.5 17.5 9 9h4l2.5 5M13 9l1.5-3H17"/></svg>
       Motoboys</button>
-    <button role="tab" data-aba-btn="mapa" onclick="trocarAba('mapa')">
+    <button role="tab" data-aba-btn="mapa" data-admin-only="1" onclick="trocarAba('mapa')">
       <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21s7-6.1 7-11a7 7 0 1 0-14 0c0 4.9 7 11 7 11Z"/><circle cx="12" cy="10" r="2.8"/></svg>
       Mapa e valores</button>
-    <button role="tab" data-aba-btn="config" onclick="trocarAba('config')">
+    <button role="tab" data-aba-btn="config" data-admin-only="1" onclick="trocarAba('config')">
       <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06A1.7 1.7 0 0 0 15 19.4a1.7 1.7 0 0 0-1 1.55V21a2 2 0 1 1-4 0v-.09A1.7 1.7 0 0 0 9 19.4a1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.7 1.7 0 0 0 4.6 15a1.7 1.7 0 0 0-1.55-1H3a2 2 0 1 1 0-4h.09A1.7 1.7 0 0 0 4.6 9a1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.7 1.7 0 0 0 9 4.6a1.7 1.7 0 0 0 1-1.55V3a2 2 0 1 1 4 0v.09c.24.72.86 1.25 1.51 1.51.58.22 1.25.1 1.87-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.7 1.7 0 0 0 19.4 9c.24.65.8 1.13 1.51 1H21a2 2 0 1 1 0 4h-.09c-.72.24-1.25.86-1.51 1Z"/></svg>
       Configurações</button>
-    <button role="tab" data-aba-btn="faturamento" onclick="trocarAba('faturamento')">
+    <button role="tab" data-aba-btn="valores" onclick="trocarAba('valores')">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><rect x="2.5" y="6" width="19" height="12" rx="2.5"/><circle cx="12" cy="12" r="2.6"/></svg>
+      Valores a receber <span class="badge" id="badgeValores" hidden>0</span></button>
+    <button role="tab" data-aba-btn="faturamento" data-admin-only="1" onclick="trocarAba('faturamento')">
       <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><rect x="3" y="6" width="18" height="13" rx="2.5"/><path d="M3 10h18"/></svg>
       Faturamento</button>
-    <button role="tab" data-aba-btn="chat" onclick="trocarAba('chat')">
-      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a8 8 0 0 1-8 8H4l2.3-2.9A8 8 0 1 1 21 12Z"/></svg>
-      Chat</button>
   </nav>
 
   <section class="bloco ativa" data-aba="pedidos">
@@ -575,11 +595,18 @@
     </div>
   </section>
 
+  <section class="bloco" data-aba="despachados">
+    <h2>Pedidos despachados</h2>
+    <p class="desc">Pedidos em rota e com qual motoboy cada um está. Pedido cancelado já despachado fica aqui até o motoboy devolver na loja com o código de devolução.</p>
+    <div id="pedidosDespachados"></div>
+  </section>
+
   <section class="bloco" data-aba="motoboys">
     <h2>Motoboys e escala do dia</h2>
-    <p class="desc">Quem está ativo hoje recebe despacho. A diária entra no faturamento uma vez por dia.</p>
+    <p class="desc">Quem está ativo hoje recebe despacho. A diária é por turno: entra no faturamento após a conclusão da primeira rota recebida dentro do horário do turno.</p>
     <div id="motoboys"></div>
     <div id="usuariosAdmin"></div>
+    <div id="cadastroAdmin">
     <h3>Cadastrar motoboy</h3>
     <div class="linha-form">
       <input id="mbNome" placeholder="nome completo" style="flex:1" aria-label="Nome completo">
@@ -617,6 +644,7 @@
       <button class="btn" onclick="cadastrarUsuario()">Cadastrar</button>
       <p class="dica-campo">Senha temporária: 10 a 128 caracteres, com letras e números. A pessoa troca pela senha dela no primeiro login.</p>
     </div>
+    </div>
   </section>
 
   <section class="bloco" data-aba="mapa">
@@ -638,14 +666,11 @@
       <button class="sec" onclick="adicionarRegiao()">+ Região</button>
       <button class="btn" onclick="salvarTabela()">Salvar nova versão</button>
     </div>
-    <hr class="sep">
-    <button class="perigo" onclick="reiniciar()">Limpar e recomeçar demonstração</button>
   </section>
 
   <section class="bloco" data-aba="config">
     <h2>Configurações da loja</h2>
-    <p class="desc">Dados da loja e ligação com o iFood. Só o administrador altera;
-      o despachante só consulta o status.</p>
+    <p class="desc">Dados da loja, turnos e ligação com o iFood. Só o administrador acessa.</p>
     <h3>Dados da loja</h3>
     <div class="linha-form">
       <input id="cfgNomeLoja" placeholder="nome da loja" style="flex:1"
@@ -671,6 +696,18 @@
         <button type="button" class="btn" id="btnSalvarLocalizacao"
           onclick="salvarLocalizacaoLoja()">Salvar localização</button>
       </div>
+    </div>
+    <hr class="sep">
+    <h3>Turnos de trabalho e diária</h3>
+    <p class="desc">Marque os turnos com que a loja trabalha e os horários de cada um
+      (o turno da noite pode passar da meia-noite, ex.: 18:00 às 02:00).
+      A diária de cada turno entra no faturamento do motoboy logo após a
+      conclusão da primeira rota <b>recebida</b> (despachada) dentro do horário
+      do turno — uma vez por turno. Valor da diária do turno é opcional:
+      em branco, vale a diária individual de cada motoboy.</p>
+    <div id="editorTurnos"></div>
+    <div class="acoes-local" style="margin-top:10px">
+      <button type="button" class="btn cfg-admin" onclick="salvarTurnos()">Salvar turnos</button>
     </div>
     <hr class="sep">
     <h3>Integração iFood</h3>
@@ -774,6 +811,15 @@
       <b>Nunca mande client_secret por chat, print ou e-mail.</b></p>
   </section>
 
+  <section class="bloco" data-aba="valores">
+    <h2>Valores a receber dos motoboys</h2>
+    <p class="desc">Dinheiro e notinhas da maquininha recebidos nas entregas. Selecione o motoboy e toque no valor quando ele entregar o dinheiro ou o comprovante — enquanto não confirmar, o valor desconta do saldo a receber dele.</p>
+    <div class="linha-form">
+      <select id="valoresMotoboy" style="flex:1" aria-label="Motoboy dos valores a receber" onchange="motoboyValoresSel=this.value;renderValoresReceber()"></select>
+    </div>
+    <div id="valoresReceber"></div>
+  </section>
+
   <section class="bloco" data-aba="faturamento">
     <h2>Faturamento</h2>
     <p class="desc">Diária + taxas de cada motoboy, com extrato completo. Pagamento e vale só valem depois que ele confirma no app.</p>
@@ -788,17 +834,28 @@
     <p class="muted">O motoboy confirma o recebimento (ou aceita o vale) no aplicativo dele.</p>
   </section>
 
-  <section class="bloco" data-aba="chat">
-    <h2>Chat com o motoboy</h2>
-    <select id="chatMotoboy" onchange="render()" style="width:100%" aria-label="Motoboy da conversa"></select>
+</main>
+<button id="chatFab" onclick="alternarChatFlutuante()" aria-label="Abrir chat com os motoboys">
+  <svg width="27" height="27" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a8 8 0 0 1-8 8H4l2.3-2.9A8 8 0 1 1 21 12Z"/></svg>
+  <span class="bolinha" id="chatFabBolinha">0</span>
+</button>
+<div id="chatPainel" role="dialog" aria-label="Chat com os motoboys">
+  <div class="cab-chat">
+    <button id="chatVoltar" onclick="voltarContatosChat()" style="display:none">‹ Contatos</button>
+    <b id="chatTitulo">Chat — motoboys ativos</b>
+    <button onclick="fecharChatFlutuante()" aria-label="Fechar chat">Fechar</button>
+  </div>
+  <div id="chatContatos"></div>
+  <div id="chatConversa">
     <div id="chat"></div>
     <div class="chat-form">
       <input id="chatTexto" placeholder="mensagem para o motoboy"
         onkeydown="if(event.key==='Enter')enviarChat()" aria-label="Mensagem para o motoboy">
       <button class="btn" onclick="enviarChat()">Enviar</button>
     </div>
-  </section>
-</main>
+  </div>
+</div>
+
 <div id="trocaSenhaObrigatoria" style="display:none;position:fixed;inset:0;background:rgba(14,27,24,.72);z-index:60;padding:20px;overflow:auto">
   <div style="max-width:400px;margin:9vh auto;background:var(--cartao);padding:30px 28px;border-radius:20px;box-shadow:var(--sombra);border:1px solid var(--linha)">
     <h2 style="margin:0 0 4px">Troque sua senha</h2>
@@ -825,17 +882,6 @@
     <button class="primario" style="width:100%;padding:13px;font-size:16px;margin-top:12px" onclick="confirmarResetSenha()">Resetar senha</button>
     <p id="resetSenhaErro" style="color:var(--alerta);font-weight:600;min-height:1.2em"></p>
     <button class="sec" style="width:100%" onclick="fecharResetSenha()">Cancelar</button>
-  </div>
-</div>
-<div id="cancelarPedido" style="display:none;position:fixed;inset:0;background:rgba(14,27,24,.72);z-index:60;padding:20px;overflow:auto">
-  <div style="max-width:440px;margin:7vh auto;background:var(--cartao);padding:26px 24px;border-radius:20px;box-shadow:var(--sombra);border:1px solid var(--linha)">
-    <h2 style="margin:0 0 4px" id="cancelarPedidoTitulo">Cancelar pedido</h2>
-    <p class="muted" id="cancelarPedidoTexto">Escolha o motivo do cancelamento.</p>
-    <div class="motivos-cancelamento" id="motivosCancelamento" role="radiogroup" aria-label="Motivo do cancelamento"></div>
-    <div class="itens-cancelamento" id="itensCancelamento" style="display:none"></div>
-    <p id="cancelarPedidoErro" style="color:var(--alerta);font-weight:650;min-height:1.2em" role="alert"></p>
-    <button class="perigo" id="btnConfirmarCancelamento" style="width:100%;padding:13px;font-size:16px" onclick="confirmarCancelamentoPedido()">Solicitar cancelamento</button>
-    <button class="sec" style="width:100%;margin-top:8px" onclick="fecharCancelamentoPedido()">Voltar</button>
   </div>
 </div>
 <div id="toast" role="status"></div>
@@ -1328,10 +1374,66 @@ function blocoCancelamentoIfood(p){
     ${c.motivo?`<br><span>Motivo: ${esc(c.motivo)}</span>`:''}
   </div>`;
 }
-function botaoCancelarPedido(p, rotulo){
-  if(['solicitado','aguardando_cliente'].includes(p.cancelamentoIfood?.status))
-    return `<button class="perigo mini" disabled title="Cancelamento já em andamento no iFood">Cancelamento em andamento</button>`;
-  return `<button class="perigo mini" onclick="abrirCancelamentoPedido('${p.id}')">${rotulo}</button>`;
+function nomeMotoboy(id){
+  const m = (estado?.motoboys || []).find(x=>x.id===id);
+  return m ? m.nome : 'motoboy';
+}
+function cardPedido(p, ehAdmin){
+  const naFila = ['aguardando_confirmacao','confirmado','pronto'].includes(p.status);
+  const selecionavel = ['confirmado','pronto'].includes(p.status);
+  const horaDespacho = p.despachadoEm
+    ? new Date(p.despachadoEm).toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'}) : '';
+  return `
+    <article class="pedido ${['devolucao_pendente','devolvido'].includes(p.status)?'cancelado':''} ${selecionavel?'selecionavel':''} ${selecionados.has(p.id)?'selecionado':''}"
+      data-pedido-card="${p.id}" ${selecionavel?`onclick="cliqueCardPedido(event,'${p.id}')"` : ''}>
+      <div class="cab">
+        ${selecionavel?`<label class="seletor-pedido" title="Selecionar para despacho">
+          <input type="checkbox" class="selPedido" value="${p.id}" ${selecionados.has(p.id)?'checked':''} onchange="alternarSelecao('${p.id}',this.checked)" aria-label="Selecionar pedido ${esc(p.codigo)} para despacho">
+          <span class="circulo-selecao" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="m4.5 12.5 5 5 10-11"/></svg></span>
+        </label>`:''}
+        <span class="codigo">#${esc(p.codigo)}</span>
+        <span class="cliente">${esc(p.cliente)}</span>
+        <span class="selo-selecionado">Selecionado</span>
+        <span class="status ${['devolucao_pendente','devolvido'].includes(p.status)?'devolucao':p.status}">${p.status==='devolvido'?'Devolvido — decidir pagamento':p.status==='devolucao_pendente'?'Cancelado — retornar à loja':STATUS[p.status]||esc(p.status)}</span>
+      </div>
+      ${!naFila && p.motoboyId?`<div class="faixas"><span class="faixa" style="background:var(--rota-claro);color:var(--rota-escuro)">
+        <span class="avatar" style="width:22px;height:22px;font-size:10px">${esc(iniciais(nomeMotoboy(p.motoboyId)))}</span>
+        Com <b>${esc(nomeMotoboy(p.motoboyId))}</b>${horaDespacho?` · despachado às ${horaDespacho}`:''}</span></div>`:''}
+      <div class="faixas">${faixaPagamento(p)}${p.temBebida?faixaBebida:''}</div>
+      <div class="detalhes">${esc(p.itensResumo)}<br>${esc(p.endereco)} · ${esc(p.bairro)}<br>
+        Pedido <b>${brl(p.valorPedido)}</b>${p.valorRota?` · rota <b>${brl(p.valorRota)}</b>`:''}</div>
+      ${p.observacaoCliente?`<div class="obs"><b>Obs. do cliente:</b> ${esc(p.observacaoCliente)}</div>`:''}
+      ${p.status==='devolucao_pendente'?`
+        <div class="rodape"><span class="aviso-cancelado">${ICO.alerta} Cancelado já despachado — o motoboy precisa retornar com o pedido para devolver na loja.</span></div>
+        <div class="rodape">${p.codigoDevolucao
+          ? `<span>Código de devolução (informe ao motoboy):</span> <span class="cod-devolucao">${esc(p.codigoDevolucao)}</span>`
+          : `<button class="btn" onclick="acaoPedido('${p.id}','gerar-codigo-devolucao')">Gerar código de devolução</button>`}</div>
+        ${prazoDevolucaoTexto(p)}
+        ${ehAdmin?`<div class="rodape"><button class="sec mini" onclick="pedidoNaoDevolvido('${p.id}',${escJs(p.codigo)},${p.valorPedido||0})">Pedido não devolvido</button></div>`:''}`:''}
+      ${p.status==='devolvido'?`
+        <div class="rodape"><span class="aviso-cancelado">${ICO.alerta} Cancelado e já devolvido na loja.</span></div>`:''}
+      ${blocoCancelamentoIfood(p)}
+      ${ehAdmin ? blocoDecisaoCancelamento(p) : ''}
+      ${ehAdmin && p.localizacaoErrada?.status==='pendente'?`
+        <div class="obs"><b>Localização errada relatada pelo motoboy.</b> Aprovar a correção pode gerar ajuste no faturamento.</div>
+        <div class="rodape">
+          <button class="btn mini" onclick="aprovarLoc('${p.id}',true)">Aprovar correção</button>
+          <button class="sec mini" onclick="aprovarLoc('${p.id}',false)">Recusar</button>
+        </div>`:''}
+      ${naFila?`
+        ${p.status==='aguardando_confirmacao'?`<div class="obs">Confirme este pedido do jeito que a loja já faz no iFood (Gestor/PDV). Assim que confirmar, ele libera para despacho aqui. Para cancelar, use o painel do iFood.</div>`:''}
+        <div class="rodape">
+          <input type="text" id="obs-${p.id}" placeholder="observação do logista" value="${esc(p.observacaoLoja||'')}" aria-label="Observação do logista">
+          <label class="check-bebida"><input type="checkbox" id="beb-${p.id}" ${p.temBebida?'checked':''}> bebida</label>
+          <button class="sec mini" onclick="editarPedido('${p.id}')">Salvar</button>
+          ${p.status==='confirmado'?`<button class="btn mini" onclick="acaoPedido('${p.id}','pronto')">Marcar pronto</button>`:''}
+        </div>`
+      : `<div class="obs"><b>Obs. da loja:</b> ${esc(p.observacaoLoja||'—')} <span class="muted">(travada após o despacho)</span></div>
+        ${p.status==='despachado'?`<div class="rodape">
+          <button class="sec mini" onclick="retornarPedido('${p.id}',${escJs(p.codigo)})">Retornar para a fila (trocar motoboy)</button>
+          ${ehAdmin?`<button class="sec mini" onclick="encerrarPedidoPreso('${p.id}',${escJs(p.codigo)})">Remover da fila (pedido preso)</button>`:''}
+        </div>`:''}`}
+    </article>`;
 }
 function render(){
   if(!estado) return;
@@ -1341,29 +1443,48 @@ function render(){
   // Seleção só sai se o pedido deixar a fila (despachado/cancelado por outro caminho).
   const naFila = new Set(estado.pedidos.filter(p=>['confirmado','pronto'].includes(p.status)).map(p=>p.id));
   [...selecionados].forEach(id=>{ if(!naFila.has(id)) selecionados.delete(id); });
-  $('lojaInfo').innerHTML = `<b>${esc(estado.loja.nome)}</b> · ${estado.loja.aberta?'aberta':'fechada'} · iFood ${estado.ifoodLigado?'ligado':'desligado (manual/simulador)'}`;
+  const ehAdmin = estado.eu && estado.eu.perfil==='administrador';
+  $('subTopo').textContent = ehAdmin ? 'PAINEL DA LOJA' : 'DESPACHANTE';
+  $('lojaInfo').innerHTML = `<b>${esc(estado.loja.nome)}</b> · ${estado.loja.aberta?'aberta':'fechada'} · iFood ${estado.ifoodLigado?'ligado':'desligado'}`;
   $('btnLoja').textContent = estado.loja.aberta ? 'Fechar loja' : 'Abrir loja';
+  $('btnLoja').style.display = ehAdmin ? '' : 'none';
+  $('kpiSaldoCaixa').style.display = ehAdmin ? '' : 'none';
+  const btnAtualizar = $('btnAtualizarPedidos');
+  if(btnAtualizar) btnAtualizar.parentElement.style.display = ehAdmin ? '' : 'none';
+  document.querySelectorAll('[data-admin-only]').forEach(el=>{ el.style.display = ehAdmin ? '' : 'none'; });
+  document.querySelectorAll('.cfg-admin').forEach(el=>{ el.style.display = ehAdmin ? '' : 'none'; });
+  const cadastroAdmin = $('cadastroAdmin');
+  if(cadastroAdmin) cadastroAdmin.style.display = ehAdmin ? '' : 'none';
+  if(!ehAdmin && ['mapa','config','faturamento'].includes(abaAtual)) trocarAba('pedidos');
+  $('chatFab').classList.add('visivel');
+  atualizarBolinhaChat();
   const ativos = estado.motoboys.filter(m=>m.ativoHoje);
   const fila = estado.pedidos.filter(p=>['aguardando_confirmacao','confirmado','pronto'].includes(p.status));
   const emRota = estado.pedidos.filter(p=>p.status==='despachado');
-  const saldoTotal = estado.resumo?.saldoTotal ?? estado.lancamentos.reduce((s,l)=>s+l.valor,0);
+  const saldoTotal = estado.resumo?.saldoTotal ?? (estado.lancamentos||[]).reduce((s,l)=>s+l.valor,0);
   $('kpiFila').textContent = fila.length;
   const badge = $('badgePedidos');
   badge.hidden = fila.length===0; badge.textContent = fila.length;
   $('kpiRota').textContent = emRota.length;
+  const badgeDesp = $('badgeDespachados');
+  const totalDespachados = estado.pedidos.filter(p=>['despachado','devolucao_pendente'].includes(p.status)).length;
+  badgeDesp.hidden = totalDespachados===0; badgeDesp.textContent = totalDespachados;
   $('kpiMotoboys').textContent = ativos.length;
+  const pendentesValores = (estado.saldosADevolver||[]).filter(x=>x.status==='pendente').length;
+  const badgeValores = $('badgeValores');
+  if(badgeValores){ badgeValores.hidden = pendentesValores===0; badgeValores.textContent = pendentesValores; }
+  renderValoresReceber();
   $('kpiSaldo').textContent = brl(saldoTotal);
   $('motoboyDespacho').innerHTML = ativos.map(m=>`<option value="${m.id}">${esc(m.nome)} (${esc(m.status)})</option>`).join('')
     || '<option value="">nenhum motoboy ativo</option>';
   if(motoboyDespachoSel && ativos.some(m=>m.id===motoboyDespachoSel))
     $('motoboyDespacho').value = motoboyDespachoSel;
   else motoboyDespachoSel = $('motoboyDespacho').value;
-  const selFin = $('finMotoboy').value;
-  $('finMotoboy').innerHTML = estado.motoboys.map(m=>`<option value="${m.id}">${esc(m.nome)}</option>`).join('');
-  if(selFin) $('finMotoboy').value = selFin;
-  const chatSel = $('chatMotoboy').value;
-  $('chatMotoboy').innerHTML = estado.motoboys.map(m=>`<option value="${m.id}">${esc(m.nome)}</option>`).join('');
-  if(chatSel) $('chatMotoboy').value = chatSel;
+  if($('finMotoboy')){
+    const selFin = $('finMotoboy').value;
+    $('finMotoboy').innerHTML = estado.motoboys.map(m=>`<option value="${m.id}">${esc(m.nome)}</option>`).join('');
+    if(selFin) $('finMotoboy').value = selFin;
+  }
 
   // Pendências de decisão do pagamento de rotas canceladas: alerta visível
   // no topo da fila até a loja decidir (o valor não entrou no faturamento).
@@ -1373,59 +1494,23 @@ function render(){
        ${decisoesPendentes.length===1?'rota cancelada aguarda':'rotas canceladas aguardam'} sua decisão de pagamento
        (integral, metade ou nenhum) — o valor ainda não entrou no faturamento do motoboy.</div>` : '';
 
-  const ativosPedidos = estado.pedidos.filter(p=>
-    !['entregue','cancelado'].includes(p.status) &&
-    // devolvido só continua na lista se a decisão do pagamento estiver pendente
-    (p.status!=='devolvido' || p.pagamentoRotaCancelada?.status==='pendente'));
-  $('pedidos').innerHTML = ativosPedidos.map(p=>`
-    <article class="pedido ${['devolucao_pendente','devolvido'].includes(p.status)?'cancelado':''} ${['confirmado','pronto'].includes(p.status)?'selecionavel':''} ${selecionados.has(p.id)?'selecionado':''}"
-      data-pedido-card="${p.id}" ${['confirmado','pronto'].includes(p.status)?`onclick="cliqueCardPedido(event,'${p.id}')"` : ''}>
-      <div class="cab">
-        ${['confirmado','pronto'].includes(p.status)?`<label class="seletor-pedido" title="Selecionar para despacho">
-          <input type="checkbox" class="selPedido" value="${p.id}" ${selecionados.has(p.id)?'checked':''} onchange="alternarSelecao('${p.id}',this.checked)" aria-label="Selecionar pedido ${esc(p.codigo)} para despacho">
-          <span class="circulo-selecao" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="m4.5 12.5 5 5 10-11"/></svg></span>
-        </label>`:''}
-        <span class="codigo">#${esc(p.codigo)}</span>
-        <span class="cliente">${esc(p.cliente)}</span>
-        <span class="selo-selecionado">Selecionado</span>
-        <span class="status ${['devolucao_pendente','devolvido'].includes(p.status)?'devolucao':p.status}">${p.status==='devolvido'?'Devolvido — decidir pagamento':STATUS[p.status]||esc(p.status)}</span>
-      </div>
-      <div class="faixas">${faixaPagamento(p)}${p.temBebida?faixaBebida:''}</div>
-      <div class="detalhes">${esc(p.itensResumo)}<br>${esc(p.endereco)} · ${esc(p.bairro)}<br>
-        Pedido <b>${brl(p.valorPedido)}</b>${p.valorRota?` · rota <b>${brl(p.valorRota)}</b>`:''}</div>
-      ${p.observacaoCliente?`<div class="obs"><b>Obs. do cliente:</b> ${esc(p.observacaoCliente)}</div>`:''}
-      ${p.status==='devolucao_pendente'?`
-        <div class="rodape"><span class="aviso-cancelado">${ICO.alerta} Cancelado — aguardando devolução na loja.</span></div>
-        <div class="rodape">${p.codigoDevolucao
-          ? `<span>Código de devolução:</span> <span class="cod-devolucao">${esc(p.codigoDevolucao)}</span>`
-          : `<button class="btn" onclick="acaoPedido('${p.id}','gerar-codigo-devolucao')">Gerar código de devolução</button>`}</div>`:''}
-      ${p.status==='devolvido'?`
-        <div class="rodape"><span class="aviso-cancelado">${ICO.alerta} Cancelado e já devolvido na loja.</span></div>`:''}
-      ${blocoCancelamentoIfood(p)}
-      ${blocoDecisaoCancelamento(p)}
-      ${p.localizacaoErrada?.status==='pendente'?`
-        <div class="obs"><b>Localização errada relatada pelo motoboy.</b> Aprovar a correção pode gerar ajuste no faturamento.</div>
-        <div class="rodape">
-          <button class="btn mini" onclick="aprovarLoc('${p.id}',true)">Aprovar correção</button>
-          <button class="sec mini" onclick="aprovarLoc('${p.id}',false)">Recusar</button>
-        </div>`:''}
-      ${['aguardando_confirmacao','confirmado','pronto'].includes(p.status)?`
-        ${p.status==='aguardando_confirmacao'?`<div class="obs">Confirme este pedido do jeito que a loja já faz no iFood (Gestor/PDV). Assim que confirmar, ele libera para despacho aqui.</div>`:''}
-        <div class="rodape">
-          <input type="text" id="obs-${p.id}" placeholder="observação do logista" value="${esc(p.observacaoLoja||'')}" aria-label="Observação do logista">
-          <label class="check-bebida"><input type="checkbox" id="beb-${p.id}" ${p.temBebida?'checked':''}> bebida</label>
-          <button class="sec mini" onclick="editarPedido('${p.id}')">Salvar</button>
-          ${p.status==='confirmado'?`<button class="btn mini" onclick="acaoPedido('${p.id}','pronto')">Marcar pronto</button>`:''}
-          ${botaoCancelarPedido(p,'Cancelar')}
-        </div>`
-      : `<div class="obs"><b>Obs. da loja:</b> ${esc(p.observacaoLoja||'—')} <span class="muted">(travada após o despacho)</span></div>
-        ${p.status==='despachado'?`<div class="rodape">${botaoCancelarPedido(p,'Cancelar e pedir devolução')}<button class="sec mini" onclick="encerrarPedidoPreso('${p.id}','${escJs(p.codigo)}')">Remover da fila (pedido preso)</button></div>`:''}`}
-    </article>`).join('')
-    || `<div class="vazio">${ICO.rotaVazia}<b>Nenhum pedido ativo</b>
-        <p>Quando um pedido do iFood chegar, ele aparece aqui em até ~30 segundos.</p></div>`;
+  // Fila de Pedidos: só o que aguarda despacho. Despachados (em rota e
+  // devolução pendente de cancelado já despachado) ficam na aba própria,
+  // identificados com o motoboy. Cancelado sem despacho some das telas.
+  const filaPedidos = estado.pedidos.filter(p=>
+    ['aguardando_confirmacao','confirmado','pronto'].includes(p.status));
+  const despachados = estado.pedidos.filter(p=>
+    ['despachado','devolucao_pendente'].includes(p.status) ||
+    (p.status==='devolvido' && p.pagamentoRotaCancelada?.status==='pendente'));
+  $('pedidos').innerHTML = filaPedidos.map(p=>cardPedido(p, ehAdmin)).join('')
+    || `<div class="vazio">${ICO.rotaVazia}<b>Nenhum pedido na fila</b>
+        <p>Quando um pedido do iFood chegar, ele aparece aqui em até ~30 segundos. Pedidos em rota ficam na aba Despachados.</p></div>`;
+  $('pedidosDespachados').innerHTML = despachados.map(p=>cardPedido(p, ehAdmin)).join('')
+    || `<div class="vazio">${ICO.rotaVazia}<b>Nenhum pedido despachado</b>
+        <p>Despache pedidos da fila e eles aparecem aqui, com o motoboy de cada um.</p></div>`;
 
   $('motoboys').innerHTML = estado.motoboys.map(m=>{
-    const saldo = estado.resumo?.saldoPorMotoboy?.[m.id] ?? estado.lancamentos.filter(l=>l.motoboyId===m.id).reduce((s,l)=>s+l.valor,0);
+    const saldo = estado.resumo?.saldoPorMotoboy?.[m.id] ?? (estado.lancamentos||[]).filter(l=>l.motoboyId===m.id).reduce((s,l)=>s+l.valor,0);
     return `<div class="motoboy">
       <div class="cab">
         <span class="avatar">${esc(iniciais(m.nome))}</span>
@@ -1435,14 +1520,14 @@ function render(){
         ${m.desativado?'<span class="status devolucao">Acesso desativado</span>':''}
         <label class="switch"><input type="checkbox" ${m.ativoHoje?'checked':''} onchange="ativar('${m.id}',this.checked)"> ativo hoje</label>
       </div>
-      <div class="detalhes">Status <b>${esc(m.status)}</b> · fila ${m.ordemFila} · saldo <b>${brl(saldo)}</b> · CPF ${esc(m.cpf)}</div>
-      <div class="diaria-editor">
+      <div class="detalhes">Status <b>${esc(m.status)}</b> · fila ${m.ordemFila}${ehAdmin?` · saldo <b>${brl(saldo)}</b> · CPF ${esc(m.cpf)}`:''}</div>
+      ${ehAdmin?`<div class="diaria-editor">
         <label for="diaria-${m.id}">Diária R$</label>
         <input id="diaria-${m.id}" type="number" min="0" step="0.01" inputmode="decimal"
           value="${Number(m.diaria).toFixed(2)}" aria-label="Diária de ${esc(m.nome)} em reais">
         <button class="btn mini" onclick="salvarDiaria('${m.id}')">Salvar diária</button>
-        <span class="nota">Valor individual deste motoboy. A mudança vale para os próximos lançamentos — o extrato já lançado não muda.</span>
-      </div>
+        <span class="nota">Diária individual (vale quando o turno não tem valor próprio). A mudança vale para os próximos lançamentos — o extrato já lançado não muda.</span>
+      </div>`:''}
       ${estado.eu && estado.eu.perfil==='administrador' ? `<div class="rodape">
         <button class="sec mini" onclick="encerrarSessoesMotoboy('${m.id}')">Encerrar sessões</button>
         <button class="sec mini" onclick="abrirResetSenha('motoboy','${m.id}',${escJs(m.nome)})">Resetar senha</button>
@@ -1453,7 +1538,6 @@ function render(){
     </div>`;
   }).join('') || `<div class="vazio">${ICO.rotaVazia}<b>Nenhum motoboy cadastrado</b><p>Cadastre o primeiro motoboy no formulário abaixo.</p></div>`;
 
-  const ehAdmin = estado.eu && estado.eu.perfil==='administrador';
   $('usuariosAdmin').innerHTML = ehAdmin && estado.usuarios && estado.usuarios.length ? `
     <h3>Usuários e sessões</h3>
     <p class="desc">Quem usa o sistema nesta loja. Encerrar sessões obriga a pessoa a entrar de novo; desativar bloqueia o login e derruba as sessões na hora.</p>
@@ -1470,8 +1554,8 @@ function render(){
           : `<button class="perigo mini" onclick="alternarUsuarioAtivo('${u.id}',false)">Desativar acesso</button>`)}
       </div></div>`).join('')}` : '';
 
-  $('faturamento').innerHTML = estado.motoboys.map(m=>{
-    const ls = estado.lancamentos.filter(l=>l.motoboyId===m.id);
+  $('faturamento').innerHTML = !ehAdmin ? '' : estado.motoboys.map(m=>{
+    const ls = (estado.lancamentos||[]).filter(l=>l.motoboyId===m.id);
     const saldo = estado.resumo?.saldoPorMotoboy?.[m.id] ?? ls.reduce((s,l)=>s+l.valor,0);
     const rotas = estado.resumo?.rotasPorMotoboy?.[m.id] ?? ls.filter(l=>l.tipo==='taxa_entrega').length;
     const caixa = estado.resumo?.caixaPorMotoboy?.[m.id] ?? estado.pedidos.filter(p=>p.motoboyId===m.id&&p.valorRecebido).reduce((s,p)=>s+p.valorRecebido,0);
@@ -1488,35 +1572,30 @@ function render(){
   }).join('') + decisoesPendentes.map(p=>{
     const m = estado.motoboys.find(x=>x.id===p.pagamentoRotaCancelada.motoboyId);
     return `<div class="pendente">${ICO.alerta} Rota cancelada do pedido #${esc(p.codigo)}${m?` (${esc(m.nome)})`:''}:
-      pagamento de ${brl(p.pagamentoRotaCancelada.valorRota)} aguardando sua decisão na aba Pedidos — ainda não entrou no saldo.</div>`;
-  }).join('') + estado.solicitacoes.filter(s=>s.status==='pendente').map(s=>{
+      pagamento de ${brl(p.pagamentoRotaCancelada.valorRota)} aguardando sua decisão na aba Despachados — ainda não entrou no saldo.</div>`;
+  }).join('') + (estado.solicitacoes||[]).filter(s=>s.status==='pendente').map(s=>{
     const m = estado.motoboys.find(x=>x.id===s.motoboyId);
     return `<div class="pendente">${ICO.relogio} ${s.tipo==='pagamento'?'Pagamento':'Vale'} de ${brl(s.valor)}${m?` para ${esc(m.nome)}`:''} aguardando confirmação no app dele.</div>`;
   }).join('');
 
-  const mid = $('chatMotoboy').value;
-  const msgs = estado.mensagens.filter(m=>m.motoboyId===mid);
-  $('chat').innerHTML = msgs.map(m=>
-    `<div class="msg ${m.de==='loja'?'loja':'moto'}">${esc(m.texto)}<span class="hora">${new Date(m.criadoEm).toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'})}</span></div>`).join('')
-    || '<p class="muted" style="text-align:center">Nenhuma mensagem ainda. Mande a primeira abaixo.</p>';
-  $('chat').scrollTop = $('chat').scrollHeight;
+  renderChatFlutuante();
 
-  $('tabela').innerHTML = `<span class="muted">Versão atual ${estado.tabela.versao} da tabela</span>
-    <div class="chips">${estado.tabela.faixas.map(f=>`<span class="chip">até ${f.ateKm} km · ${brl(f.valor)}</span>`).join('')}
-    ${estado.tabela.regioes.map(r=>`<span class="chip regiao">${esc(r.nome)} · ${brl(r.valor)}</span>`).join('')}</div>`;
-  $('avisoTabela').innerHTML = estado.loja.aberta
-    ? '<div class="aviso-loja-aberta">Loja aberta: o mapa é só consulta. Feche a loja (botão no topo) para editar raios, regiões e valores.</div>' : '';
-  garantirRascunho();
-  const editando = document.activeElement && document.activeElement.closest &&
-    document.activeElement.closest('#editorTabela, #mapaRaios');
-  if(!editando){ desenharMapaRaios(); renderEditorTabela(); }
-  sincronizarEdicaoLocalizacao();
-  renderConfiguracoes();
+  if(ehAdmin && estado.tabela){
+    $('tabela').innerHTML = `<span class="muted">Versão atual ${estado.tabela.versao} da tabela</span>
+      <div class="chips">${estado.tabela.faixas.map(f=>`<span class="chip">até ${f.ateKm} km · ${brl(f.valor)}</span>`).join('')}
+      ${estado.tabela.regioes.map(r=>`<span class="chip regiao">${esc(r.nome)} · ${brl(r.valor)}</span>`).join('')}</div>`;
+    $('avisoTabela').innerHTML = estado.loja.aberta
+      ? '<div class="aviso-loja-aberta">Loja aberta: o mapa é só consulta. Feche a loja (botão no topo) para editar raios, regiões e valores.</div>' : '';
+    garantirRascunho();
+    const editando = document.activeElement && document.activeElement.closest &&
+      document.activeElement.closest('#editorTabela, #mapaRaios, #editorTurnos');
+    if(!editando){ desenharMapaRaios(); renderEditorTabela(); renderEditorTurnos(); }
+    sincronizarEdicaoLocalizacao();
+    renderConfiguracoes();
+  }
   atualizarContagemSelecao();
   restaurarCampos(campos);
   restaurarFoco(foco);
-  // Refresh (automático ou manual) não joga a tela para o topo nem fecha
-  // modal: modais vivem fora das listas reconstruídas e a rolagem volta.
   if(Math.abs((window.scrollY || 0) - rolagem) > 2)
     window.scrollTo({top:rolagem});
 }
@@ -1753,7 +1832,7 @@ function renderConfiguracoes(){
     ? '<b style="color:var(--rota)">● iFood ligado</b> — credenciais presentes no servidor'
       + (integ.merchantId ? ' e merchantId desta loja preenchido.' : ', mas falta preencher o merchantId desta loja abaixo.')
     : '<b style="color:var(--alerta)">● iFood desligado</b> — ainda sem credenciais no servidor. '
-      + 'Siga o passo a passo abaixo (modo manual/simulador continua funcionando).';
+      + 'Siga o passo a passo abaixo.';
   const wh = $('cfgWebhookUrl');
   if(wh) wh.textContent = integ.webhookUrl || (location.origin + '/api/ifood/webhook');
   const dist = integ.distribuido || {conectado:false, precisaReconectar:false};
@@ -2044,146 +2123,6 @@ async function atualizarPedidos(){
     if(btn){ btn.disabled = false; btn.textContent = 'Atualizar pedidos'; }
   }
 }
-let cancelamentoPedidoId = null;
-let cancelamentoMotivos = [];
-let cancelamentoItens = [];
-let cancelamentoForcarItens = false; // 400 do iFood pedindo itens: revela a seleção
-function fecharCancelamentoPedido(){
-  $('cancelarPedido').style.display = 'none';
-  $('motivosCancelamento').innerHTML = '';
-  $('itensCancelamento').innerHTML = '';
-  $('itensCancelamento').style.display = 'none';
-  $('cancelarPedidoErro').textContent = '';
-  cancelamentoPedidoId = null;
-  cancelamentoMotivos = [];
-  cancelamentoItens = [];
-  cancelamentoForcarItens = false;
-}
-function motivoCancelamentoSelecionado(){
-  const marcada = document.querySelector('input[name="motivo-cancelamento"]:checked');
-  return cancelamentoMotivos.find(m=>m.codigo===(marcada&&marcada.value)) || null;
-}
-function cancelamentoExigeItens(){
-  const m = motivoCancelamentoSelecionado();
-  return cancelamentoForcarItens || !!(m && m.exigeItens);
-}
-// Lista de itens do pedido com checkbox (todos marcados por padrão,
-// dá para desmarcar) — só aparece quando o motivo exige a seleção.
-function renderItensCancelamento(){
-  const caixa = $('itensCancelamento');
-  if(!cancelamentoExigeItens()){
-    caixa.style.display = 'none';
-    caixa.innerHTML = '';
-    return;
-  }
-  caixa.style.display = 'grid';
-  caixa.innerHTML = '<div class="titulo-itens">Quais itens serão cancelados?</div>'
-    + '<div class="explica-itens">Este motivo exige selecionar os itens do pedido. '
-    + 'Todos vêm marcados; desmarque os que não entram no cancelamento.</div>'
-    + (cancelamentoItens.length ? cancelamentoItens.map((item,i)=>`
-      <label class="item-cancelamento">
-        <input type="checkbox" name="item-cancelamento" value="${i}" checked>
-        <span>${esc(item.quantidade)}x ${esc(item.nome)}</span>
-      </label>`).join('')
-      : '<div class="explica-itens">Não foi possível carregar os itens deste pedido agora. Tente de novo em instantes ou trate pelo Gestor.</div>');
-}
-async function abrirCancelamentoPedido(id){
-  const p = (estado?.pedidos || []).find(x=>x.id===id);
-  if(!p) return;
-  cancelamentoPedidoId = id;
-  $('cancelarPedidoTitulo').textContent = 'Cancelar pedido #' + p.codigo;
-  $('cancelarPedidoErro').textContent = '';
-  const btn = $('btnConfirmarCancelamento');
-  btn.disabled = false;
-  if(!p.ifoodOrderId){
-    $('cancelarPedidoTexto').textContent = p.status==='despachado'
-      ? 'Pedido manual já despachado: o motoboy será avisado para devolver e você decide depois o pagamento da rota (integral, metade ou nenhum).'
-      : 'Este é um pedido manual/local. Confirmar cancela aqui no RotaCerta.';
-    $('motivosCancelamento').innerHTML = '';
-    cancelamentoMotivos = []; cancelamentoItens = []; cancelamentoForcarItens = false;
-    renderItensCancelamento();
-    btn.textContent = 'Confirmar cancelamento';
-    $('cancelarPedido').style.display = 'block';
-    return;
-  }
-  $('cancelarPedidoTexto').textContent = 'Buscando os motivos válidos no iFood…';
-  $('motivosCancelamento').innerHTML = '';
-  cancelamentoMotivos = []; cancelamentoItens = []; cancelamentoForcarItens = false;
-  renderItensCancelamento();
-  btn.disabled = true; btn.textContent = 'Carregando motivos…';
-  $('cancelarPedido').style.display = 'block';
-  try{
-    const d = await api(`/api/pedidos/${id}/motivos-cancelamento`,'POST',{});
-    if(cancelamentoPedidoId !== id) return; // modal fechado/trocado
-    const motivos = d.motivos || [];
-    cancelamentoMotivos = motivos;
-    cancelamentoItens = d.itens || [];
-    $('cancelarPedidoTexto').textContent = motivos.length
-      ? (p.status==='despachado'
-        ? 'Pedido já despachado: escolha o motivo. O cancelamento só vale quando o iFood confirmar; aí o motoboy devolve e você decide o pagamento da rota.'
-        : 'Escolha o motivo. O cancelamento só vale quando o iFood confirmar — a tela mostra o resultado.')
-      : (d.mensagem || 'O iFood não oferece cancelamento para este pedido agora.');
-    $('motivosCancelamento').innerHTML = motivos.map((m,i)=>`
-      <label class="motivo-cancelamento">
-        <input type="radio" name="motivo-cancelamento" value="${esc(m.codigo)}" ${i===0?'checked':''} onchange="renderItensCancelamento()">
-        <span>${esc(m.descricao)}</span>
-      </label>`).join('');
-    renderItensCancelamento();
-    btn.disabled = motivos.length===0;
-    btn.textContent = 'Solicitar cancelamento ao iFood';
-  }catch(e){
-    if(cancelamentoPedidoId !== id) return;
-    $('cancelarPedidoTexto').textContent = 'Não foi possível buscar os motivos de cancelamento.';
-    $('cancelarPedidoErro').textContent = e.message;
-    btn.disabled = true; btn.textContent = 'Solicitar cancelamento ao iFood';
-  }
-}
-async function confirmarCancelamentoPedido(){
-  const id = cancelamentoPedidoId;
-  if(!id) return;
-  const p = (estado?.pedidos || []).find(x=>x.id===id);
-  const marcada = document.querySelector('input[name="motivo-cancelamento"]:checked');
-  if(p?.ifoodOrderId && !marcada){
-    $('cancelarPedidoErro').textContent = 'Escolha um motivo para continuar.';
-    return;
-  }
-  let itensSelecionados = null;
-  if(p?.ifoodOrderId && cancelamentoExigeItens()){
-    itensSelecionados = [...document.querySelectorAll('input[name="item-cancelamento"]:checked')]
-      .map(caixa => cancelamentoItens[Number(caixa.value)])
-      .filter(Boolean)
-      .map(item => ({id:item.id, uniqueId:item.uniqueId, quantidade:item.quantidade}));
-    if(!itensSelecionados.length){
-      $('cancelarPedidoErro').textContent = 'Selecione ao menos um item do pedido para cancelar com este motivo.';
-      return;
-    }
-  }
-  const btn = $('btnConfirmarCancelamento');
-  btn.disabled = true; btn.textContent = 'Enviando…';
-  $('cancelarPedidoErro').textContent = '';
-  try{
-    const d = await api(`/api/pedidos/${id}/cancelar`,'POST',
-      p?.ifoodOrderId
-        ? {motivoCodigo:marcada.value, ...(itensSelecionados ? {itensSelecionados} : {})}
-        : {});
-    fecharCancelamentoPedido();
-    await recarregar();
-    toast(d.cancelamento?.mensagem || 'Cancelamento registrado.');
-  }catch(e){
-    $('cancelarPedidoErro').textContent = e.message;
-    // iFood pediu a seleção de itens (400): revela os itens no modal
-    // para a loja marcar e reenviar, sem fechar nem perder o motivo.
-    if(e.dados && e.dados.exigeItens){
-      cancelamentoForcarItens = true;
-      if(Array.isArray(e.dados.itens) && e.dados.itens.length)
-        cancelamentoItens = e.dados.itens;
-      renderItensCancelamento();
-    }
-    btn.disabled = false;
-    btn.textContent = p?.ifoodOrderId ? 'Solicitar cancelamento ao iFood' : 'Confirmar cancelamento';
-    recarregar().catch(()=>{});
-  }
-}
 async function lancarManual(){
   try{
     await api('/api/pedidos','POST',{codigo:$('npCodigo').value,cliente:$('npCliente').value,itensResumo:$('npItens').value,
@@ -2376,10 +2315,175 @@ async function solicitarFinanceiro(){
     $('finValor').value=''; recarregar(); toast('Solicitação enviada — o motoboy confirma no app.');
   }catch(e){ toast(e.message,true); }
 }
+// ---- chat flutuante: contatos = motoboys ativos; bolinha = não lidas ----
+let chatAberto = false, chatMotoboySel = '';
+function atualizarBolinhaChat(){
+  const n = estado?.chatNaoLidas || 0;
+  const bolinha = $('chatFabBolinha');
+  if(bolinha){ bolinha.textContent = n; bolinha.classList.toggle('visivel', n>0); }
+}
+function alternarChatFlutuante(){
+  chatAberto = !chatAberto;
+  $('chatPainel').classList.toggle('aberto', chatAberto);
+  if(chatAberto) renderChatFlutuante();
+}
+function fecharChatFlutuante(){
+  chatAberto = false;
+  $('chatPainel').classList.remove('aberto');
+}
+function voltarContatosChat(){
+  chatMotoboySel = '';
+  renderChatFlutuante();
+}
+async function selecionarContatoChat(motoboyId){
+  chatMotoboySel = motoboyId;
+  renderChatFlutuante();
+  try{
+    await api('/api/chat/marcar-lido','POST',{motoboyId});
+    if(estado){
+      estado.mensagens.forEach(m=>{ if(m.motoboyId===motoboyId && m.de==='motoboy') m.lidaPelaLojaEm = new Date().toISOString(); });
+      if(estado.chatNaoLidasPorMotoboy) estado.chatNaoLidasPorMotoboy[motoboyId] = 0;
+      estado.chatNaoLidas = Object.values(estado.chatNaoLidasPorMotoboy||{}).reduce((a,v)=>a+v,0);
+    }
+    atualizarBolinhaChat(); renderChatFlutuante();
+  }catch(e){ /* próxima atualização sincroniza */ }
+}
+function renderChatFlutuante(){
+  if(!estado) return;
+  atualizarBolinhaChat();
+  const contatos = $('chatContatos'), conversa = $('chatConversa');
+  if(!contatos || !conversa) return;
+  if(!chatMotoboySel){
+    $('chatTitulo').textContent = 'Chat — motoboys ativos';
+    $('chatVoltar').style.display = 'none';
+    contatos.style.display = 'block';
+    conversa.classList.remove('aberta');
+    const ativos = estado.motoboys.filter(m=>m.ativoHoje && !m.desativado);
+    contatos.innerHTML = ativos.map(m=>{
+      const naoLidas = estado.chatNaoLidasPorMotoboy?.[m.id] || 0;
+      return `<button class="contato-chat" onclick="selecionarContatoChat('${m.id}')">
+        <span class="avatar">${esc(iniciais(m.nome))}</span>
+        <span class="nome">${esc(m.nome)}<br><span class="muted" style="font-weight:400;font-size:12.5px">${esc(m.status)}</span></span>
+        ${naoLidas?`<span class="bolinha">${naoLidas}</span>`:''}
+      </button>`;
+    }).join('') || '<p class="muted" style="text-align:center;padding:18px">Nenhum motoboy ativo hoje.</p>';
+    return;
+  }
+  const m = estado.motoboys.find(x=>x.id===chatMotoboySel);
+  $('chatTitulo').textContent = m ? m.nome : 'Chat';
+  $('chatVoltar').style.display = '';
+  contatos.style.display = 'none';
+  conversa.classList.add('aberta');
+  const msgs = estado.mensagens.filter(x=>x.motoboyId===chatMotoboySel);
+  $('chat').innerHTML = msgs.map(x=>
+    `<div class="msg ${x.de==='loja'?'loja':'moto'}">${esc(x.texto)}<span class="hora">${new Date(x.criadoEm).toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'})}</span></div>`).join('')
+    || '<p class="muted" style="text-align:center">Nenhuma mensagem ainda. Mande a primeira abaixo.</p>';
+  $('chat').scrollTop = $('chat').scrollHeight;
+}
 async function enviarChat(){
-  if(!$('chatTexto').value.trim()) return;
-  await api('/api/chat','POST',{motoboyId:$('chatMotoboy').value,texto:$('chatTexto').value});
+  if(!chatMotoboySel || !$('chatTexto').value.trim()) return;
+  await api('/api/chat','POST',{motoboyId:chatMotoboySel,texto:$('chatTexto').value});
   $('chatTexto').value=''; recarregar();
+}
+let motoboyValoresSel = '';
+function renderValoresReceber(){
+  const sel = $('valoresMotoboy'), caixa = $('valoresReceber');
+  if(!sel || !caixa || !estado) return;
+  const saldos = estado.saldosADevolver || [];
+  const comPendencia = estado.motoboys.filter(m=>saldos.some(x=>x.motoboyId===m.id && x.status==='pendente'));
+  const opcoes = (comPendencia.length ? comPendencia : estado.motoboys);
+  if(!opcoes.some(m=>m.id===motoboyValoresSel)) motoboyValoresSel = opcoes[0]?.id || '';
+  sel.innerHTML = opcoes.map(m=>{
+    const total = saldos.filter(x=>x.motoboyId===m.id && x.status==='pendente').reduce((a,x)=>a+x.valor,0);
+    return `<option value="${m.id}" ${m.id===motoboyValoresSel?'selected':''}>${esc(m.nome)}${total?` — ${brl(total)} a receber`:''}</option>`;
+  }).join('');
+  const doMotoboy = saldos.filter(x=>x.motoboyId===motoboyValoresSel);
+  const pendentes = doMotoboy.filter(x=>x.status==='pendente');
+  const devolvidos = doMotoboy.filter(x=>x.status==='devolvido').slice(-20).reverse();
+  const forma = f => f==='dinheiro' ? 'Dinheiro' : 'Maquininha (notinha)';
+  caixa.innerHTML =
+    (pendentes.length
+      ? `<p class="muted">Total a receber: <b>${brl(pendentes.reduce((a,x)=>a+x.valor,0))}</b> — toque no valor entregue:</p>`
+        + pendentes.map(x=>`<button class="sec" style="width:100%;text-align:left;margin:6px 0;padding:14px"
+            onclick="confirmarRecebimentoValor('${x.id}',${escJs(x.pedidoCodigo)},${x.valor})">
+            <b>Pedido #${esc(x.pedidoCodigo)}</b> · ${forma(x.forma)} · <b>${brl(x.valor)}</b>
+            <br><small class="muted">recebido na entrega em ${new Date(x.criadoEm).toLocaleString('pt-BR')} — toque para confirmar que a loja recebeu</small>
+          </button>`).join('')
+      : '<p class="muted">Nenhum valor pendente deste motoboy.</p>')
+    + (devolvidos.length
+      ? '<h3>Já recebidos</h3>' + devolvidos.map(x=>`<div class="lanc"><span class="desc-l">Pedido #${esc(x.pedidoCodigo)} · ${forma(x.forma)}</span>
+          <span class="valor pos">${brl(x.valor)}</span>
+          <small class="muted">confirmado por ${esc(x.confirmadoPor||'')} em ${x.confirmadoEm?new Date(x.confirmadoEm).toLocaleString('pt-BR'):''}</small></div>`).join('')
+      : '');
+}
+async function confirmarRecebimentoValor(id, codigo, valor){
+  if(!confirm(`Confirmar que a loja recebeu ${brl(valor)} do pedido #${codigo}?`)) return;
+  try{
+    await api(`/api/saldos-a-devolver/${id}/confirmar`,'POST',{});
+    toast('Recebimento confirmado.');
+    recarregar();
+  }catch(e){ toast(e.message); }
+}
+function prazoDevolucaoTexto(p){
+  const canceladoEm = p.pagamentoRotaCancelada?.canceladoEm;
+  if(!canceladoEm) return '';
+  const prazo = new Date(Date.parse(canceladoEm) + 24*3600_000);
+  const restanteMs = prazo - Date.now();
+  const restante = restanteMs <= 0 ? 'prazo vencido — encerrando sem desconto'
+    : `restam ${Math.floor(restanteMs/3600_000)}h${String(Math.floor(restanteMs%3600_000/60_000)).padStart(2,'0')} para devolver`;
+  return `<div class="rodape"><span class="muted">Prazo de devolução: até ${prazo.toLocaleString('pt-BR')} (${restante}). Sem devolução nem decisão, encerra automático sem descontar do motoboy.</span></div>`;
+}
+async function pedidoNaoDevolvido(id, codigo, valorPedido){
+  const escolha = prompt(
+    `Pedido #${codigo} não devolvido (valor ${brl(valorPedido)}).\n` +
+    'Digite: 1 = não descontar do motoboy · 2 = descontar metade · 3 = descontar o valor total');
+  const opcao = {'1':'nenhum','2':'parcial','3':'total'}[String(escolha||'').trim()];
+  if(!opcao) return;
+  let valor = valorPedido;
+  if(opcao !== 'nenhum' && !(valor > 0)){
+    const informado = prompt('Valor do pedido desconhecido. Informe o valor (R$) para o desconto:');
+    valor = Number(String(informado||'').replace(',', '.'));
+    if(!(valor > 0)){ toast('Informe um valor válido ou escolha não descontar.'); return; }
+  }
+  if(!confirm(`Encerrar o pedido #${codigo} como não devolvido (${opcao==='nenhum'?'sem desconto':opcao==='parcial'?'desconto de metade':'desconto total'})? Ele sai das telas e fica no extrato.`)) return;
+  try{
+    await api(`/api/pedidos/${id}/nao-devolvido`,'POST',{opcao, valorPedido: valor});
+    toast('Pedido encerrado como não devolvido.');
+    recarregar();
+  }catch(e){ toast(e.message); }
+}
+async function retornarPedido(id, codigo){
+  if(!confirm('Retornar o pedido '+codigo+' para a fila para trocar de motoboy?\n\nIsso desfaz só o despacho aqui no RotaCerta — nada é comunicado ao iFood e nenhuma taxa é gerada por esse despacho.')) return;
+  try{ const d = await api(`/api/pedidos/${id}/retornar`,'POST',{}); toast(d.mensagem||'Pedido retornado para a fila.'); recarregar(); }
+  catch(e){ toast(e.message,true); }
+}
+// ---- turnos de trabalho (Configurações, administrador) ----
+function renderEditorTurnos(){
+  const el = $('editorTurnos');
+  if(!el || !estado?.loja?.turnos) return;
+  if(document.activeElement && el.contains(document.activeElement)) return;
+  el.innerHTML = estado.loja.turnos.map(t=>`
+    <div class="linha-form" style="margin-top:8px;align-items:center">
+      <label class="check-bebida" style="min-width:118px"><input type="checkbox" id="turno-ativo-${t.id}" ${t.ativo?'checked':''}> ${esc(t.nome)}</label>
+      <label>das <input type="time" id="turno-inicio-${t.id}" value="${esc(t.inicio)}" aria-label="Início do turno ${esc(t.nome)}"></label>
+      <label>às <input type="time" id="turno-fim-${t.id}" value="${esc(t.fim)}" aria-label="Fim do turno ${esc(t.nome)}"></label>
+      <input id="turno-valor-${t.id}" placeholder="diária do turno R$ (opcional)" size="16" inputmode="decimal"
+        value="${t.valorDiaria!=null?Number(t.valorDiaria).toFixed(2):''}" aria-label="Diária do turno ${esc(t.nome)} em reais">
+    </div>`).join('');
+}
+async function salvarTurnos(){
+  const turnos = ['manha','tarde','noite'].map(id=>({
+    id,
+    ativo: $('turno-ativo-'+id).checked,
+    inicio: $('turno-inicio-'+id).value,
+    fim: $('turno-fim-'+id).value,
+    valorDiaria: $('turno-valor-'+id).value.trim() === '' ? undefined : parseNumero($('turno-valor-'+id).value),
+  }));
+  try{
+    await api('/api/loja/turnos','POST',{turnos});
+    toast('Turnos salvos. A diária passa a valer por turno a partir das próximas rotas.');
+    recarregar();
+  }catch(e){ toast(e.message,true); }
 }
 async function salvarTabela(){
   if(estado.loja.aberta){ toast('Feche a loja para alterar a tabela de valores.',true); return; }
@@ -2392,10 +2496,6 @@ async function salvarTabela(){
     rascunhoSujo = false; rascunho = null;
     recarregar(); toast('Nova versão da tabela salva.');
   }catch(e){ toast(e.message,true); }
-}
-async function reiniciar(){
-  if(!confirm('Apagar tudo e voltar à demonstração?')) return;
-  await api('/api/reiniciar','POST',{}); sair();
 }
 // Ao abrir/recarregar, quem manda é o cookie de sessão (30 dias com
 // "manter conectado"), não uma flag local: tenta restaurar sempre. Sem

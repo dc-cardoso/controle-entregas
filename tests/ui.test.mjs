@@ -23,7 +23,11 @@ const pedido = (id, codigo) => ({
   temBebida: false, observacaoCliente: "", observacaoLoja: "", status: "confirmado",
 });
 const estadoFake = () => ({
-  loja: { nome: "Sushi Demo", aberta: true, lat: -15.8267, lng: -48.1139, ifoodMerchantId: "merchant-demo-1" },
+  loja: { nome: "Sushi Demo", aberta: true, lat: -15.8267, lng: -48.1139, ifoodMerchantId: "merchant-demo-1",
+    turnos: [
+      { id: "manha", nome: "Manhã", ativo: true, inicio: "06:00", fim: "12:00" },
+      { id: "tarde", nome: "Tarde", ativo: true, inicio: "12:00", fim: "18:00" },
+      { id: "noite", nome: "Noite", ativo: true, inicio: "18:00", fim: "23:59" } ] },
   eu: { id: "u1", nome: "Admin", perfil: "administrador" },
   ifoodLigado: false,
   integracaoIfood: { ligado: false, credenciaisPresentes: false, webhookConfigurado: false,
@@ -43,7 +47,7 @@ const estadoFake = () => ({
     { id: "m1", nome: "Carlos", placa: "ABC1D23", cpf: "***.***.***-01", ativoHoje: true, status: "na_loja", ordemFila: 1, diaria: 80 },
     { id: "m2", nome: "Rafael", placa: "XYZ9K87", cpf: "***.***.***-02", ativoHoje: true, status: "na_loja", ordemFila: 2, diaria: 80 },
   ],
-  lancamentos: [], mensagens: [], solicitacoes: [],
+  lancamentos: [], mensagens: [], solicitacoes: [], chatNaoLidas: 0, chatNaoLidasPorMotoboy: {},
   tabela: { versao: 1, faixas: [{ ateKm: 3, valor: 7 }, { ateKm: 6, valor: 10 }],
             regioes: [{ nome: "Águas Claras", lat: -15.842, lng: -48.028, raioKm: 2.5, valor: 15 }] },
 });
@@ -67,20 +71,6 @@ function abrirPainel(html, chamadas) {
         if (caminho === "/api/ifood/atualizar-pedidos")
           corpo = { ok: true, atualizadoEm: "2026-12-12T21:38:00.000Z",
             mensagem: "Pedidos atualizados: 1 evento(s) verificado(s) no iFood." };
-        if (/\/api\/pedidos\/[^/]+\/motivos-cancelamento$/.test(caminho))
-          corpo = { ifood: true, motivos: [
-            { codigo: "503", descricao: "Item indisponível", exigeItens: true },
-            { codigo: "504", descricao: "Loja sem motoboy disponível", exigeItens: false } ],
-            itens: [
-              { id: "item-combo", uniqueId: "linha-combo", nome: "Combo", quantidade: 1, indice: 0 },
-              { id: "item-suco", uniqueId: "linha-suco", nome: "Suco", quantidade: 2, indice: 1 } ] };
-        if (/\/api\/pedidos\/[^/]+\/cancelar$/.test(caminho)) {
-          if (window.__erroCancelar)
-            return { ok: false, status: 400, headers: { get: () => null },
-              json: async () => ({ erro: "Este pedido passou do prazo permitido para cancelamento no iFood." }) };
-          corpo = { cancelamento: { status: "solicitado",
-            mensagem: "Cancelamento solicitado ao iFood. Aguardando a confirmação — a tela atualiza sozinha." } };
-        }
         if (caminho === "/api/loja/configuracoes") {
           const c = opts.body ? JSON.parse(opts.body) : {};
           corpo = { loja: { ...estadoFake().loja, nome: c.nome, ifoodMerchantId: c.ifoodMerchantId } };
@@ -142,7 +132,11 @@ for (const [rotulo, caminho] of [
        html.includes('id="btnSalvarLocalizacao"') && html.includes("Usar minha localização"),
        "mapa+pin no cadastro e na edição, com botão de localização");
   } else {
-    ok(!html.includes("unpkg.com") && !html.includes("leaflet"), "sem CDN do Leaflet no APK (mapa offline)");
+    // APKs Loja/Motoboy conversam com a API hospedada: o painel do APK é a
+    // mesma tela do web, com mapa real (Leaflet/CDN); sem internet, a tela
+    // degrada para a lista de raios/valores.
+    ok(html.includes("unpkg.com/leaflet@1.9.4/dist/leaflet.js") && html.includes('src="api-hospedada.js"'),
+       "APK: mesma tela do web (mapa real) + interceptador da API");
   }
   ok(html.includes('id="manterConectado" checked') && html.includes("30 dias sem usar"),
      "login com 'manter conectado' marcado por padrão (30 dias sem uso)");
@@ -443,7 +437,7 @@ for (const [rotulo, caminho] of [
   ok(d.getElementById("chatTexto").value === "mensagem sendo digitada", "texto do chat preservado no refresh");
 
   // Foco/teclado: campo em edição continua focado, com valor e cursor, no refresh
-  w.eval("trocarAba('chat')");
+  w.eval("alternarChatFlutuante(); selecionarContatoChat('m1');");
   const chat = d.getElementById("chatTexto");
   chat.focus(); chat.setSelectionRange(8, 8);
   ok(w.eval("campoEmEdicao()?.id") === "chatTexto", "polling reconhece campo em edição (pausa p/ não fechar teclado)");
@@ -465,7 +459,7 @@ for (const [rotulo, caminho] of [
   ok(postDiaria && postDiaria.corpo.diaria === 95.5, "salvar diária envia o valor novo para a API");
 
   // Abas: uma por vez, estado preservado ao alternar
-  if (rotulo === "web") {
+  {
     // Leaflet simulado p/ o mapa de raios: registra círculos/centro
     w.eval(`
       window.__circulosRaios = []; window.__mapaRaiosMock = null;
@@ -497,7 +491,7 @@ for (const [rotulo, caminho] of [
   await new Promise(r => setTimeout(r, 60));
   ok(d.querySelector('[data-aba="mapa"]').classList.contains("ativa") &&
      !d.querySelector('[data-aba="pedidos"]').classList.contains("ativa"), "aba Mapa e valores ativa, Pedidos oculta");
-  if (rotulo === "web") {
+  {
     const circulos = w.eval("window.__circulosRaios");
     ok(!!d.getElementById("mapaRaios") && circulos.filter(c => c.opts && c.opts.radius === 3000).length === 1 &&
        circulos.filter(c => c.opts && c.opts.radius === 6000).length === 1,
@@ -508,10 +502,6 @@ for (const [rotulo, caminho] of [
        "região nomeada com valor no mapa");
     ok(html.includes("Configurações → Localização da loja"),
        "sem localização salva, orienta configurar nas Configurações");
-  } else {
-    ok(d.querySelectorAll("#mapaSvg svg .anel").length === 2, "APK: mapa offline desenha os 2 anéis de raio");
-    ok(d.querySelectorAll("#mapaSvg svg .regiao-circulo").length === 1, "APK: mapa offline desenha a região nomeada");
-    ok(d.querySelector("#mapaSvg").textContent.includes("Águas Claras"), "APK: região com nome e valor visíveis no mapa");
   }
   ok(d.querySelector('#editorTabela input[type="range"]').disabled, "loja aberta: editor de valores travado");
   ok(d.getElementById("faixaRaioNum-0").disabled && d.getElementById("regiaoRaioNum-0").disabled,
@@ -530,12 +520,8 @@ for (const [rotulo, caminho] of [
     return el;
   };
   const campoRaio = digitar("faixaRaioNum-0", "4.5");
-  if (rotulo === "web") {
-    ok(w.eval("window.__circulosRaios").some(c => c.opts && c.opts.radius === 4500),
-       "círculo atualiza ao DIGITAR o raio (4,5 km)");
-  } else {
-    ok(d.querySelector("#mapaSvg").textContent.includes("até 4.5 km"), "anel atualiza ao DIGITAR o raio");
-  }
+  ok(w.eval("window.__circulosRaios").some(c => c.opts && c.opts.radius === 4500),
+     "círculo atualiza ao DIGITAR o raio (4,5 km)");
   ok(d.getElementById("faixaRaioRange-0").value === "4.5", "slider sincroniza com o raio digitado");
   w.eval("render();");
   ok(d.activeElement.id === "faixaRaioNum-0" && d.activeElement.value === "4.5",
@@ -678,7 +664,7 @@ for (const caminho of [join(raiz, "web", "motoboy.html"), join(apkWww, "motoboy.
      !d.querySelector('[data-pedido="p2"] .detalhes-pedido'),
      "abrir um pedido mostra detalhes só dele");
   // Refresh e troca de abas mantêm o mesmo pedido aberto
-  w.eval("render(); trocarAba('chat'); trocarAba('entregas');");
+  w.eval("render(); trocarAba('faturamento'); trocarAba('entregas');");
   ok(w.eval("pedidoAbertoId") === "p1" && d.querySelector('[data-pedido="p1"]').classList.contains("aberto"),
      "refresh e troca de abas mantêm o pedido aberto");
   // Abrir outro fecha o anterior
@@ -777,9 +763,10 @@ for (const caminho of [join(raiz, "web", "motoboy.html"), join(apkWww, "motoboy.
   w.close();
 }
 
-// Barra de troca de papel do APK com safe-area
+// APK sem barra de papel/servidor: entrada enxuta, API hospedada fixa
 const mainTs = readFileSync(join(raiz, "..", "controle-entregas-apk", "app", "src", "main.ts"), "utf8");
-ok(mainTs.includes("env(safe-area-inset-top"), "barra de troca de papel respeita a barra de notificações");
+ok(!mainTs.includes("barraPapel") && !mainTs.includes("reiniciarDemo"),
+   "APK sem barra de troca de papel nem demonstração");
 
 
 // ===== Painel da plataforma (/plataforma) + cadastro fechado/troca obrigatória
@@ -1087,13 +1074,12 @@ for (const [rotulo, caminho] of [
   let rolouPara = null;
   Object.defineProperty(w, "scrollY", { value: 420, configurable: true });
   w.scrollTo = (op) => { rolouPara = op?.top; };
-  // Modal de cancelamento: motivos oficiais, escolha preservada no refresh
-  await w.eval("abrirCancelamentoPedido('p1')");
-  ok(d.getElementById("cancelarPedido").style.display === "block"
-     && d.getElementById("motivosCancelamento").textContent.includes("Item indisponível")
-     && d.getElementById("motivosCancelamento").textContent.includes("sem motoboy"),
-     rotulo + ": modal lista motivos oficiais em linguagem clara");
-  d.querySelector('input[name="motivo-cancelamento"][value="504"]').checked = true;
+  // Sem função de cancelar: logística não cancela (loja cancela no iFood)
+  ok(!html.includes("abrirCancelamentoPedido") && !html.includes("motivos-cancelamento")
+     && !d.getElementById("cancelarPedido"),
+     rotulo + ": sem botão/modal/rota de cancelar pedido");
+  ok(!/demonstra/i.test(html) && !html.includes("reiniciar"),
+     rotulo + ": sem vestígio de demonstração");
   await w.eval("atualizarPedidos()");
   ok(chamadas.some(c => c.caminho === "/api/ifood/atualizar-pedidos")
      && /Atualizado às \d{2}:\d{2}/.test(d.getElementById("atualizadoPedidosEm").textContent)
@@ -1106,66 +1092,69 @@ for (const [rotulo, caminho] of [
   ok(html.includes("window.scrollTo({top:rolagem})")
      && (rolouPara === 420 || w.scrollY === 420),
      rotulo + ": refresh preserva rolagem");
-  ok(d.getElementById("cancelarPedido").style.display === "block"
-     && d.querySelector('input[name="motivo-cancelamento"][value="504"]').checked,
-     rotulo + ": refresh preserva modal aberto e motivo escolhido");
-  await w.eval("confirmarCancelamentoPedido()");
-  const envio = chamadas.find(c => /\/cancelar$/.test(c.caminho));
-  ok(envio && envio.corpo.motivoCodigo === "504"
-     && d.getElementById("cancelarPedido").style.display === "none",
-     rotulo + ": confirmar envia o código do motivo e fecha o modal");
-  // Erro do iFood aparece específico dentro do modal, nunca genérico
-  w.__erroCancelar = true;
-  await w.eval("abrirCancelamentoPedido('p1')");
-  await w.eval("confirmarCancelamentoPedido()");
-  ok(d.getElementById("cancelarPedidoErro").textContent.includes("passou do prazo")
-     && d.getElementById("cancelarPedido").style.display === "block",
-     rotulo + ": erro específico do iFood dentro do modal");
-  // Seleção de itens: motivo 503 mostra itens todos marcados; desmarcar
-  // um envia parcial; nenhum marcado bloqueia sem chamar o servidor.
-  w.__erroCancelar = false;
-  await w.eval("abrirCancelamentoPedido('p1')");
-  const caixasItens = [...d.querySelectorAll('input[name="item-cancelamento"]')];
-  ok(d.getElementById("itensCancelamento").style.display !== "none"
-     && caixasItens.length === 2 && caixasItens.every(c => c.checked)
-     && d.getElementById("itensCancelamento").textContent.includes("Combo"),
-     rotulo + ": modal lista itens com checkbox, todos marcados por padrão");
-  caixasItens[0].checked = false;
-  const chamadasAntes = chamadas.filter(c => /\/cancelar$/.test(c.caminho)).length;
-  await w.eval("confirmarCancelamentoPedido()");
-  const envioParcial = chamadas.filter(c => /\/cancelar$/.test(c.caminho)).at(-1);
-  ok(chamadas.filter(c => /\/cancelar$/.test(c.caminho)).length === chamadasAntes + 1
-     && envioParcial.corpo.motivoCodigo === "503"
-     && envioParcial.corpo.itensSelecionados.length === 1
-     && envioParcial.corpo.itensSelecionados[0].uniqueId === "linha-suco",
-     rotulo + ": desmarcar item envia cancelamento parcial só com o selecionado");
-  await w.eval("abrirCancelamentoPedido('p1')");
-  [...d.querySelectorAll('input[name="item-cancelamento"]')].forEach(c => { c.checked = false; });
-  const chamadasAntes2 = chamadas.filter(c => /\/cancelar$/.test(c.caminho)).length;
-  await w.eval("confirmarCancelamentoPedido()");
-  ok(chamadas.filter(c => /\/cancelar$/.test(c.caminho)).length === chamadasAntes2
-     && d.getElementById("cancelarPedidoErro").textContent.includes("ao menos um item"),
-     rotulo + ": nenhum item marcado bloqueia o envio com aviso");
-  // Motivo que não exige itens: seção some e o corpo não leva itens.
-  const radio504 = d.querySelector('input[name="motivo-cancelamento"][value="504"]');
-  radio504.checked = true;
-  radio504.dispatchEvent(new w.Event("change"));
-  ok(d.getElementById("itensCancelamento").style.display === "none",
-     rotulo + ": motivo sem exigência esconde a seleção de itens");
-  await w.eval("confirmarCancelamentoPedido()");
-  const envioSemItens = chamadas.filter(c => /\/cancelar$/.test(c.caminho)).at(-1);
-  ok(envioSemItens.corpo.motivoCodigo === "504" && !("itensSelecionados" in envioSemItens.corpo),
-     rotulo + ": motivo sem exigência não força itens no envio");
+  // Aba Despachados separada, com o motoboy identificado e retorno à fila
+  const estDesp = estadoFake();
+  estDesp.pedidos = [
+    { ...pedido("p1", "1001"), status: "pronto" },
+    { ...pedido("p7", "1007"), status: "despachado", motoboyId: "m1", valorRota: 7,
+      despachadoEm: new Date().toISOString() },
+    { ...pedido("p8", "1008"), status: "devolucao_pendente", motoboyId: "m2", valorRota: 9,
+      despachadoEm: new Date().toISOString(),
+      pagamentoRotaCancelada: { status: "pendente", valorRota: 9, motoboyId: "m2" } },
+  ];
+  estDesp.chatNaoLidas = 2;
+  estDesp.chatNaoLidasPorMotoboy = { m1: 2 };
+  w.eval(`estado = ${JSON.stringify(estDesp)}; render();`);
+  ok(d.getElementById("pedidos").textContent.includes("#1001")
+     && !d.getElementById("pedidos").textContent.includes("#1007"),
+     rotulo + ": fila de Pedidos só mostra quem aguarda despacho");
+  const despachados = d.getElementById("pedidosDespachados");
+  ok(despachados.textContent.includes("#1007") && despachados.textContent.includes("Carlos")
+     && despachados.textContent.includes("despachado às"),
+     rotulo + ": Despachados identifica o motoboy e o horário");
+  ok(despachados.textContent.includes("Cancelado — retornar à loja")
+     && despachados.textContent.includes("Rafael"),
+     rotulo + ": cancelado despachado permanece p/ devolução, com o motoboy");
+  ok(despachados.textContent.includes("Retornar para a fila"),
+     rotulo + ": botão de retornar pedido despachado");
+  // Chat flutuante: bolinha vermelha, contatos ativos, conversa por contato
+  ok(d.getElementById("chatFabBolinha").textContent === "2"
+     && d.getElementById("chatFabBolinha").classList.contains("visivel"),
+     rotulo + ": bolinha vermelha com não-lidas no botão flutuante");
+  w.eval("alternarChatFlutuante()");
+  ok(d.getElementById("chatContatos").textContent.includes("Carlos")
+     && d.getElementById("chatContatos").textContent.includes("Rafael"),
+     rotulo + ": chat abre lista de contatos (motoboys ativos)");
+  w.eval("selecionarContatoChat('m1')");
+  await new Promise(r => setTimeout(r, 20));
+  ok(chamadas.some(c => c.caminho === "/api/chat/marcar-lido" && c.corpo.motoboyId === "m1"),
+     rotulo + ": abrir conversa marca como lida");
+  // Turnos configuráveis na tela de configurações
+  w.eval("trocarAba('config'); render();");
+  ok(d.getElementById("editorTurnos").textContent.includes("Manhã")
+     && d.getElementById("editorTurnos").textContent.includes("Noite")
+     && !!d.getElementById("turno-inicio-manha"),
+     rotulo + ": editor de turnos (manhã/tarde/noite) presente");
+  // Despachante: sem abas de valores/config/faturamento nem saldo
+  const estDespachante = estadoFake();
+  estDespachante.eu = { id: "u2", nome: "Desp", perfil: "despachante" };
+  delete estDespachante.tabela; delete estDespachante.lancamentos;
+  delete estDespachante.integracaoIfood; delete estDespachante.solicitacoes;
+  estDespachante.motoboys = estDespachante.motoboys.map(({ diaria, cpf, ...m }) => m);
+  w.eval(`estado = ${JSON.stringify(estDespachante)}; render();`);
+  ok(d.getElementById("subTopo").textContent === "DESPACHANTE"
+     && [...d.querySelectorAll("[data-admin-only]")].every(el => el.style.display === "none"),
+     rotulo + ": despachante sem abas administrativas");
   w.close();
 }
 
-// Motoboy não tem botão de cancelar (web e APK): só a loja cancela.
+// Nenhum perfil cancela pelo RotaCerta (web e APK): só no painel do iFood.
 for (const [rotulo, caminho] of [
   ["web", join(raiz, "web", "motoboy.html")],
   ["apk", join(apkWww, "motoboy.html")],
 ]) {
   const html = readFileSync(caminho, "utf8");
-  ok(!/cancelar/i.test(html) && !html.includes("motivos-cancelamento"),
+  ok(!html.includes("motivos-cancelamento") && !html.includes("/cancelar"),
      rotulo + " motoboy: sem botão nem chamada de cancelamento");
 }
 

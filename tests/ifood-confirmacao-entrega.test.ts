@@ -17,7 +17,6 @@ process.env.DATA_ENCRYPTION_KEY = Buffer.alloc(32, 9).toString("base64");
 process.env.IFOOD_CLIENT_ID = "client-id-entrega";
 process.env.IFOOD_CLIENT_SECRET = "secret-entrega-teste";
 delete process.env.PERMITIR_SIMULADOR;
-delete process.env.SEED_DEMO;
 
 const memoria = newDb();
 const { Pool } = memoria.adapters.createPg();

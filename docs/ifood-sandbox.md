@@ -137,50 +137,22 @@
      entrega (negociação pós-entrega). `ORDER_PATCHED`/
      `DELIVERY_ADDRESS_CHANGE_REQUESTED` atualizam os dados e os itens
      estruturados do pedido.
-   - **Cancelamento de pedido do iFood** (botão Cancelar no card, inclusive
-     em Aguardando confirmação): o painel busca os motivos válidos daquele
-     pedido (`GET /order/v1.0/orders/{id}/cancellationReasons`), mostra em
-     linguagem clara e envia a escolha com o token certo da loja
-     (`POST .../requestCancellation` com `{reason: "<código>"}`). **202 =
-     solicitação aceita, não cancelado**: o card mostra "cancelamento
-     solicitado" e só o evento `CANCELLED` cancela de verdade (após o
-     despacho, devolução pendente + decisão de pagamento da rota, como
-     antes). `CANCELLATION_REQUEST_FAILED` marca recusado com o motivo e
-     permite tentar de novo; `HANDSHAKE_DISPUTE`/`HANDSHAKE_SETTLEMENT`
-     (negociação aberta pelo cliente) aparece como aguardando negociação,
-     com prazo — a resposta é dada no Gestor/Portal do Parceiro. Erro da
-     API (prazo excedido, já em andamento, sem política de cancelamento)
-     vira mensagem específica na tela e registro sanitizado no log de
-     diagnóstico, nunca erro genérico. Pedido manual/local continua
-     cancelando só no RotaCerta, como antes.
-     **Seleção de itens:** motivo que exige indicar os itens (503 item
-     indisponível, flag da API quando presente, ou 400 do iFood pedindo
-     itens) mostra no modal a lista de itens do pedido com checkbox —
-     todos marcados por padrão, desmarcar gera cancelamento parcial.
-     Os itens estruturados vêm dos detalhes oficiais (`items[]` com
-     `id`/`uniqueId`/`externalCode`/`quantity`/`index`, guardados na
-     ingestão; pedido antigo busca os detalhes ao abrir o modal) e são
-     validados no servidor (pertencem ao pedido, sem duplicidade,
-     quantidade ≤ a do pedido) antes de enviar
-     `{reason, items: [{id, uniqueId, externalCode, quantity, index}]}`
-     no `requestCancellation`. Motivo que não exige itens não força a
-     seleção nem envia `items`. Sem nenhum item marcado, o envio é
-     bloqueado na tela e no servidor (400 local, sem chamar o iFood).
-     **Só a loja cancela:** administrador/despachante solicitam;
-     motoboy recebe **403** no servidor em `cancelar`,
-     `motivos-cancelamento` e `decidir-pagamento-cancelamento` (iFood e
-     manual/local, web e API local do APK) e a visão do motoboy não tem
-     botão de cancelar.
+   - **Cancelamento é só no painel do iFood** (decisão de produto: o
+     RotaCerta é logística e não solicita cancelamento — sem botão, rota
+     nem chamada `requestCancellation`). O resultado chega por evento:
+     cancelado **sem despacho** some das telas ativas; cancelado **já
+     despachado** permanece na aba Despachados e na tela do motoboy como
+     "cancelado — retornar à loja": o motoboy volta com o pedido, solicita
+     o código de devolução à loja/despachante (botão na tela dele, cai no
+     chat) e a devolução só conclui com esse código; a loja decide o
+     pagamento da rota (integral/metade/nenhum). Negociação do cliente
+     (`HANDSHAKE_*`) é informativa: responder no Gestor/Portal.
    - **Botão "Atualizar pedidos"** (aba Pedidos): força uma verificação
      imediata da loja no iFood, além do polling automático de 30s,
      respeitando o intervalo oficial de 30s entre consultas e o backoff
      de falhas/429 (clique dentro da janela só avisa quanto aguardar).
      A tela mostra "Atualizando…/Atualizado às HH:MM" e o refresh
      preserva seleção, rolagem, texto digitado e modal aberto.
-   - O **simulador de pedido de teste saiu da interface** e fica desligado
-     no hospedado (`PERMITIR_SIMULADOR=0` no `render.yaml`; em produção o
-     endpoint responde 403 mesmo se a variável for ligada). Só existe
-     para desenvolvimento local, sem botão no painel.
    - Loja desativada pela plataforma: evento só auditado e confirmado
      (ack), nenhum pedido criado. `merchantId` desconhecido: auditado e
      ignorado com segurança.
@@ -256,24 +228,10 @@
   `PRS/SPS/SPE`. `DELIVERED` aparece como estado terminal no guia de
   implementação (FOOD_SELF_SERVICE):
   https://developer.ifood.com.br/pt-BR/docs/guides/modules/order/workflow
-- Cancelamento (motivos por pedido, códigos 501–512, `requestCancellation`
-  com `{reason}`, 202 ≠ cancelado, erros 400 `InvalidParameter`/
-  `OrderExceededCancellationDeadline`/`OrderHasACancellationInProgress`,
-  404 `OrderNotFound`, 204 sem política; cancelamento parcial gera
-  `ORDER_PATCHED`):
+- Cancelamento: feito pela loja no painel do iFood; o RotaCerta só
+  trata o evento `CANCELLED` (sem despacho some; despachado vira
+  devolução com código). Referência oficial do fluxo:
   https://developer.ifood.com.br/en-US/docs/food/guides/modules/order/cancellation
-  e endpoints: https://developer.ifood.com.br/en-US/docs/food/guides/modules/order/endpoints
-  **A documentação pública não documenta campo de itens no
-  `requestCancellation`** — só `{reason}`. O formato de item enviado
-  (`items[]` com `id`, `uniqueId`, `externalCode`, `quantity`, `index`)
-  segue o `Item` documentado para cancelamento parcial na plataforma de
-  negociação (https://developer.ifood.com.br/pt-BR/docs/guides/modules/order/handshake-platform)
-  e os campos de `items[]` dos detalhes do pedido
-  (https://developer.ifood.com.br/pt-BR/docs/guides/modules/order/details/?category=FOOD).
-  Validar no sandbox real se o 503 aceita esse corpo; se o iFood
-  responder 400, a tela mostra a mensagem específica, revela a seleção
-  de itens para reenviar e o diagnóstico guarda código/mensagem
-  sanitizados para ajustar o formato com evidência.
 - Guia de implementação do módulo Order (polling a cada 30s, ack só do
   que foi processado, detalhes podem dar 404 logo após o `PLACED` e
   pedem nova tentativa):

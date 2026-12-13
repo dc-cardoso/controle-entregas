@@ -223,7 +223,7 @@ const formatarQuantidade = (q: number): string =>
 
 // Itens estruturados dos detalhes oficiais (items[]: id do catálogo,
 // uniqueId da linha, externalCode, name, quantity, index) — guardados
-// para o cancelamento com seleção de itens. Sem inventar identificador.
+// para exibição dos itens. Sem inventar identificador.
 export function extrairItensIfood(detalhesBrutos: unknown): ItemPedidoIfood[] {
   const d = objeto(detalhesBrutos);
   if (!Array.isArray(d.items)) return [];
@@ -341,6 +341,9 @@ export function mapearDetalhesPedidoIfood(
       pagamento,
       trocoPara,
       valorPedido: Math.round(Math.max(0, valorPedido) * 100) / 100,
+      // A cobrar do cliente na entrega (dinheiro/maquininha): vira saldo
+      // a devolver do motoboy quando a entrega conclui.
+      valorACobrar: pendente > 0 ? Math.round(pendente * 100) / 100 : undefined,
       observacaoCliente: observacoes.join(" ").slice(0, 2000),
       // O mais avançado entre evento e detalhes: pedido que já chega
       // concluído nasce encerrado, fora da fila de logística.
@@ -730,7 +733,7 @@ function aplicarStatusDoEvento(b: Banco, pedido: Pedido, evento: EventoNormaliza
           mensagem:
             "O iFood recusou o cancelamento deste pedido." +
             (evento.motivoCancelamento ? ` Motivo informado: ${evento.motivoCancelamento}.` : "") +
-            " O pedido continua válido; você pode tentar outro motivo ou tratar pelo Gestor.",
+            " O pedido continua válido; trate pelo painel do iFood se precisar.",
         };
       }
       break;

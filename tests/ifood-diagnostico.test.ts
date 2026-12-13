@@ -267,9 +267,9 @@ test("despachante não vê o diagnóstico técnico; verificar sincronização us
   });
   const login = { dados: { token: troca.dados.token } };
   const estadoDesp = await chamar("/api/estado", { token: login.dados.token });
-  assert.deepEqual(
-    estadoDesp.dados.integracaoIfood.diagnostico, [],
-    "despachante sem detalhe técnico",
+  assert.equal(
+    estadoDesp.dados.integracaoIfood, undefined,
+    "despachante sem integração/diagnóstico no estado",
   );
   const verificarDesp = await chamar("/api/ifood/verificar-sincronizacao", {
     metodo: "POST", token: login.dados.token, corpo: {},

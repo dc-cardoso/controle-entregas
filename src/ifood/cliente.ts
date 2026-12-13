@@ -50,8 +50,6 @@ export type OperacaoIfood =
   | "ready_to_pickup"
   | "dispatch"
   | "verify_delivery_code"
-  | "motivos_cancelamento"
-  | "solicitar_cancelamento"
   | "webhook"
   | "processar_evento";
 
@@ -600,130 +598,10 @@ export function erroCodigoEntregaRecusado(e: unknown): boolean {
   return /code|código|codigo|confirmation|delivery/.test(texto);
 }
 
-// ------------------------------------------------------- cancelamento
-// Fluxo oficial (Order cancellation): GET cancellationReasons devolve os
-// motivos VÁLIDOS PARA AQUELE pedido (nunca hardcodar a lista como fonte —
-// ela muda por momento do pedido); POST requestCancellation {reason}
-// responde 202 = solicitação aceita, NÃO cancelado. O resultado vem por
-// evento: CANCELLED (aceito) ou CANCELLATION_REQUEST_FAILED (recusado).
-// 204 no requestCancellation = nenhuma política de cancelamento encontrada
-// para o pedido. Fontes em docs/ifood-sandbox.md.
-//
-// Seleção de itens: no sandbox, alguns motivos (ex.: 503 item
-// indisponível) só são aceitos indicando QUAIS itens do pedido estão
-// indisponíveis/a cancelar — sem isso a API responde 400. A documentação
-// pública do requestCancellation só documenta {reason}; o formato de
-// item usado aqui segue o Item documentado para cancelamento parcial
-// (id, uniqueId, externalCode, quantity, index) dentro de "items".
-// Incerteza registrada em docs/ifood-sandbox.md para validar no sandbox.
-export interface MotivoCancelamentoIfood {
-  codigo: string;
-  descricao: string;
-  // true quando a loja precisa selecionar os itens (503, flag da API
-  // quando presente, ou descrição de item indisponível).
-  exigeItens: boolean;
-}
-
-export interface ItemCancelamentoIfood {
-  id?: string;
-  uniqueId?: string;
-  externalCode?: string;
-  quantity: number;
-  index?: number;
-}
-
-// Tradução clara dos códigos oficiais conhecidos; a lista e os códigos vêm
-// sempre da API — isto só melhora o texto mostrado ao lojista.
-const DESCRICAO_MOTIVO_CANCELAMENTO: Record<string, string> = {
-  "501": "Problema no sistema",
-  "502": "Pedido em duplicidade",
-  "503": "Item indisponível",
-  "504": "Loja sem motoboy disponível",
-  "505": "Cardápio desatualizado",
-  "506": "Pedido fora da área de entrega",
-  "507": "Cliente fraudulento / trote",
-  "508": "Fora do horário de delivery",
-  "509": "Dificuldades internas da loja",
-  "511": "Área de risco",
-  "512": "Loja abrirá mais tarde",
-};
-
-export async function motivosCancelamentoIfood(
-  orderId: string,
-  tokenDaLoja?: string,
-): Promise<MotivoCancelamentoIfood[]> {
-  const dados = await chamar(
-    `/order/v1.0/orders/${encodeURIComponent(orderId)}/cancellationReasons`,
-    "GET", undefined, tokenDaLoja, undefined, "motivos_cancelamento",
-  );
-  const lista = Array.isArray(dados)
-    ? dados
-    : Array.isArray((dados as { reasons?: unknown })?.reasons)
-      ? (dados as { reasons: unknown[] }).reasons
-      : [];
-  const motivos: MotivoCancelamentoIfood[] = [];
-  for (const item of lista) {
-    if (!item || typeof item !== "object") continue;
-    const m = item as Record<string, unknown>;
-    const codigoBruto = m.code ?? m.cancelCodeId ?? m.cancellationCode;
-    const codigo = typeof codigoBruto === "string" || typeof codigoBruto === "number"
-      ? String(codigoBruto).trim() : "";
-    if (!codigo) continue;
-    const descricaoApi = [m.description, m.reason, m.name].find(
-      (v) => typeof v === "string" && v.trim(),
-    ) as string | undefined;
-    const descricao = DESCRICAO_MOTIVO_CANCELAMENTO[codigo] ??
-      sanitizarTextoErroIfood(descricaoApi, 120) ??
-      `Motivo ${codigo}`;
-    // Flags defensivas: se a API passar a indicar a exigência no motivo,
-    // respeitamos; 503 (item indisponível) exige por natureza.
-    const flagItens = [
-      m.requiresItems, m.requireItems, m.itemSelectionRequired,
-      m.requiresItemSelection, m.needsItems, m.selectItems,
-      m.requiresItem, m.itemRequired,
-    ].some((v) => v === true);
-    motivos.push({
-      codigo,
-      descricao,
-      exigeItens:
-        flagItens || codigo === "503" ||
-        /item (unavailable|indispon)/i.test(descricaoApi ?? ""),
-    });
-  }
-  return motivos;
-}
-
-export async function solicitarCancelamentoIfood(
-  orderId: string,
-  codigoMotivo: string,
-  tokenDaLoja?: string,
-  itens?: ItemCancelamentoIfood[],
-): Promise<{ statusHttp: number }> {
-  const corpo: Record<string, unknown> = { reason: codigoMotivo };
-  if (itens && itens.length) {
-    corpo.items = itens.map((i) => ({
-      ...(i.id ? { id: i.id } : {}),
-      ...(i.uniqueId ? { uniqueId: i.uniqueId } : {}),
-      ...(i.externalCode ? { externalCode: i.externalCode } : {}),
-      quantity: i.quantity,
-      ...(i.index !== undefined ? { index: i.index } : {}),
-    }));
-  }
-  const r = await chamarComStatus(
-    `/order/v1.0/orders/${encodeURIComponent(orderId)}/requestCancellation`,
-    "POST", corpo, tokenDaLoja, undefined,
-    "solicitar_cancelamento",
-  );
-  return { statusHttp: r.statusHttp };
-}
-
-// O 400 foi por faltar a seleção de itens? (código/mensagem sanitizados
-// mencionando item) — a tela então pede a seleção e permite reenviar.
-export function erroPedeItensCancelamento(e: unknown): boolean {
-  if (!(e instanceof ErroIfood) || e.status !== 400) return false;
-  const texto = `${e.codigoErro ?? ""} ${e.mensagemIfood ?? ""}`;
-  return /item/i.test(texto);
-}
+// Cancelamento NÃO é solicitado pelo RotaCerta (logística): a loja cancela
+// direto no painel do iFood e o resultado chega por evento (CANCELLED /
+// negociação), tratado na ingestão. Sem despacho o pedido some das telas;
+// despachado, vira devolução pendente com código de devolução da loja.
 
 export interface LojaAutorizadaIfood {
   id: string;

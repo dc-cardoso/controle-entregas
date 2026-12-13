@@ -7,8 +7,8 @@ import { createHmac } from "node:crypto";
 import * as db from "../src/db.js";
 import { criarServidor } from "../src/server.js";
 import { hashSenha, verificarSenha, cifrar, decifrar } from "../src/seguranca.js";
+import { semearTeste } from "./seed.js";
 
-process.env.SEED_DEMO = "1";
 process.env.PERMITIR_SIMULADOR = "1";
 process.env.IFOOD_WEBHOOK_SECRET = "segredo-de-teste-webhook";
 
@@ -20,7 +20,7 @@ let base = "";
 
 before(async () => {
   await db.migrar(pool);
-  await db.semearDemoSePedido(pool);
+  await semearTeste(pool);
   await new Promise<void>((r) => servidor.listen(0, r));
   const endereco = servidor.address() as { port: number };
   base = `http://127.0.0.1:${endereco.port}`;
@@ -121,8 +121,8 @@ test("multi-loja: loja B não vê nem força IDs da loja A", async () => {
   const estadoA = await chamar("/api/estado", { token: loginA.dados.token });
   const pedidoA = estadoA.dados.pedidos[0];
   const motoboyA = estadoA.dados.motoboys[0];
-  const forcar = await chamar(`/api/pedidos/${pedidoA.id}/cancelar`, { metodo: "POST", token: tokenB, corpo: {} });
-  assert.equal(forcar.status, 404); // não encontrado no estado da loja B
+  const forcar = await chamar(`/api/pedidos/${pedidoA.id}/retornar`, { metodo: "POST", token: tokenB, corpo: {} });
+  assert.equal(forcar.status, 400); // não encontrado no estado da loja B
   const forcarDiaria = await chamar(`/api/motoboys/${motoboyA.id}/diaria`, {
     metodo: "POST",
     token: tokenB,
@@ -291,6 +291,15 @@ test("fluxo completo hospedado: despachar e confirmar persiste no PostgreSQL", a
   assert.equal(criado.dados.motoboy.cpf, "***.***.777-**");
   const motoboyId = criado.dados.motoboy.id;
   await chamar(`/api/motoboys/${motoboyId}/ativo`, { metodo: "POST", token: tokenB, corpo: { ativo: true } });
+  // Turnos cobrindo o dia todo: a diária do turno entra a qualquer hora.
+  await chamar("/api/loja/turnos", {
+    metodo: "POST", token: tokenB,
+    corpo: { turnos: [
+      { id: "manha", ativo: true, inicio: "00:00", fim: "08:00" },
+      { id: "tarde", ativo: true, inicio: "08:00", fim: "16:00" },
+      { id: "noite", ativo: true, inicio: "16:00", fim: "00:00" },
+    ] },
+  });
   const pedido = await chamar("/api/pedidos", {
     metodo: "POST",
     token: tokenB,
@@ -332,7 +341,9 @@ test("fluxo completo hospedado: despachar e confirmar persiste no PostgreSQL", a
   });
   assert.equal(confirmacao.status, 200);
   const meu2 = await chamar("/api/meu", { token: motoboy.dados.token });
-  assert.ok(meu2.dados.saldo > 90); // diária + taxa
+  assert.ok(meu2.dados.saldoBruto > 90); // diária do turno + taxa
+  assert.equal(meu2.dados.totalADevolver, 70); // dinheiro recebido a devolver
+  assert.equal(meu2.dados.saldo, meu2.dados.saldoBruto - 70);
   // Auditoria registrou sem código do cliente
   const { rows } = await pool.query("SELECT acao, detalhe FROM auditoria");
   assert.ok(rows.some((r) => r.acao === "pedido.entregue"));

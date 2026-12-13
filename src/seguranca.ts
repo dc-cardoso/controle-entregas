@@ -95,8 +95,7 @@ export async function verificarSenhaAsync(senha: string, guardado: string): Prom
 // (evita descobrir quais logins existem pelo tempo de resposta).
 export const HASH_DUMMY = hashSenha(randomBytes(18).toString("base64"));
 
-// Política de senha para contas reais (o seed demo é a única exceção, e só
-// existe com SEED_DEMO=1): mínimo 10 caracteres, com letras e números.
+// Política de senha para contas reais: mínimo 10 caracteres, com letras e números.
 export function senhaAceitavel(senha: unknown): string | null {
   if (typeof senha !== "string" || senha.length < 10 || senha.length > 128) {
     return "A senha precisa ter entre 10 e 128 caracteres";

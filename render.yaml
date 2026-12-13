@@ -40,15 +40,10 @@ services:
         sync: false
       - key: PLATAFORMA_ADMIN_SENHA
         sync: false
-      # Integração iFood (sandbox). Vazias = desligada (modo manual).
+      # Integração iFood. Vazias = desligada.
       - key: IFOOD_CLIENT_ID
         sync: false
       - key: IFOOD_CLIENT_SECRET
         sync: false
       - key: IFOOD_WEBHOOK_SECRET
         sync: false
-      # Simulador de pedidos: só desenvolvimento local. Em produção
-      # hospedada fica desligado (a aplicação lê os pedidos do iFood) e o
-      # servidor também bloqueia o endpoint com NODE_ENV=production.
-      - key: PERMITIR_SIMULADOR
-        value: "0"

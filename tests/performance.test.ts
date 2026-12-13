@@ -9,10 +9,9 @@ import { get as httpGet } from "node:http";
 import { gunzipSync } from "node:zlib";
 import * as db from "../src/db.js";
 import { criarServidor } from "../src/server.js";
-import { LOJA_DEMO_ID } from "../src/banco.js";
+import { LOJA_DEMO_ID, semearTeste} from "./seed.js";
 import { hashSenhaAsync, verificarSenhaAsync } from "../src/seguranca.js";
 
-process.env.SEED_DEMO = "1";
 
 const memoria = newDb();
 const { Pool } = memoria.adapters.createPg();
@@ -39,7 +38,7 @@ let tokenAdmin = "";
 
 before(async () => {
   await db.migrar(poolCru);
-  await db.semearDemoSePedido(poolCru);
+  await semearTeste(poolCru);
   // Histórico: 60 pedidos encerrados + 120 lançamentos + 60 mensagens.
   await db.comLoja(poolCru, LOJA_DEMO_ID, (b) => {
     const moto = b.motoboys[0];
@@ -163,12 +162,8 @@ test("estado v2 enxuto: sem histórico encerrado, com agregados iguais", async (
   const saldoLegado = legado.lancamentos.reduce((s: number, l: any) => s + l.valor, 0);
   assert.equal(v2.resumo.saldoTotal, saldoLegado);
   const motoId = legado.motoboys[0].id;
-  assert.equal(
-    v2.resumo.caixaPorMotoboy[motoId],
-    legado.pedidos
-      .filter((p: any) => p.motoboyId === motoId && p.valorRecebido)
-      .reduce((s: number, p: any) => s + p.valorRecebido, 0),
-  );
+  // Caixa = valores a devolver pendentes (sem registros neste cenário).
+  assert.equal(v2.resumo.caixaPorMotoboy[motoId] ?? 0, 0);
   assert.equal(v2.resumo.rotasPorMotoboy[motoId], 120);
 });
 

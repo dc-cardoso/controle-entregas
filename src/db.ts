@@ -12,10 +12,24 @@
 // cliente, código de devolução) são cifrados (AES-256-GCM, src/seguranca.ts).
 import pg from "pg";
 import type { Banco, Usuario } from "./tipos.js";
-import { agora, hoje, novoId } from "./util.js";
+import { agora, novoId } from "./util.js";
 import { cifrar, decifrar, hashToken, novoTokenSessao } from "./seguranca.js";
-import { bancoSeed, LOJA_DEMO_ID, tabelaPadrao } from "./banco.js";
 import { hashSenhaAsync } from "./seguranca.js";
+
+// Tabela inicial de uma loja nova (ajustável com a loja fechada).
+export function tabelaPadrao(criadaEm = agora()): Banco["tabelas"][number] {
+  return {
+    versao: 1,
+    criadaEm,
+    faixas: [
+      { ateKm: 3, valor: 7 },
+      { ateKm: 6, valor: 10 },
+      { ateKm: 10, valor: 14 },
+      { ateKm: 15, valor: 18 },
+    ],
+    regioes: [],
+  };
+}
 
 export interface Consultavel {
   query(texto: string, params?: unknown[]): Promise<{ rows: any[] }>;
@@ -423,6 +437,51 @@ ALTER TABLE pedidos ADD COLUMN IF NOT EXISTS codigo_bloqueado_ate TEXT;
 ALTER TABLE pedidos ADD COLUMN IF NOT EXISTS encerramento_manual JSONB;
 `,
   },
+  {
+    // Turnos/diária por turno, retorno de despacho dentro do app e
+    // leitura do chat (bolinha de notificação). Tudo aditivo: turnos
+    // ausentes = padrão manhã/tarde/noite do domínio; diárias antigas
+    // (motoboy+dia) continuam na tabela e valem como já lançadas.
+    versao: 12,
+    sql: `
+ALTER TABLE lojas ADD COLUMN IF NOT EXISTS turnos JSONB;
+ALTER TABLE pedidos ADD COLUMN IF NOT EXISTS retornos_despacho JSONB;
+ALTER TABLE lancamentos ADD COLUMN IF NOT EXISTS turno_id TEXT;
+ALTER TABLE lancamentos ADD COLUMN IF NOT EXISTS turno_data TEXT;
+ALTER TABLE lancamentos ADD COLUMN IF NOT EXISTS pedido_id TEXT;
+ALTER TABLE mensagens ADD COLUMN IF NOT EXISTS lida_loja_em TEXT;
+ALTER TABLE mensagens ADD COLUMN IF NOT EXISTS lida_motoboy_em TEXT;
+`,
+  },
+  {
+    // Valores recebidos pelo motoboy (dinheiro/notinha da maquininha):
+    // saldo a devolver por pedido, confirmado pela loja. Aditivo.
+    versao: 13,
+    sql: `
+ALTER TABLE pedidos ADD COLUMN IF NOT EXISTS valor_a_cobrar DOUBLE PRECISION;
+CREATE TABLE IF NOT EXISTS saldos_a_devolver (
+  id TEXT PRIMARY KEY,
+  loja_id TEXT NOT NULL REFERENCES lojas(id),
+  motoboy_id TEXT NOT NULL,
+  pedido_id TEXT NOT NULL,
+  pedido_codigo TEXT NOT NULL,
+  valor DOUBLE PRECISION NOT NULL,
+  forma TEXT NOT NULL,
+  status TEXT NOT NULL,
+  criado_em TEXT NOT NULL,
+  confirmado_por TEXT,
+  confirmado_em TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_saldos_devolver_loja ON saldos_a_devolver(loja_id, status, criado_em);
+`,
+  },
+  {
+    // Pedido cancelado despachado e não devolvido: desfecho/decisão.
+    versao: 14,
+    sql: `
+ALTER TABLE pedidos ADD COLUMN IF NOT EXISTS nao_devolucao JSONB;
+`,
+  },
 ];
 
 export async function migrar(pool: Consultavel): Promise<void> {
@@ -509,6 +568,8 @@ export async function carregarLoja(
            FROM (SELECT * FROM solicitacoes WHERE loja_id = $1) x) AS solicitacoes,
         (SELECT COALESCE(json_agg(x ORDER BY x.criado_em), '[]'::json)
            FROM (SELECT * FROM mensagens WHERE loja_id = $1) x) AS mensagens,
+        (SELECT COALESCE(json_agg(x ORDER BY x.criado_em), '[]'::json)
+           FROM (SELECT * FROM saldos_a_devolver WHERE loja_id = $1) x) AS saldos,
         (SELECT COALESCE(json_agg(x), '[]'::json)
            FROM (SELECT motoboy_id, dia FROM diarias_lancadas WHERE loja_id = $1) x) AS diarias`,
       [lojaId],
@@ -521,6 +582,7 @@ export async function carregarLoja(
   const lancamentos = linhasAgregadas(agg?.lancamentos);
   const solicitacoes = linhasAgregadas(agg?.solicitacoes);
   const mensagens = linhasAgregadas(agg?.mensagens);
+  const saldos = linhasAgregadas(agg?.saldos);
   const diarias = linhasAgregadas(agg?.diarias);
   return {
     loja: {
@@ -530,6 +592,7 @@ export async function carregarLoja(
       lat: loja.lat,
       lng: loja.lng,
       ifoodMerchantId: loja.ifood_merchant_id ?? undefined,
+      turnos: json(loja.turnos) as Banco["loja"]["turnos"],
       ativa: loja.ativa !== false,
       desativadaEm: loja.desativada_em ?? undefined,
       desativadaPor: loja.desativada_por ?? undefined,
@@ -603,6 +666,7 @@ export async function carregarLoja(
       tentativasCodigo: p.tentativas_codigo,
       codigoBloqueadoAte: p.codigo_bloqueado_ate ?? undefined,
       valorRecebido: p.valor_recebido ?? undefined,
+      valorACobrar: p.valor_a_cobrar ?? undefined,
       codigoDevolucao: p.codigo_devolucao_cifrado
         ? decifrar(p.codigo_devolucao_cifrado)
         : undefined,
@@ -611,6 +675,8 @@ export async function carregarLoja(
       itensIfood: json(p.itens_ifood) as Banco["pedidos"][number]["itensIfood"],
       conclusaoIfood: json(p.conclusao_ifood) as Banco["pedidos"][number]["conclusaoIfood"],
       encerramentoManual: json(p.encerramento_manual) as Banco["pedidos"][number]["encerramentoManual"],
+      retornosDespacho: json(p.retornos_despacho) as Banco["pedidos"][number]["retornosDespacho"],
+      naoDevolucao: json(p.nao_devolucao) as Banco["pedidos"][number]["naoDevolucao"],
       ultimoEventoIfood: json(p.ultimo_evento_ifood) as Banco["pedidos"][number]["ultimoEventoIfood"],
       localizacaoErrada: json(p.localizacao_errada) as Banco["pedidos"][number]["localizacaoErrada"],
     })),
@@ -629,6 +695,9 @@ export async function carregarLoja(
       pedidoCodigo: l.pedido_codigo ?? undefined,
       criadoEm: l.criado_em,
       autor: l.autor,
+      turnoId: l.turno_id ?? undefined,
+      turnoData: l.turno_data ?? undefined,
+      pedidoId: l.pedido_id ?? undefined,
     })),
     solicitacoes: solicitacoes.map((s) => ({
       id: s.id,
@@ -646,8 +715,22 @@ export async function carregarLoja(
       autorNome: m.autor_nome,
       texto: m.texto,
       criadoEm: m.criado_em,
+      lidaPelaLojaEm: m.lida_loja_em ?? undefined,
+      lidaPeloMotoboyEm: m.lida_motoboy_em ?? undefined,
     })),
-    diariasLancadas: diarias.map((d) => `${d.motoboy_id}:${d.dia}`),
+    saldosADevolver: saldos.map((x) => ({
+      id: x.id,
+      motoboyId: x.motoboy_id,
+      pedidoId: x.pedido_id,
+      pedidoCodigo: x.pedido_codigo,
+      valor: x.valor,
+      forma: x.forma,
+      status: x.status,
+      criadoEm: x.criado_em,
+      confirmadoPor: x.confirmado_por ?? undefined,
+      confirmadoEm: x.confirmado_em ?? undefined,
+    })),
+    diariasLancadas: diarias.map((d) => `${d.motoboy_id}:${d.dia}`), // dia = "turno:AAAA-MM-DD" ou data (regra antiga)
   };
 }
 
@@ -673,6 +756,7 @@ export interface FotografiaLoja {
   lancamentos: Map<string, string>;
   solicitacoes: Map<string, string>;
   mensagens: Map<string, string>;
+  saldosADevolver: Map<string, string>;
   diariasLancadas: Set<string>;
 }
 
@@ -690,6 +774,7 @@ export function fotografarLoja(b: Banco): FotografiaLoja {
     lancamentos: mapaRetratos(b.lancamentos, (l) => l.id),
     solicitacoes: mapaRetratos(b.solicitacoes, (s) => s.id),
     mensagens: mapaRetratos(b.mensagens, (m) => m.id),
+    saldosADevolver: mapaRetratos(b.saldosADevolver ?? [], (x) => x.id),
     diariasLancadas: new Set(b.diariasLancadas),
   };
 }
@@ -768,11 +853,13 @@ export async function salvarLoja(
   const lojaId = b.loja.id;
   if (!antes || antes.loja !== retrato(b.loja)) {
     await tx.query(
-      `INSERT INTO lojas (id, nome, aberta, lat, lng, ifood_merchant_id, criada_em)
-       VALUES ($1,$2,$3,$4,$5,$6,$7)
+      `INSERT INTO lojas (id, nome, aberta, lat, lng, ifood_merchant_id, criada_em, turnos)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
        ON CONFLICT (id) DO UPDATE SET nome=EXCLUDED.nome, aberta=EXCLUDED.aberta,
-         lat=EXCLUDED.lat, lng=EXCLUDED.lng, ifood_merchant_id=EXCLUDED.ifood_merchant_id`,
-      [lojaId, b.loja.nome, b.loja.aberta, b.loja.lat, b.loja.lng, b.loja.ifoodMerchantId ?? null, b.loja.criadaEm ?? agora()],
+         lat=EXCLUDED.lat, lng=EXCLUDED.lng, ifood_merchant_id=EXCLUDED.ifood_merchant_id,
+         turnos=EXCLUDED.turnos`,
+      [lojaId, b.loja.nome, b.loja.aberta, b.loja.lat, b.loja.lng, b.loja.ifoodMerchantId ?? null, b.loja.criadaEm ?? agora(),
+       b.loja.turnos ? JSON.stringify(b.loja.turnos) : null],
     );
   }
   // Usuários: upsert dos alterados, nunca apagados aqui (sessões apontam
@@ -821,7 +908,7 @@ export async function salvarLoja(
      "distancia_confirmacao_m", "tentativas_codigo", "valor_recebido",
      "codigo_devolucao_cifrado", "pagamento_rota_cancelada", "localizacao_errada",
      "cancelamento_ifood", "itens_ifood", "conclusao_ifood", "ultimo_evento_ifood",
-     "codigo_cliente_esperado_cifrado", "codigo_bloqueado_ate", "encerramento_manual"],
+     "codigo_cliente_esperado_cifrado", "codigo_bloqueado_ate", "encerramento_manual", "retornos_despacho", "valor_a_cobrar", "nao_devolucao"],
     alterados(b.pedidos, antes?.pedidos, (p) => p.id).map((p) => [
       p.id, lojaId, p.codigo, cifrar(p.localizador), p.ifoodOrderId ?? null, p.cliente,
       p.itensResumo, p.endereco, p.bairro, p.lat, p.lng, p.pagamento, p.trocoPara ?? null,
@@ -841,6 +928,9 @@ export async function salvarLoja(
       p.codigoClienteEsperado ? cifrar(p.codigoClienteEsperado) : null,
       p.codigoBloqueadoAte ?? null,
       p.encerramentoManual ? JSON.stringify(p.encerramentoManual) : null,
+      p.retornosDespacho ? JSON.stringify(p.retornosDespacho) : null,
+      p.valorACobrar ?? null,
+      p.naoDevolucao ? JSON.stringify(p.naoDevolucao) : null,
     ]),
     "(id)",
     ["codigo", "localizador_cifrado", "ifood_order_id", "cliente", "itens_resumo",
@@ -852,7 +942,7 @@ export async function salvarLoja(
      "tentativas_codigo", "valor_recebido", "codigo_devolucao_cifrado",
      "pagamento_rota_cancelada", "localizacao_errada", "cancelamento_ifood",
      "itens_ifood", "conclusao_ifood", "ultimo_evento_ifood",
-     "codigo_cliente_esperado_cifrado", "codigo_bloqueado_ate", "encerramento_manual"],
+     "codigo_cliente_esperado_cifrado", "codigo_bloqueado_ate", "encerramento_manual", "retornos_despacho", "valor_a_cobrar", "nao_devolucao"],
   );
   await apagarRemovidos(tx, "pedidos", lojaId, removidos(b.pedidos, antes?.pedidos, (p) => p.id));
   // Tabelas de valores são versionadas: chave natural (loja_id, versao).
@@ -885,13 +975,14 @@ export async function salvarLoja(
     tx,
     "lancamentos",
     ["id", "loja_id", "motoboy_id", "tipo", "valor", "descricao", "pedido_codigo",
-     "criado_em", "autor"],
+     "criado_em", "autor", "turno_id", "turno_data", "pedido_id"],
     alterados(b.lancamentos, antes?.lancamentos, (l) => l.id).map((l) => [
       l.id, lojaId, l.motoboyId, l.tipo, l.valor, l.descricao, l.pedidoCodigo ?? null,
-      l.criadoEm, l.autor,
+      l.criadoEm, l.autor, l.turnoId ?? null, l.turnoData ?? null, l.pedidoId ?? null,
     ]),
     "(id)",
-    ["motoboy_id", "tipo", "valor", "descricao", "pedido_codigo", "criado_em", "autor"],
+    ["motoboy_id", "tipo", "valor", "descricao", "pedido_codigo", "criado_em", "autor",
+     "turno_id", "turno_data", "pedido_id"],
   );
   await apagarRemovidos(tx, "lancamentos", lojaId, removidos(b.lancamentos, antes?.lancamentos, (l) => l.id));
   await upsertEmLote(
@@ -908,14 +999,30 @@ export async function salvarLoja(
   await upsertEmLote(
     tx,
     "mensagens",
-    ["id", "loja_id", "motoboy_id", "de", "autor_nome", "texto", "criado_em"],
+    ["id", "loja_id", "motoboy_id", "de", "autor_nome", "texto", "criado_em",
+     "lida_loja_em", "lida_motoboy_em"],
     alterados(b.mensagens, antes?.mensagens, (m) => m.id).map((m) => [
       m.id, lojaId, m.motoboyId, m.de, m.autorNome, m.texto, m.criadoEm,
+      m.lidaPelaLojaEm ?? null, m.lidaPeloMotoboyEm ?? null,
     ]),
     "(id)",
-    ["motoboy_id", "de", "autor_nome", "texto", "criado_em"],
+    ["motoboy_id", "de", "autor_nome", "texto", "criado_em", "lida_loja_em", "lida_motoboy_em"],
   );
   await apagarRemovidos(tx, "mensagens", lojaId, removidos(b.mensagens, antes?.mensagens, (m) => m.id));
+  await upsertEmLote(
+    tx,
+    "saldos_a_devolver",
+    ["id", "loja_id", "motoboy_id", "pedido_id", "pedido_codigo", "valor", "forma",
+     "status", "criado_em", "confirmado_por", "confirmado_em"],
+    alterados(b.saldosADevolver ?? [], antes?.saldosADevolver, (x) => x.id).map((x) => [
+      x.id, lojaId, x.motoboyId, x.pedidoId, x.pedidoCodigo, x.valor, x.forma,
+      x.status, x.criadoEm, x.confirmadoPor ?? null, x.confirmadoEm ?? null,
+    ]),
+    "(id)",
+    ["motoboy_id", "pedido_id", "pedido_codigo", "valor", "forma", "status",
+     "criado_em", "confirmado_por", "confirmado_em"],
+  );
+  await apagarRemovidos(tx, "saldos_a_devolver", lojaId, removidos(b.saldosADevolver ?? [], antes?.saldosADevolver, (x) => x.id));
   const diariasNovas = antes
     ? b.diariasLancadas.filter((chave) => !antes.diariasLancadas.has(chave))
     : b.diariasLancadas;
@@ -924,8 +1031,8 @@ export async function salvarLoja(
     "diarias_lancadas",
     ["loja_id", "motoboy_id", "dia"],
     diariasNovas.map((chave) => {
-      const [motoboyId, dia] = chave.split(":");
-      return [lojaId, motoboyId, dia];
+      const i = chave.indexOf(":");
+      return [lojaId, chave.slice(0, i), chave.slice(i + 1)];
     }),
     "(loja_id, motoboy_id, dia)",
     [],
@@ -934,10 +1041,10 @@ export async function salvarLoja(
     const atuais = new Set(b.diariasLancadas);
     for (const chave of antes.diariasLancadas) {
       if (!atuais.has(chave)) {
-        const [motoboyId, dia] = chave.split(":");
+        const i = chave.indexOf(":");
         await tx.query(
           "DELETE FROM diarias_lancadas WHERE loja_id = $1 AND motoboy_id = $2 AND dia = $3",
-          [lojaId, motoboyId, dia],
+          [lojaId, chave.slice(0, i), chave.slice(i + 1)],
         );
       }
     }
@@ -962,29 +1069,6 @@ export async function comLoja<T>(
     if (gravar) await salvarLoja(tx, b, antes);
     return resultado;
   });
-}
-
-// Diária de quem está ativo hoje, 1x por dia (mesma regra do protótipo).
-export function garantirDiarias(b: Banco): boolean {
-  const dia = hoje();
-  let mudou = false;
-  for (const m of b.motoboys) {
-    const chave = `${m.id}:${dia}`;
-    if (m.ativoHoje && !m.desativado && !b.diariasLancadas.includes(chave)) {
-      b.diariasLancadas.push(chave);
-      b.lancamentos.push({
-        id: novoId(),
-        motoboyId: m.id,
-        tipo: "diaria",
-        valor: m.diaria,
-        descricao: `Diária ${dia}`,
-        criadoEm: agora(),
-        autor: "sistema",
-      });
-      mudou = true;
-    }
-  }
-  return mudou;
 }
 
 // ------------------------------------------------------- usuários/sessões
@@ -1987,6 +2071,7 @@ export async function criarLoja(pool: PoolMinimo, dados: NovaLoja): Promise<{ lo
     tabelas: [tabelaPadrao()],
     lancamentos: [],
     solicitacoes: [],
+    saldosADevolver: [],
     mensagens: [],
     diariasLancadas: [],
   };
@@ -1995,18 +2080,6 @@ export async function criarLoja(pool: PoolMinimo, dados: NovaLoja): Promise<{ lo
     await auditar(tx, lojaId, admin.id, "loja.criada", { nomeLoja: dados.nomeLoja });
   });
   return { lojaId, admin };
-}
-
-// Seed demo: só com SEED_DEMO=1 e se a loja demo ainda não existir.
-export async function semearDemoSePedido(pool: PoolMinimo): Promise<boolean> {
-  if (process.env.SEED_DEMO !== "1") return false;
-  const { rows } = await pool.query("SELECT id FROM lojas WHERE id = $1", [LOJA_DEMO_ID]);
-  if (rows.length > 0) return false;
-  await emTransacao(pool, async (tx) => {
-    await salvarLoja(tx, bancoSeed());
-    await auditar(tx, LOJA_DEMO_ID, null, "loja.seed_demo", {});
-  });
-  return true;
 }
 
 // ------------------------------------------- retenção/exclusão (LGPD)

@@ -7,12 +7,11 @@ import { newDb } from "pg-mem";
 import * as db from "../src/db.js";
 import * as dom from "../src/dominio.js";
 import { criarServidor } from "../src/server.js";
-import { bancoSeed } from "../src/banco.js";
+import { bancoSeed, semearTeste} from "./seed.js";
 import { decifrar, verificarSenha, Limitador } from "../src/seguranca.js";
 import { hoje } from "../src/util.js";
 import { normalizarEventoIfood } from "../src/ifood/ingestao.js";
 
-process.env.SEED_DEMO = "1";
 process.env.TRUST_PROXY = "1";
 
 const memoria = newDb();
@@ -23,7 +22,7 @@ let base = "";
 
 before(async () => {
   await db.migrar(pool);
-  await db.semearDemoSePedido(pool);
+  await semearTeste(pool);
   await new Promise<void>((r) => servidor.listen(0, r));
   base = `http://127.0.0.1:${(servidor.address() as { port: number }).port}`;
 });

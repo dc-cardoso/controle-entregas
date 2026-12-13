@@ -65,22 +65,24 @@ bloqueia o uso até a troca (`trocarSenhaObrigatoria`).
 |---|---|---|
 | `GET /api/saude` | público | liveness rápida sem tocar no banco (`?detalhe=1` também testa o banco) |
 | `POST /api/login` | público | login (admin/despachante por e-mail, motoboy por telefone) |
-| `GET /api/estado` | loja | tudo para o painel (loja, motoboys, pedidos, tabela, extrato, chat) |
+| `GET /api/estado` | loja | painel (admin: tudo; despachante: só operação, sem valores/config/faturamento) |
 | `POST /api/loja/aberta` | admin | abrir/fechar a loja (trava da tabela de valores) |
 | `POST /api/tabela` | admin | nova versão da tabela (só com loja fechada) |
 | `POST /api/motoboys` | admin | cadastrar motoboy (+ login dele) |
-| `POST /api/motoboys/:id/ativo` | loja | escala do dia (lança a diária 1x/dia) |
+| `POST /api/motoboys/:id/ativo` | loja | escala do dia (diária é por turno, na 1ª rota concluída) |
+| `POST /api/loja/turnos` | admin | turnos manhã/tarde/noite (horários e valor opcional) |
 | `POST /api/pedidos` | loja | lançamento manual de pedido confirmado |
-| `POST /api/pedidos/simulado` | loja | simulador só p/ desenvolvimento local (403 em produção; sem botão no painel) |
-| `POST /api/ifood/atualizar-pedidos` | loja | botão Atualizar pedidos: polling imediato da loja (respeita 30s/backoff) |
+| `POST /api/ifood/atualizar-pedidos` | admin | botão Atualizar pedidos: polling imediato da loja (respeita 30s/backoff) |
 | `POST /api/despachar` | loja | despacha pedidos selecionados para um motoboy |
 | `POST /api/pedidos/:id/pronto` | loja | marca pronto |
 | `POST /api/pedidos/:id/editar` | loja | observação/bebida (só antes do despacho) |
-| `POST /api/pedidos/:id/motivos-cancelamento` | loja (motoboy: 403) | motivos oficiais válidos do pedido no iFood + itens p/ seleção quando o motivo exige |
-| `POST /api/pedidos/:id/cancelar` | loja (motoboy: 403) | manual: cancela local; iFood: solicita com motivo e itens selecionados quando exigidos (202=solicitado, só CANCELLED cancela; depois do despacho vira devolução) |
+| `POST /api/pedidos/:id/retornar` | loja | desfaz o despacho local (troca de motoboy), sem comunicar o iFood |
+| `POST /api/pedidos/:id/solicitar-codigo-devolucao` | motoboy | pede o código de devolução à loja (cai no chat + auditoria) |
+| `POST /api/saldos-a-devolver/:id/confirmar` | loja | confirma recebimento do dinheiro/notinha, com nome de quem confirmou (idempotente) |
+| `POST /api/pedidos/:id/nao-devolvido` | admin | encerra não devolvido: nenhum/metade/total de desconto (cancela o prazo de 24h) |
 | `POST /api/pedidos/:id/gerar-codigo-devolucao` | loja | gera código de devolução (só a loja vê) |
 | `POST /api/pedidos/:id/decidir-pagamento-cancelamento` | administrador | decide integral/parcial/nenhum da rota cancelada; só então entra no extrato |
-| `POST /api/pedidos/:id/aprovar-localizacao` | loja | aprova/recusa localização corrigida (+ ajuste) |
+| `POST /api/pedidos/:id/aprovar-localizacao` | admin | aprova/recusa localização corrigida (+ ajuste) |
 | `POST /api/pedidos/:id/confirmar-entrega` | motoboy | código do cliente + GPS + valor recebido |
 | `POST /api/pedidos/:id/confirmar-devolucao` | motoboy | baixa da devolução com o código da loja |
 | `POST /api/pedidos/:id/localizacao-errada` | motoboy | relata e captura localização correta |
@@ -88,6 +90,7 @@ bloqueia o uso até a troca (`trocarSenhaObrigatoria`).
 | `POST /api/meu/reordenar` | motoboy | ordem de entrega escolhida por ele |
 | `POST /api/meu/localizacao` | motoboy | ping de GPS (só durante o turno) |
 | `POST /api/chat` | loja/motoboy | mensagem na conversa loja ↔ motoboy |
+| `POST /api/chat/marcar-lido` | loja/motoboy | marca a conversa como lida (bolinha some) |
 | `POST /api/financeiro/solicitar` | admin | pedido de pagamento ou vale |
 | `POST /api/financeiro/:id/resolver` | motoboy | confirma pagamento / aceita vale (ou recusa) |
 | `POST /api/lojas/cadastro` | público* | cria loja + administrador (*rate-limited; desligável) |
@@ -110,15 +113,17 @@ bloqueia o uso até a troca (`trocarSenhaObrigatoria`).
 | `POST /api/ifood/testar-conexao` | admin | teste centralizado (credencial do aplicativo) + lojas autorizadas |
 | `POST /api/ifood/verificar-sincronizacao` | admin | loja conectada (Distribuído): confere token da loja + merchantId autorizado |
 | `POST /api/ifood/conectar/iniciar` · `concluir` · `escolher-loja` · `desconectar` | admin | autorização distribuída por loja (userCode → authorizationCode) |
-| `POST /api/reiniciar` | admin demo | volta ao seed (só `SEED_DEMO=1`) |
 
 ## Regras resumidas
 
 - Valor da rota: região desenhada que contém o ponto; senão faixa por raio
   (distância loja → coordenadas do cliente). Congelado no despacho com a
   versão da tabela.
-- Extrato imutável: diária, taxa, taxa de cancelada, ajuste, vale e
-  pagamento são lançamentos; saldo é a soma. Vale pode negativar.
+- Extrato imutável: diária por turno, taxa, taxa de cancelada, ajuste,
+  vale e pagamento são lançamentos. Saldo a receber = lançamentos menos
+  valores recebidos pelo motoboy ainda não devolvidos à loja.
+- Cancelamento só no painel do iFood (o RotaCerta não solicita): sem
+  despacho some; despachado vira devolução com código da loja.
 - Observação do logista e marcação de bebida travam no despacho.
 - Devolução pendente não bloqueia novas rotas.
 - Código de devolução só vai para a loja; localizador e código do cliente

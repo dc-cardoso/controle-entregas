@@ -14,12 +14,9 @@ import {
   detalhesPedido,
   ifoodLigado,
   marcarProntoIfood,
-  motivosCancelamentoIfood,
   obterToken,
-  solicitarCancelamentoIfood,
   renovarTokenLojaIfood,
   type EventoIfood,
-  type ItemCancelamentoIfood,
 } from "./cliente.js";
 import { registrarErroIfood } from "./diagnostico.js";
 
@@ -41,13 +38,9 @@ const renovando = new Map<string, Promise<string>>();
 export function _limparCacheTokensLoja(): void {
   cache.clear();
   renovando.clear();
-  motivosCache.clear();
 }
 export function esquecerTokenLoja(lojaId: string): void {
   cache.delete(lojaId);
-  for (const chave of motivosCache.keys()) {
-    if (chave.startsWith(`${lojaId}:`)) motivosCache.delete(chave);
-  }
 }
 
 async function renovar(pool: db.PoolMinimo, lojaId: string, refreshToken: string): Promise<string> {
@@ -178,39 +171,3 @@ export const confirmarEntregaDaLoja = async (
   orderId: string,
   codigoCliente: string,
 ) => confirmarEntregaIfood(orderId, codigoCliente, await tokenParaLoja(pool, lojaId));
-
-// Motivos de cancelamento eram buscados 2x por cancelamento (abrir o
-// modal + validar no servidor ao confirmar). Cache de 60s por
-// loja+pedido cobre esse fluxo; se um motivo expirar nesse intervalo, o
-// iFood recusa a solicitação e o erro é tratado como sempre foi.
-// Solicitar o cancelamento invalida o cache daquele pedido.
-const motivosCache = new Map<
-  string,
-  { em: number; motivos: Awaited<ReturnType<typeof motivosCancelamentoIfood>> }
->();
-const MOTIVOS_CACHE_MS = 60_000;
-
-export const motivosCancelamentoDaLoja = async (
-  pool: db.PoolMinimo,
-  lojaId: string,
-  orderId: string,
-) => {
-  const chave = `${lojaId}:${orderId}`;
-  const emCache = motivosCache.get(chave);
-  if (emCache && Date.now() - emCache.em < MOTIVOS_CACHE_MS) return emCache.motivos;
-  const motivos = await motivosCancelamentoIfood(orderId, await tokenParaLoja(pool, lojaId));
-  if (motivosCache.size > 500) motivosCache.clear();
-  motivosCache.set(chave, { em: Date.now(), motivos });
-  return motivos;
-};
-
-export const solicitarCancelamentoDaLoja = async (
-  pool: db.PoolMinimo,
-  lojaId: string,
-  orderId: string,
-  codigoMotivo: string,
-  itens?: ItemCancelamentoIfood[],
-) => {
-  motivosCache.delete(`${lojaId}:${orderId}`);
-  return solicitarCancelamentoIfood(orderId, codigoMotivo, await tokenParaLoja(pool, lojaId), itens);
-};

@@ -8,8 +8,8 @@ import { newDb } from "pg-mem";
 import * as db from "../src/db.js";
 import { criarServidor } from "../src/server.js";
 import { hashToken } from "../src/seguranca.js";
+import { semearTeste } from "./seed.js";
 
-process.env.SEED_DEMO = "1";
 
 const memoria = newDb();
 const { Pool } = memoria.adapters.createPg();
@@ -19,7 +19,7 @@ let base = "";
 
 before(async () => {
   await db.migrar(pool);
-  await db.semearDemoSePedido(pool);
+  await semearTeste(pool);
   await new Promise<void>((r) => servidor.listen(0, r));
   base = `http://127.0.0.1:${(servidor.address() as { port: number }).port}`;
 });

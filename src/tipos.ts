@@ -47,7 +47,8 @@ export type StatusPedido =
   | "entregue"
   | "cancelado" // cancelado antes do despacho
   | "devolucao_pendente" // cancelado depois do despacho, aguardando retorno
-  | "devolvido";
+  | "devolvido"
+  | "nao_devolvido"; // cancelado despachado encerrado sem devolução (decisão da loja ou prazo de 24h)
 
 // Pagamento da rota de um pedido cancelado APÓS o despacho: não entra
 // automático no faturamento. Fica "pendente" até a loja escolher uma opção
@@ -69,15 +70,12 @@ export interface PagamentoRotaCancelada {
   lancamentoId?: string; // lançamento taxa_cancelada gerado pela decisão
 }
 
-// Solicitação de cancelamento de um pedido do iFood. O 202 do
-// /requestCancellation só aceita o pedido de cancelamento: o pedido só
-// cancela de verdade quando chega o evento CANCELLED. CARF recusa;
-// HANDSHAKE_DISPUTE é negociação iniciada pelo cliente (responder no
-// iFood/Gestor). Guardamos o estado para a tela nunca fingir que cancelou.
+// Cancelamento/negociação que CHEGA do iFood (a loja cancela direto no
+// painel do iFood — o RotaCerta é logística e não solicita cancelamento).
+// CAR/CARF/HANDSHAKE_DISPUTE são informativos; o pedido só cancela de
+// verdade quando chega o evento CANCELLED.
 // Item estruturado do pedido do iFood (detalhes oficiais: items[] com
 // id do catálogo, uniqueId da linha no pedido, externalCode e quantity).
-// Guardado para a loja poder selecionar os itens num cancelamento que
-// exige essa seleção (ex.: motivo 503, item indisponível).
 export interface ItemPedidoIfood {
   id?: string;
   uniqueId?: string;
@@ -91,13 +89,25 @@ export interface CancelamentoIfood {
   status: "solicitado" | "aguardando_cliente" | "recusado" | "confirmado";
   codigoMotivo?: string;
   motivo?: string;
-  // Itens que a loja selecionou ao solicitar (quando o motivo exige).
-  itensSelecionados?: ItemPedidoIfood[];
   solicitadoEm?: string;
   solicitadoPor?: string;
   atualizadoEm: string;
   mensagem?: string;
   prazoRespostaEm?: string; // handshake: responder antes deste prazo
+}
+
+// Desfecho de pedido despachado cancelado e NÃO devolvido: a loja decide
+// antes do prazo (não descontar / metade / total do valor do pedido) ou,
+// vencidas 24h do cancelamento sem devolução nem decisão, encerra
+// automático sem desconto. Some das telas; fica no extrato de rotas.
+export interface NaoDevolucao {
+  opcao: "nenhum" | "parcial" | "total" | "automatico";
+  valorPedido: number;
+  valorDescontado: number;
+  decididoPor: string; // nome de quem decidiu ("sistema" no automático)
+  decididoEm: string;
+  prazoEm: string; // cancelamento + 24h
+  lancamentoId?: string;
 }
 
 export interface Pedido {
@@ -138,10 +148,16 @@ export interface Pedido {
   tentativasCodigo: number; // códigos recusados (iFood ou conferência local)
   codigoBloqueadoAte?: string; // bloqueio temporário após muitas tentativas
   valorRecebido?: number; // dinheiro/cartão recebido na entrega (caixa da rota)
+  valorACobrar?: number; // a cobrar do cliente na entrega (iFood: payments.pending;
+  // manual: valor do pedido quando dinheiro/maquininha, ou informado pela loja)
   codigoDevolucao?: string; // gerado pela loja, só a loja vê
   pagamentoRotaCancelada?: PagamentoRotaCancelada; // só em cancelamento após despacho
-  cancelamentoIfood?: CancelamentoIfood; // solicitação/negociação no iFood
-  itensIfood?: ItemPedidoIfood[]; // itens estruturados (cancelamento com seleção)
+  cancelamentoIfood?: CancelamentoIfood; // cancelamento/negociação vindo do iFood
+  itensIfood?: ItemPedidoIfood[]; // itens estruturados do pedido iFood
+  // Retornos de despacho feitos dentro do app (troca de motoboy): o pedido
+  // voltou para a fila sem nenhuma comunicação com o iFood.
+  retornosDespacho?: RetornoDespacho[];
+  naoDevolucao?: NaoDevolucao;
   // Conclusão confirmada pelo iFood (CONCLUDED/DELIVERED): encerra o
   // pedido interno. semDespacho = concluiu sem rota local (sem taxa).
   conclusaoIfood?: { em: string; statusAnterior: string; semDespacho: boolean };
@@ -157,6 +173,28 @@ export interface Pedido {
     status: "pendente" | "aprovada" | "recusada";
     relatadoEm: string;
   };
+}
+
+export interface RetornoDespacho {
+  em: string;
+  autor: string; // quem retornou (loja ou despachante)
+  motoboyAnteriorId: string;
+  motoboyAnteriorNome: string;
+  despachadoEmAnterior?: string;
+}
+
+// Turnos de trabalho da loja. A diária é contabilizada uma vez por turno,
+// após a conclusão da primeira rota RECEBIDA (despachada) dentro do
+// horário do turno. valorDiaria opcional: sem ele vale a diária individual
+// do motoboy. Turno pode cruzar a meia-noite (ex.: noite 18:00–02:00).
+export type TurnoId = "manha" | "tarde" | "noite";
+export interface TurnoConfig {
+  id: TurnoId;
+  nome: string;
+  ativo: boolean;
+  inicio: string; // "HH:MM" no fuso da loja (America/Sao_Paulo)
+  fim: string; // "HH:MM"; menor que o início = termina no dia seguinte
+  valorDiaria?: number;
 }
 
 export interface FaixaRaio {
@@ -186,7 +224,8 @@ export type TipoLancamento =
   | "ajuste_localizacao"
   | "vale"
   | "pagamento"
-  | "estorno";
+  | "estorno"
+  | "desconto_nao_devolucao";
 
 export interface Lancamento {
   id: string;
@@ -197,6 +236,10 @@ export interface Lancamento {
   pedidoCodigo?: string;
   criadoEm: string;
   autor: string;
+  // Diária por turno: turno/data da instância e rota que gerou (auditoria).
+  turnoId?: TurnoId;
+  turnoData?: string; // AAAA-MM-DD do início do turno
+  pedidoId?: string;
 }
 
 export interface SolicitacaoFinanceira {
@@ -209,6 +252,24 @@ export interface SolicitacaoFinanceira {
   resolvidoEm?: string;
 }
 
+// Valor recebido pelo motoboy na entrega (dinheiro a devolver à loja ou
+// comprovante/notinha da maquininha). Nasce na conclusão da entrega,
+// desconta do saldo a receber enquanto pendente e sai do cálculo quando
+// a loja confirma o recebimento (quem confirmou + horário ficam no
+// histórico do motoboy).
+export interface SaldoADevolver {
+  id: string;
+  motoboyId: string;
+  pedidoId: string;
+  pedidoCodigo: string;
+  valor: number;
+  forma: "dinheiro" | "maquininha";
+  status: "pendente" | "devolvido";
+  criadoEm: string; // conclusão da entrega
+  confirmadoPor?: string; // nome de quem confirmou na loja
+  confirmadoEm?: string;
+}
+
 export interface Mensagem {
   id: string;
   motoboyId: string; // conversa é sempre loja <-> um motoboy
@@ -216,6 +277,8 @@ export interface Mensagem {
   autorNome: string;
   texto: string;
   criadoEm: string;
+  lidaPelaLojaEm?: string; // quando a loja/despachante abriu a conversa
+  lidaPeloMotoboyEm?: string; // quando o motoboy abriu a conversa
 }
 
 // Estado de UMA loja carregado do PostgreSQL (isolamento multi-loja: o
@@ -229,6 +292,7 @@ export interface Banco {
     lat: number;
     lng: number;
     ifoodMerchantId?: string; // loja no iFood (por loja; segredos da app ficam no servidor)
+    turnos?: TurnoConfig[]; // turnos de trabalho (manhã/tarde/noite)
     ativa?: boolean; // false = loja desativada pela plataforma (ninguém entra; dados preservados)
     desativadaEm?: string;
     desativadaPor?: string;
@@ -240,6 +304,10 @@ export interface Banco {
   tabelas: TabelaValores[];
   lancamentos: Lancamento[];
   solicitacoes: SolicitacaoFinanceira[];
+  saldosADevolver: SaldoADevolver[];
   mensagens: Mensagem[];
-  diariasLancadas: string[]; // "motoboyId:AAAA-MM-DD" para não duplicar a diária
+  // "motoboyId:turnoId:AAAA-MM-DD" (data do início do turno) — diária uma
+  // vez por motoboy/turno. Chaves antigas "motoboyId:AAAA-MM-DD" (regra
+  // anterior, diária por dia) continuam valendo como já lançadas naquele dia.
+  diariasLancadas: string[];
 }

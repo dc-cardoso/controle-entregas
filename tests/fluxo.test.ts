@@ -2,13 +2,13 @@
 // Rodar: npm test
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { bancoSeed } from "../src/banco.js";
+import { bancoSeed } from "./seed.js";
 import * as dom from "../src/dominio.js";
 
 function cenario() {
   const b = bancoSeed();
   const carlos = b.motoboys[0];
-  dom.definirAtivoHoje(b, carlos.id, true, "teste"); // lança a diária
+  dom.definirAtivoHoje(b, carlos.id, true, "teste"); // escala (diária é por turno, na 1ª rota concluída)
   return { b, carlos };
 }
 
@@ -123,7 +123,8 @@ test("cancelamento antes do despacho não gera pagamento nem pendência", () => 
     () => dom.decidirPagamentoRotaCancelada(b, p.id, "integral", "Admin"),
     /não tem pagamento/,
   );
-  assert.equal(dom.saldoMotoboy(b, carlos.id), carlos.diaria);
+  // sem rota concluída no turno, nenhuma diária foi contabilizada
+  assert.equal(dom.saldoMotoboy(b, carlos.id), 0);
 });
 
 test("pagamento parcial, vale com saldo negativo e pagamento integral", () => {
@@ -169,16 +170,18 @@ test("localização errada aprovada gera ajuste de valor", () => {
 });
 
 test("diária editável vale para próximos lançamentos, sem retroagir o extrato", () => {
-  const { b, carlos } = cenario(); // diária de R$ 80 já lançada hoje
+  const { b, carlos } = cenario();
+  const [p] = dom.despachar(b, [b.pedidos[0].id], carlos.id);
+  dom.confirmarEntrega(b, p.id, carlos.id, "4321"); // diária do turno: R$ 80
   const lancamentosAntes = b.lancamentos.map((l) => ({ ...l }));
   dom.alterarDiariaMotoboy(b, carlos.id, 95.5, "admin");
   assert.equal(carlos.diaria, 95.5);
   assert.equal(carlos.diariaAlteradaPor, "admin");
   assert.deepEqual(b.lancamentos, lancamentosAntes); // extrato antigo intacto
-  assert.equal(dom.saldoMotoboy(b, carlos.id), 80);
-  // próximo lançamento de diária (novo dia) já usa o valor novo
-  b.diariasLancadas = b.diariasLancadas.filter((c) => !c.startsWith(carlos.id + ":"));
-  dom.definirAtivoHoje(b, carlos.id, true, "teste");
+  // próximo turno (chave nova) já usa o valor novo
+  b.diariasLancadas = [];
+  const [p2] = dom.despachar(b, [b.pedidos[2].id], carlos.id);
+  dom.confirmarEntrega(b, p2.id, carlos.id, "4321");
   const diarias = b.lancamentos.filter((l) => l.tipo === "diaria").map((l) => l.valor);
   assert.deepEqual(diarias, [80, 95.5]);
   assert.throws(() => dom.alterarDiariaMotoboy(b, carlos.id, -1, "admin"), /válido/);

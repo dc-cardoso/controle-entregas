@@ -224,6 +224,26 @@
   @media (prefers-color-scheme:dark){.chip{color:#7fd8bb}}
   .chip.regiao{background:var(--sinal-fundo);color:var(--sinal-texto)}
 
+  /* ---- chat flutuante (todas as telas) ---- */
+  #chatFab{position:fixed;right:18px;bottom:calc(18px + env(safe-area-inset-bottom,0px));z-index:55;
+    width:60px;height:60px;border-radius:50%;border:0;background:var(--rota);color:#fff;
+    box-shadow:0 10px 26px -8px rgba(0,0,0,.45);display:none;align-items:center;justify-content:center;cursor:pointer}
+  #chatFab.visivel{display:flex}
+  #chatFab .bolinha{position:absolute;top:2px;right:2px;min-width:22px;height:22px;padding:0 6px;
+    border-radius:999px;background:#d92d20;color:#fff;font-size:12.5px;font-weight:850;
+    display:none;align-items:center;justify-content:center;border:2.5px solid var(--papel)}
+  #chatFab .bolinha.visivel{display:flex}
+  #chatPainel{position:fixed;right:14px;bottom:calc(88px + env(safe-area-inset-bottom,0px));z-index:56;
+    width:min(380px,calc(100vw - 28px));max-height:min(560px,calc(100dvh - 120px));display:none;
+    flex-direction:column;background:var(--cartao);border:1px solid var(--linha);border-radius:20px;
+    box-shadow:var(--sombra);overflow:hidden}
+  #chatPainel.aberto{display:flex}
+  #chatPainel .cab-chat{display:flex;align-items:center;gap:10px;padding:14px 16px;
+    background:var(--tinta);color:#eef6f2}
+  #chatPainel .cab-chat b{flex:1;font-size:16px}
+  #chatPainel .cab-chat button{background:rgba(255,255,255,.12);color:#eef6f2;border:0;
+    border-radius:999px;padding:7px 13px;font-weight:750;cursor:pointer}
+  #chatPainel .chat-form{padding:10px;border-top:1px solid var(--linha)}
   /* ---- chat ---- */
   #chat{max-height:260px;overflow:auto;display:flex;flex-direction:column;gap:7px;
     padding:4px 2px;margin-bottom:11px}
@@ -300,7 +320,6 @@
     <div class="sub" style="color:var(--suave)">ÁREA DO MOTOBOY</div></div>
   </div>
   <h2>Entrar</h2>
-  <p class="muted">Demonstração: telefone 61999990001 / senha 1234<br>(Carlos; Rafael é …0002, Diego é …0003)</p>
   <input id="loginUsuario" placeholder="telefone" autocomplete="username" inputmode="tel" aria-label="Telefone">
   <input id="loginSenha" type="password" placeholder="senha" autocomplete="current-password"
     onkeydown="if(event.key==='Enter')entrar()" aria-label="Senha">
@@ -329,12 +348,12 @@
     <button role="tab" data-aba-btn="entregas" class="ativa" onclick="trocarAba('entregas')">
       <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21s7-6.1 7-11a7 7 0 1 0-14 0c0 4.9 7 11 7 11Z"/><circle cx="12" cy="10" r="2.8"/></svg>
       Entregas <span class="badge" id="badgeEntregas" hidden>0</span></button>
+    <button role="tab" data-aba-btn="devolver" onclick="trocarAba('devolver')">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><rect x="2.5" y="6" width="19" height="12" rx="2.5"/><circle cx="12" cy="12" r="2.6"/></svg>
+      Saldo a devolver <span class="badge" id="badgeDevolver" hidden>0</span></button>
     <button role="tab" data-aba-btn="faturamento" onclick="trocarAba('faturamento')">
       <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><rect x="3" y="6" width="18" height="13" rx="2.5"/><path d="M3 10h18"/></svg>
       Faturamento</button>
-    <button role="tab" data-aba-btn="chat" onclick="trocarAba('chat')">
-      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a8 8 0 0 1-8 8H4l2.3-2.9A8 8 0 1 1 21 12Z"/></svg>
-      Chat</button>
   </nav>
 
   <section class="bloco ativa" data-aba="entregas">
@@ -348,14 +367,10 @@
     <div id="pedidos"></div>
   </section>
 
-  <section class="bloco" data-aba="chat">
-    <h2><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a8 8 0 0 1-8 8H4l2.3-2.9A8 8 0 1 1 21 12Z"/></svg>Chat com a loja</h2>
-    <div id="chat"></div>
-    <div class="chat-form">
-      <input id="chatTexto" placeholder="mensagem para a loja"
-        onkeydown="if(event.key==='Enter')enviarChat()" aria-label="Mensagem para a loja">
-      <button onclick="enviarChat()">Enviar</button>
-    </div>
+  <section class="bloco" data-aba="devolver">
+    <h2>Saldo a devolver</h2>
+    <p class="desc">Dinheiro e notinhas da maquininha que você recebeu nas entregas. Entregue na loja e ela confirma aqui — enquanto não confirmar, o valor desconta do seu saldo a receber.</p>
+    <div id="saldoDevolver"></div>
   </section>
 
   <section class="bloco" data-aba="faturamento">
@@ -367,6 +382,20 @@
   <button class="sec sair" onclick="sair()">Sair</button>
   <button class="sec sair" onclick="sairTodos()">Sair de todos os aparelhos</button>
 </main>
+<button id="chatFab" onclick="alternarChatFlutuante()" aria-label="Abrir chat com a loja">
+  <svg width="27" height="27" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a8 8 0 0 1-8 8H4l2.3-2.9A8 8 0 1 1 21 12Z"/></svg>
+  <span class="bolinha" id="chatFabBolinha">0</span>
+</button>
+<div id="chatPainel" role="dialog" aria-label="Chat com a loja">
+  <div class="cab-chat"><b>Chat com a loja</b>
+    <button onclick="fecharChatFlutuante()" aria-label="Fechar chat">Fechar</button></div>
+  <div id="chat"></div>
+  <div class="chat-form">
+    <input id="chatTexto" placeholder="mensagem para a loja"
+      onkeydown="if(event.key==='Enter')enviarChat()" aria-label="Mensagem para a loja">
+    <button onclick="enviarChat()">Enviar</button>
+  </div>
+</div>
 <div id="trocaSenhaObrigatoria" style="display:none;position:fixed;inset:0;background:rgba(14,27,24,.72);z-index:60;padding:20px;overflow:auto">
   <div style="max-width:400px;margin:9vh auto;background:var(--cartao);padding:30px 28px;border-radius:20px;box-shadow:var(--sombra);border:1px solid var(--linha)">
     <h2 style="margin:0 0 4px">Troque sua senha</h2>
@@ -593,6 +622,7 @@ function render(){
   $('saldoMeta').textContent = dados.saldo<0
     ? 'Saldo negativo (vale) — as próximas rotas abatem esse valor.'
     : `${entregas} ${entregas===1?'entrega concluída':'entregas concluídas'} · diária + taxas`;
+  renderSaldoDevolver();
   const devolucoes = dados.pedidos.filter(p=>p.status==='devolucao_pendente');
   const aguardandoDecisao = dados.pedidos.filter(p=>p.pagamentoRotaCancelada?.status==='pendente');
   $('alertas').innerHTML = (devolucoes.length
@@ -621,7 +651,7 @@ function render(){
         onclick="alternarPedido('${p.id}')">
         <span class="cab">
           <span class="codigo">#${esc(p.codigo)}</span>
-          <span class="status ${cancelado?'devolucao':''}">${p.status==='devolvido'?'Cancelado — devolvido':cancelado?'Cancelado — devolver':'Em rota'}</span>
+          <span class="status ${cancelado?'devolucao':''}">${p.status==='devolvido'?'Cancelado — devolvido':cancelado?'Cancelado — retornar à loja':'Em rota'}</span>
         </span>
         <span class="resumo-meta">${esc(p.bairro)} · Valor da rota <b>${brl(p.valorRota)}</b></span>
         <span class="mini-faixas">${miniPagamento(p)}${p.temBebida?`<span class="mini-faixa bebida">${ICO.bebida} TEM BEBIDA</span>`:''}${p.status==='devolucao_pendente'?`<span class="mini-faixa cancelado">${ICO.alerta} DEVOLVER NA LOJA</span>`:''}${aguardando?`<span class="mini-faixa aguardando">${ICO.alerta} PAGAMENTO AGUARDANDO A LOJA</span>`:''}</span>
@@ -660,6 +690,8 @@ function render(){
           <b>${{integral:'integral',parcial:'parcial (metade)',nenhum:'nenhum pagamento'}[p.pagamentoRotaCancelada.opcao]}</b>
           (${brl(p.pagamentoRotaCancelada.valorPago)}) — já está no seu extrato.</div></div>`:''}
         ${p.status==='devolucao_pendente'?`<div class="confirmar">
+          <p style="margin:0 0 10px"><b>Pedido cancelado.</b> Retorne à loja com o pedido para devolver e solicite o código de devolução.</p>
+          <button class="sec" style="width:100%;margin-bottom:12px" onclick="solicitarCodigoDevolucao('${p.id}')">Solicitar código de devolução à loja</button>
           <label for="dev-${p.id}">Código de devolução (a loja informa na devolução)</label>
           <div class="campos">
             <input id="dev-${p.id}" class="codigo-cliente" placeholder="····" size="20" autocomplete="off" aria-label="····">
@@ -673,6 +705,8 @@ function render(){
     || `<div class="vazio">${ICO.rotaVazia}<b>Nenhuma entrega agora</b>
         <p>Quando a loja despachar um pedido para você, ele aparece aqui com a rota pronta.</p></div>`;
 
+  $('chatFab').classList.add('visivel');
+  atualizarBolinhaChat();
   $('chat').innerHTML = dados.mensagens.map(m=>
     `<div class="msg ${m.de==='loja'?'loja':'eu'}">${esc(m.texto)}<span class="hora">${new Date(m.criadoEm).toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'})}</span></div>`).join('')
     || '<p class="muted" style="text-align:center">Nenhuma mensagem ainda.</p>';
@@ -783,6 +817,63 @@ async function enviarGps(){
   if(!gps){ $('gpsAviso').textContent = 'GPS indisponível neste navegador.'; return; }
   await api('/api/meu/localizacao','POST',gps);
   $('gpsAviso').textContent = 'Localização enviada ' + new Date().toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'});
+}
+let chatAberto = false;
+function atualizarBolinhaChat(){
+  const n = dados?.chatNaoLidas || 0;
+  const bolinha = $('chatFabBolinha');
+  if(bolinha){ bolinha.textContent = n; bolinha.classList.toggle('visivel', n>0); }
+}
+async function renderSaldoDevolver(){
+  const caixa = $('saldoDevolver');
+  if(!caixa || !dados) return;
+  const saldos = dados.saldosADevolver || [];
+  const pendentes = saldos.filter(x=>x.status==='pendente');
+  const devolvidos = saldos.filter(x=>x.status==='devolvido').slice(-20).reverse();
+  const total = dados.totalADevolver ?? pendentes.reduce((a,x)=>a+x.valor,0);
+  const badge = $('badgeDevolver');
+  if(badge){ badge.hidden = pendentes.length===0; badge.textContent = pendentes.length; }
+  const forma = f => f==='dinheiro' ? 'Dinheiro' : 'Maquininha (notinha)';
+  const meta = $('saldoMeta');
+  if(meta && total>0){
+    meta.textContent = `${brl(dados.saldoBruto ?? dados.saldo+total)} de diárias e taxas − ${brl(total)} a devolver = ${brl(dados.saldo)}`;
+  }
+  caixa.innerHTML =
+    (pendentes.length
+      ? `<p><b>Total a devolver: ${brl(total)}</b></p>` + pendentes.map(x=>
+          `<div class="lanc"><span class="desc-l"><b>Pedido #${esc(x.pedidoCodigo)}</b> · ${forma(x.forma)}
+            <br><small class="muted">recebido em ${new Date(x.criadoEm).toLocaleString('pt-BR')}</small></span>
+            <span class="valor neg">− ${brl(x.valor)}</span></div>`).join('')
+      : '<p class="muted">Nada a devolver. </p>')
+    + (devolvidos.length
+      ? '<h3>Já devolvidos</h3>' + devolvidos.map(x=>
+          `<div class="lanc"><span class="desc-l"><b>Pedido #${esc(x.pedidoCodigo)}</b> · ${forma(x.forma)}
+            <br><small class="muted">recebimento confirmado por ${esc(x.confirmadoPor||'')} em ${x.confirmadoEm?new Date(x.confirmadoEm).toLocaleString('pt-BR'):''}</small></span>
+            <span class="valor pos">${brl(x.valor)}</span></div>`).join('')
+      : '');
+}
+async function alternarChatFlutuante(){
+  chatAberto = !chatAberto;
+  $('chatPainel').classList.toggle('aberto', chatAberto);
+  if(chatAberto){
+    const el = $('chat'); if(el) el.scrollTop = el.scrollHeight;
+    try{
+      await api('/api/chat/marcar-lido','POST',{});
+      if(dados) dados.chatNaoLidas = 0;
+      atualizarBolinhaChat();
+    }catch(e){ /* próxima atualização sincroniza */ }
+  }
+}
+function fecharChatFlutuante(){
+  chatAberto = false;
+  $('chatPainel').classList.remove('aberto');
+}
+async function solicitarCodigoDevolucao(id){
+  try{
+    const d = await api(`/api/pedidos/${id}/solicitar-codigo-devolucao`,'POST',{});
+    toast(d.aviso || 'Código solicitado à loja no chat.');
+    recarregar();
+  }catch(e){ toast(e.message,true); }
 }
 async function enviarChat(){
   if(!$('chatTexto').value.trim()) return;
