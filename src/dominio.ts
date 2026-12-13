@@ -429,6 +429,35 @@ export function concluirPedidoIfood(b: Banco, pedidoId: string, em = agora()) {
   return p;
 }
 
+// Saída manual de emergência: a loja encerra localmente um pedido
+// despachado preso (já concluído/cancelado fora do app e divergente
+// aqui). Sem chamar o iFood; taxa lançada uma vez se houve rota e ainda
+// não foi lançada. Idempotente em pedido já terminal.
+export function encerrarPedidoPreso(b: Banco, pedidoId: string, autor: string, em = agora()) {
+  const p = buscarPedido(b, pedidoId);
+  if (["entregue", "cancelado", "devolvido"].includes(p.status)) return p;
+  if (p.status !== "despachado")
+    throw new ErroDominio("Só pedido despachado pode ser encerrado manualmente como preso");
+  const anterior = p.status;
+  p.encerramentoManual = { em, autor, statusAnterior: anterior };
+  p.status = "entregue";
+  p.entregueEm = em;
+  if (p.motoboyId) {
+    // Idempotência pelo status terminal acima — nunca pelo código de
+    // exibição, que se repete entre pedidos diferentes.
+    lancar(b, {
+        motoboyId: p.motoboyId,
+        tipo: "taxa_entrega",
+        valor: p.valorRota ?? 0,
+        descricao: `Entrega pedido ${p.codigo} (${p.bairro}) — encerramento manual pela loja (pedido preso)`,
+        pedidoCodigo: p.codigo,
+        autor,
+      });
+    atualizarStatusMotoboy(b, p.motoboyId);
+  }
+  return p;
+}
+
 // Devolução confirmada pelo iFood (DELIVERY_RETURNED_TO_ORIGIN): baixa a
 // devolução pendente sem apagar a decisão de pagamento da rota. Sem
 // regressão a partir de entregue/cancelado.

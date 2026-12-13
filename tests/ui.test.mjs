@@ -1065,6 +1065,9 @@ for (const [rotulo, caminho] of [
   ok(html.includes('id="btnAtualizarPedidos"') && html.includes("Atualizar pedidos")
      && html.includes("/api/ifood/atualizar-pedidos"),
      rotulo + ": botão Atualizar pedidos presente");
+  ok(html.includes("Remover da fila (pedido preso)") && html.includes("encerrarPedidoPreso")
+     && html.includes("/encerrar-preso"),
+     rotulo + ": saída manual de emergência para pedido preso presente");
   const chamadas = [];
   const w = abrirPainel(html, chamadas);
   const d = w.document;

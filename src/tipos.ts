@@ -145,6 +145,9 @@ export interface Pedido {
   // Conclusão confirmada pelo iFood (CONCLUDED/DELIVERED): encerra o
   // pedido interno. semDespacho = concluiu sem rota local (sem taxa).
   conclusaoIfood?: { em: string; statusAnterior: string; semDespacho: boolean };
+  // Saída manual de emergência da loja (pedido preso já concluído/
+  // cancelado fora do app): encerra localmente, auditado, sem iFood.
+  encerramentoManual?: { em: string; autor: string; statusAnterior: string };
   // Último evento informativo do iFood registrado (rastreamento etc.),
   // para auditar sem duplicar em repetição de polling/webhook.
   ultimoEventoIfood?: { codigo: string; em: string };

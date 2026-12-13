@@ -53,6 +53,7 @@ const CODIGOS_CURTOS: Record<string, string> = {
   RTP: "READY_TO_PICKUP",
   DSP: "DISPATCHED",
   CON: "CONCLUDED",
+  DLV: "DELIVERED",
   CAN: "CANCELLED",
   CAR: "CANCELLATION_REQUESTED",
   CARF: "CANCELLATION_REQUEST_FAILED",
@@ -365,10 +366,23 @@ export function mapearDetalhesPedidoIfood(
 // entra (nem fica) na fila de logística.
 export function codigoStatusDosDetalhes(detalhesBrutos: unknown): string | null {
   const d = objeto(detalhesBrutos);
-  const bruto = (texto(d.orderStatus) || texto(d.status) || texto(d.state))
-    .toUpperCase().slice(0, 64);
+  // ATENÇÃO (causa raiz dos pedidos presos): a lista oficial de campos
+  // dos detalhes NÃO inclui status — em produção a resposta pode vir
+  // sem nenhum destes campos. Por isso a reconciliação também registra
+  // diagnóstico quando o status está ausente e a saída manual da loja
+  // existe; nunca presumimos conclusão sem evidência.
+  const bruto = (
+    texto(d.orderStatus) || texto(d.status) || texto(d.state) ||
+    texto(objeto(d.delivery).status) || texto(objeto(d.order).status)
+  ).toUpperCase().slice(0, 64);
   if (!bruto) return null;
   return CODIGOS_CURTOS[bruto] ?? bruto;
+}
+
+// Nomes dos campos de topo dos detalhes (só nomes, nunca valores) para
+// o diagnóstico mostrar por que a reconciliação não viu status.
+export function camposDosDetalhes(detalhesBrutos: unknown): string[] {
+  return Object.keys(objeto(detalhesBrutos)).slice(0, 40);
 }
 const CODIGOS_TERMINAIS = new Set(["CONCLUDED", "DELIVERED", "CANCELLED"]);
 const ORDEM_STATUS: Record<string, number> = {
@@ -916,6 +930,7 @@ export function criarSincronizadorIfood(
   // antigos (no máximo 1x a cada 2 min por pedido) e encerra quem já
   // terminou — ele sai da fila de logística na sincronização.
   const ultimaReconciliacao = new Map<string, number>();
+  const diagnosticoReconciliacao = new Set<string>();
   async function reconciliarAtivos(
     loja: LojaAlvo,
     token: string,
@@ -937,7 +952,22 @@ export function criarSincronizadorIfood(
         try {
           const detalhes = await detalhesPedido(ativo.ifoodOrderId, token);
           const codigo = codigoStatusDosDetalhes(detalhes);
-          if (!codigo || !CODIGOS_TERMINAIS.has(codigo)) return;
+          if (!codigo || !CODIGOS_TERMINAIS.has(codigo)) {
+            // Diagnóstico sanitizado (só nomes de campos e o status
+            // lido, se houver): é o que permite descobrir por que um
+            // pedido concluído fora do app não foi removido.
+            const chaveDiag = `${ativo.ifoodOrderId}:${codigo ?? "sem-status"}`;
+            if (!diagnosticoReconciliacao.has(chaveDiag)) {
+              diagnosticoReconciliacao.add(chaveDiag);
+              await db.auditar(pool, loja.id, null, "ifood.reconciliacao_sem_remocao", {
+                orderId: ativo.ifoodOrderId,
+                statusLocal: ativo.status,
+                statusDetalhes: codigo,
+                camposDetalhes: camposDosDetalhes(detalhes),
+              }).catch(() => {});
+            }
+            return;
+          }
           const r = await processarEventoIfood(pool, {
             id: `reconciliacao:${ativo.ifoodOrderId}:${codigo}`,
             code: codigo,
@@ -957,6 +987,7 @@ export function criarSincronizadorIfood(
       }));
     }
     if (ultimaReconciliacao.size > 1000) ultimaReconciliacao.clear();
+    if (diagnosticoReconciliacao.size > 1000) diagnosticoReconciliacao.clear();
   }
 
   async function executarCiclo(
@@ -977,16 +1008,40 @@ export function criarSincronizadorIfood(
     try {
       const todas = await db.listarLojasPollingIfood(pool);
       const lojas = lojaId ? todas.filter((l) => l.id === lojaId) : todas;
-      const distribuidas = lojas.filter((l) => l.distribuidoConectado);
+      // Loja com conexão distribuída em QUALQUER status entra na
+      // tentativa (antes, "precisa reconectar" a excluía do polling E
+      // do centralizado — reconciliação nunca rodava e o pedido preso
+      // nunca saía). Se o token dela falhar e houver merchantId, cai
+      // para a consulta centralizada no mesmo ciclo.
+      const distribuidas = lojas.filter((l) => l.temConexaoDistribuida);
+      const falhaTokenDistribuido = new Set<string>();
       const centralizadas = lojas.filter((l) => !l.temConexaoDistribuida && l.merchantId);
 
       for (const loja of distribuidas) {
         const chave = `distribuido:${loja.id}`;
         if (!devido(chave, agoraMs, forcar)) continue;
         resumo.lojasConsultadas += 1;
+        let token: string;
         try {
-          const token = await tokenDaLoja(pool, loja.id);
-          if (!token) throw new ErroIfood("autenticacao", 401);
+          const obtido = await tokenDaLoja(pool, loja.id);
+          if (!obtido) throw new ErroIfood("autenticacao", 401);
+          token = obtido;
+        } catch (e) {
+          // Só falha de token/refresh cai para o centralizado; falha
+          // de polling não repete a consulta pelo outro caminho.
+          resumo.falhas += 1;
+          const tentativa = registrarFalha(chave, agoraMs, e);
+          falhaTokenDistribuido.add(loja.id);
+          if (loja.merchantId && !centralizadas.some((l) => l.id === loja.id)) {
+            centralizadas.push(loja);
+          }
+          await registrarErroIfood(pool, e, { lojaId: loja.id, tentativa });
+          await db
+            .registrarSincronizacaoIfood(pool, loja.id, { erro: mensagemErroIfood(e) })
+            .catch(() => {});
+          continue;
+        }
+        try {
           const eventos = await buscarEventos(
             token,
             loja.merchantId ? [loja.merchantId] : undefined,
@@ -1050,7 +1105,9 @@ export function criarSincronizadorIfood(
                 .registrarSincronizacaoIfood(pool, loja.id, {
                   verificou: true,
                   pedidoRecebido: lojasComPedidoNovo.has(loja.id),
-                  erro: falhasLote ? undefined : null,
+                  // Fallback centralizado não apaga o aviso de
+                  // reconectar a conexão distribuída da loja.
+                  erro: falhasLote || falhaTokenDistribuido.has(loja.id) ? undefined : null,
                 })
                 .catch(() => {}),
             ),

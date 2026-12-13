@@ -1419,7 +1419,7 @@ function render(){
           ${botaoCancelarPedido(p,'Cancelar')}
         </div>`
       : `<div class="obs"><b>Obs. da loja:</b> ${esc(p.observacaoLoja||'—')} <span class="muted">(travada após o despacho)</span></div>
-        ${p.status==='despachado'?`<div class="rodape">${botaoCancelarPedido(p,'Cancelar e pedir devolução')}</div>`:''}`}
+        ${p.status==='despachado'?`<div class="rodape">${botaoCancelarPedido(p,'Cancelar e pedir devolução')}<button class="sec mini" onclick="encerrarPedidoPreso('${p.id}','${escJs(p.codigo)}')">Remover da fila (pedido preso)</button></div>`:''}`}
     </article>`).join('')
     || `<div class="vazio">${ICO.rotaVazia}<b>Nenhum pedido ativo</b>
         <p>Quando um pedido do iFood chegar, ele aparece aqui em até ~30 segundos.</p></div>`;
@@ -2199,6 +2199,11 @@ async function editarPedido(id){
   }catch(e){ toast(e.message,true); }
 }
 async function acaoPedido(id,acao){ try{ await api(`/api/pedidos/${id}/${acao}`,'POST',{}); recarregar(); }catch(e){ toast(e.message,true); } }
+async function encerrarPedidoPreso(id,codigo){
+  if(!confirm('Encerrar o pedido '+codigo+' manualmente e remover da fila?\n\nUse SOMENTE se ele já foi concluído ou cancelado fora do app (ex.: código digitado no Portal do Parceiro) e ficou preso aqui. Isso encerra só no RotaCerta, sem chamar o iFood, e fica registrado.')) return;
+  try{ const d=await api(`/api/pedidos/${id}/encerrar-preso`,'POST',{confirmar:true}); toast(d.mensagem||'Pedido removido da fila.'); recarregar(); }
+  catch(e){ toast(e.message,true); }
+}
 async function decidirPagamentoCancelamento(id){
   const marcada = document.querySelector(`input[name="opcao-cancel-${id}"]:checked`);
   const opcao = marcada ? marcada.value : decisaoCancelamentoSel[id];

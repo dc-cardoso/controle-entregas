@@ -415,6 +415,14 @@ ALTER TABLE pedidos ADD COLUMN IF NOT EXISTS codigo_cliente_esperado_cifrado TEX
 ALTER TABLE pedidos ADD COLUMN IF NOT EXISTS codigo_bloqueado_ate TEXT;
 `,
   },
+  {
+    // Saída manual de emergência da loja (pedido despachado preso já
+    // concluído/cancelado fora do app): registro auditável do encerramento.
+    versao: 11,
+    sql: `
+ALTER TABLE pedidos ADD COLUMN IF NOT EXISTS encerramento_manual JSONB;
+`,
+  },
 ];
 
 export async function migrar(pool: Consultavel): Promise<void> {
@@ -602,6 +610,7 @@ export async function carregarLoja(
       cancelamentoIfood: json(p.cancelamento_ifood) as Banco["pedidos"][number]["cancelamentoIfood"],
       itensIfood: json(p.itens_ifood) as Banco["pedidos"][number]["itensIfood"],
       conclusaoIfood: json(p.conclusao_ifood) as Banco["pedidos"][number]["conclusaoIfood"],
+      encerramentoManual: json(p.encerramento_manual) as Banco["pedidos"][number]["encerramentoManual"],
       ultimoEventoIfood: json(p.ultimo_evento_ifood) as Banco["pedidos"][number]["ultimoEventoIfood"],
       localizacaoErrada: json(p.localizacao_errada) as Banco["pedidos"][number]["localizacaoErrada"],
     })),
@@ -812,7 +821,7 @@ export async function salvarLoja(
      "distancia_confirmacao_m", "tentativas_codigo", "valor_recebido",
      "codigo_devolucao_cifrado", "pagamento_rota_cancelada", "localizacao_errada",
      "cancelamento_ifood", "itens_ifood", "conclusao_ifood", "ultimo_evento_ifood",
-     "codigo_cliente_esperado_cifrado", "codigo_bloqueado_ate"],
+     "codigo_cliente_esperado_cifrado", "codigo_bloqueado_ate", "encerramento_manual"],
     alterados(b.pedidos, antes?.pedidos, (p) => p.id).map((p) => [
       p.id, lojaId, p.codigo, cifrar(p.localizador), p.ifoodOrderId ?? null, p.cliente,
       p.itensResumo, p.endereco, p.bairro, p.lat, p.lng, p.pagamento, p.trocoPara ?? null,
@@ -831,6 +840,7 @@ export async function salvarLoja(
       p.ultimoEventoIfood ? JSON.stringify(p.ultimoEventoIfood) : null,
       p.codigoClienteEsperado ? cifrar(p.codigoClienteEsperado) : null,
       p.codigoBloqueadoAte ?? null,
+      p.encerramentoManual ? JSON.stringify(p.encerramentoManual) : null,
     ]),
     "(id)",
     ["codigo", "localizador_cifrado", "ifood_order_id", "cliente", "itens_resumo",
@@ -842,7 +852,7 @@ export async function salvarLoja(
      "tentativas_codigo", "valor_recebido", "codigo_devolucao_cifrado",
      "pagamento_rota_cancelada", "localizacao_errada", "cancelamento_ifood",
      "itens_ifood", "conclusao_ifood", "ultimo_evento_ifood",
-     "codigo_cliente_esperado_cifrado", "codigo_bloqueado_ate"],
+     "codigo_cliente_esperado_cifrado", "codigo_bloqueado_ate", "encerramento_manual"],
   );
   await apagarRemovidos(tx, "pedidos", lojaId, removidos(b.pedidos, antes?.pedidos, (p) => p.id));
   // Tabelas de valores são versionadas: chave natural (loja_id, versao).

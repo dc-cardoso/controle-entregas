@@ -111,6 +111,18 @@
      remove da tela dele e avisa "já estava concluído no iFood". Código
      correto aceito também remove o pedido da tela do motoboy na mesma
      resposta, sem esperar refresh.
+     **Limite real dos detalhes:** a lista oficial de campos dos
+     detalhes do pedido não inclui status — a resposta pode vir sem
+     `orderStatus`/`status`. Nesse caso a reconciliação registra
+     diagnóstico sanitizado (`ifood.reconciliacao_sem_remocao`, só nomes
+     de campos) e quem destrava é: recusa de inelegibilidade do
+     `verifyDeliveryCode` (404/409/412 ou mensagem de já
+     concluído/verificado), que reconcilia e remove sem contar código
+     errado; ou a **saída manual de emergência** da loja — botão
+     "Remover da fila (pedido preso)" no card despachado, com
+     confirmação, auditoria, taxa uma vez e sem chamar o iFood. Usar
+     só quando o pedido já foi concluído/cancelado fora do app (ex.:
+     código digitado no Portal do Parceiro). Motoboy não pode usar.
    - Demais eventos oficiais tratados/registrados: `DISPATCHED`/`DSP`
      feito fora do RotaCerta tira o pedido da fila de despacho (sem
      inventar motoboy/valor); `DELIVERY_RETURNED_TO_ORIGIN`/`DRDO` baixa

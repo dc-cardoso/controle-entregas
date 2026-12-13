@@ -1106,7 +1106,8 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
             pedidos: (enxuto
               ? b.pedidos.filter(
                   (p) =>
-                    !["entregue", "cancelado"].includes(p.status) ||
+                    (!["entregue", "cancelado", "devolvido"].includes(p.status) &&
+                      !p.conclusaoIfood && !p.encerramentoManual) ||
                     p.pagamentoRotaCancelada?.status === "pendente",
                 )
               : b.pedidos
@@ -1967,10 +1968,31 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
         // consulta motivos. Garantido no servidor, não só escondendo botão.
         if (
           usuario.perfil === "motoboy" &&
-          ["cancelar", "motivos-cancelamento", "decidir-pagamento-cancelamento"].includes(acao)
+          ["cancelar", "motivos-cancelamento", "decidir-pagamento-cancelamento", "encerrar-preso"].includes(acao)
         ) {
           return responder(res, 403, {
             erro: "Só a loja pode solicitar o cancelamento de um pedido. Fale com a loja pelo chat.",
+          });
+        }
+        if (acao === "encerrar-preso" && ehLoja) {
+          // Saída manual de emergência: pedido despachado preso já
+          // concluído/cancelado fora do app. Exige confirmação
+          // explícita, encerra só localmente (sem chamar o iFood),
+          // taxa uma vez e auditoria completa.
+          if (corpo.confirmar !== true)
+            return responder(res, 400, {
+              erro: "Confirme o encerramento manual: use só se o pedido já foi concluído ou cancelado fora do app.",
+            });
+          const pedido = await naLoja(async (b, tx) => {
+            const p = dom.encerrarPedidoPreso(b, id, usuario.nome);
+            await db.auditar(tx, lojaId, usuario.id, "pedido.encerramento_manual", {
+              codigo: p.codigo, statusAnterior: p.encerramentoManual?.statusAnterior,
+            });
+            return pedidoParaLoja(p);
+          });
+          return responder(res, 200, {
+            pedido, removerDaTela: true,
+            mensagem: "Pedido encerrado manualmente e removido da fila.",
           });
         }
         if (acao === "pronto" && ehLoja) {
@@ -2343,17 +2365,40 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
                 // inclusive com 400 — mas isso NÃO é código errado.
                 // Confere os detalhes primeiro: se concluiu, reconcilia
                 // na hora, sai da tela do motoboy e não conta tentativa.
+                let conferenciaFalhou = false;
                 {
+                  // Evidência de pedido já terminal: status nos
+                  // detalhes (quando a API manda — a lista oficial de
+                  // campos pode não trazer status) OU recusa por
+                  // inelegibilidade/estado (404/409/412) OU mensagem
+                  // de já concluído/verificado. Sem evidência e sem
+                  // conseguir conferir, NÃO chamamos de código errado.
                   let jaConcluido = false;
-                  try {
-                    const detalhes = (await detalhesPedidoDaLoja(
-                      pool, lojaId, preparo.ifoodOrderId,
-                    )) as Record<string, unknown> | null;
-                    const st = String(
-                      detalhes?.orderStatus ?? detalhes?.status ?? detalhes?.state ?? "",
-                    ).toUpperCase();
-                    jaConcluido = st === "CONCLUDED" || st === "DELIVERED" || st === "CON" || st === "DLV";
-                  } catch { /* sem detalhes, segue o tratamento do erro */ }
+                  const erroVerify = e as { status?: number; codigoErro?: string; mensagemIfood?: string };
+                  const textoErro = `${erroVerify.codigoErro ?? ""} ${erroVerify.mensagemIfood ?? ""}`.toLowerCase();
+                  if (
+                    [404, 409, 412].includes(erroVerify.status ?? 0) ||
+                    /already|concluded|delivered|verified|já conclu|ja conclu|finalizad/.test(textoErro)
+                  ) jaConcluido = true;
+                  if (!jaConcluido) {
+                    try {
+                      const detalhes = (await detalhesPedidoDaLoja(
+                        pool, lojaId, preparo.ifoodOrderId,
+                      )) as Record<string, unknown> | null;
+                      const st = String(
+                        detalhes?.orderStatus ?? detalhes?.status ?? detalhes?.state ??
+                        (detalhes?.delivery as Record<string, unknown> | undefined)?.status ?? "",
+                      ).toUpperCase();
+                      jaConcluido = ["CONCLUDED", "DELIVERED", "CON", "DLV", "CANCELLED", "CAN"].includes(st);
+                      if (!st) {
+                        await db.auditar(pool, lojaId, usuario.id, "ifood.reconciliacao_sem_remocao", {
+                          orderId: preparo.ifoodOrderId, origem: "confirmar_entrega",
+                          statusDetalhes: null,
+                          camposDetalhes: detalhes ? Object.keys(detalhes).slice(0, 40) : [],
+                        }).catch(() => {});
+                      }
+                    } catch { conferenciaFalhou = true; }
+                  }
                   if (jaConcluido) {
                     const pedido = await naLoja(async (b, tx) => {
                       const p = dom.concluirPedidoIfood(b, id);
@@ -2374,6 +2419,14 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
                       mensagem: "Este pedido já estava concluído no iFood. Ele foi removido da sua tela — boa rota!",
                     });
                   }
+                }
+                if (conferenciaFalhou && (e as { status?: number }).status !== 422) {
+                  await registrarErroIfood(pool, e, {
+                    lojaId, contexto: { origem: "confirmar_entrega", conferenciaFalhou: true },
+                  });
+                  return responder(res, 502, {
+                    erro: "Não consegui confirmar com o iFood se este pedido já foi concluído, então não vou tratar como código errado. O pedido continua em rota — tente de novo em instantes ou peça para a loja verificar.",
+                  });
                 }
                 if (erroCodigoEntregaRecusado(e)) {
                   const r = await registrarRecusa("ifood");
@@ -2471,6 +2524,7 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
               .filter(
                 (p) =>
                   p.motoboyId === id &&
+                  !p.conclusaoIfood && !p.encerramentoManual &&
                   (["despachado", "devolucao_pendente"].includes(p.status) ||
                     p.pagamentoRotaCancelada?.status === "pendente"),
               )
