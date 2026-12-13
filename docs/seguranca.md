@@ -254,3 +254,31 @@ faturamento ou conversas das lojas.
 - Push/GPS em segundo plano do APK ainda não existem; o token do APK fica
   no armazenamento do app (padrão Capacitor) — migrar para armazenamento
   seguro do Android antes da loja de aplicativos.
+
+## Auditoria geral de 2026-12-12 (correções aplicadas)
+
+- **XSS em `onclick`**: nome/login interpolados em atributo com `esc()`
+  sozinho eram decodificados pelo navegador antes do JavaScript rodar
+  (nome com aspas quebrava a string). Todas as telas usam `escJs`
+  (`JSON.stringify` + escape HTML) nesses pontos.
+- **Expurgo LGPD por loja**: o botão do administrador expurgava a
+  plataforma inteira; agora é escopado à loja dele (a rotina global é só
+  a do servidor, na subida/1× ao dia) e a anonimização também limpa
+  itens, bairro, coordenadas e códigos do pedido antigo.
+- **Exportação auditada** (`lgpd.exportacao`) e sem código de devolução.
+- **IP atrás de proxy**: usa-se o último endereço do `X-Forwarded-For`
+  (o que o proxy confiável acrescentou); o primeiro é forjável e furava
+  rate limit/bloqueio de login.
+- **Senha temporária** não pode ser "trocada" por ela mesma; confirmação
+  de senha e código de devolução (4 dígitos) têm limite de tentativas.
+- **iFood**: evento/detalhes de merchant de outra loja nunca entram na
+  loja conectada; URL de verificação só `https` de domínio iFood;
+  "testar conexão" não lista merchants já vinculados a outra loja.
+- **Robustez**: parâmetros scrypt lidos do banco são validados (registro
+  adulterado não vira DoS), campo cifrado corrompido não derruba a loja,
+  cookie malformado responde 401, rate limiter poda chaves vencidas,
+  timeouts de requisição/conexão e incremento atômico de falhas de login.
+- **Dia civil** da diária é o de `America/Sao_Paulo`, não UTC.
+- **APK**: `allowBackup=false`, sem permissão de câmera (não usada),
+  URL da API hospedada só `https` (localhost de teste é a exceção) e a
+  API local offline segue as mesmas visões seguras/validações do servidor.

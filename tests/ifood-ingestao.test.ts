@@ -48,12 +48,13 @@ function detalhes(orderId: string, merchantId: string, displayId: string, extra:
     },
     items: [
       {
+        id: "item-combo", uniqueId: "linha-combo", externalCode: "CB1",
         name: "Combo sushi 20 peças",
-        quantity: 1,
+        quantity: 1, index: 0,
         observations: "sem cebola",
         options: [{ name: "Molho extra", quantity: 2 }],
       },
-      { name: "Guaraná 1L", quantity: 1 },
+      { id: "item-guarana", uniqueId: "linha-guarana", name: "Guaraná 1L", quantity: 1, index: 1 },
     ],
     total: { subTotal: 60, deliveryFee: 5, orderAmount: 65 },
     payments: {
@@ -98,6 +99,10 @@ const detalhesPorPedido: Record<string, unknown> = {
       methods: [{ value: 65, currency: "BRL", type: "OFFLINE", method: "CREDIT" }],
     },
   }),
+  "order-conc-rota": detalhes("order-conc-rota", "merchant-central", "9010"),
+  "order-conc-sem": detalhes("order-conc-sem", "merchant-central", "9011"),
+  "order-conc-cancelado": detalhes("order-conc-cancelado", "merchant-central", "9012"),
+  "order-desp-ext": detalhes("order-desp-ext", "merchant-central", "9013"),
 };
 
 function mockIfood() {
@@ -393,4 +398,108 @@ test("429 no polling: backoff respeita Retry-After e não martela a API", async 
   assert.equal(depois3, depois2 + 1, "volta a consultar depois do backoff");
   const estado = await chamar("/api/estado", { token: lojaCentral.token });
   assert.ok(estado.dados.integracaoIfood.sincronizacao.ultimaVerificacaoEm);
+});
+
+const pedidoPorCodigo = async (codigo: string) => {
+  const estado = await chamar("/api/estado", { token: lojaCentral.token });
+  return estado.dados.pedidos.find((x: any) => x.codigo === codigo);
+};
+const enviar = async (...eventos: unknown[]) => {
+  filaCentral = eventos;
+  filaDistribuida = [];
+  return sincronizador.executarCiclo(Date.now(), { forcar: true });
+};
+
+test("CONCLUDED após despacho encerra, lança a taxa uma vez e repetição não duplica", async () => {
+  await enviar(evento("evt-conc-1", "PLC", "PLACED", "order-conc-rota", "merchant-central"));
+  await enviar(evento("evt-conc-2", "CFM", "CONFIRMED", "order-conc-rota", "merchant-central"));
+  let p = await pedidoPorCodigo("9010");
+  assert.equal(p.itensIfood.length, 2, "itens estruturados guardados na ingestão");
+  assert.equal(p.itensIfood[0].uniqueId, "linha-combo");
+  const valorRota = await db.comLoja(pool, lojaCentral.lojaId, (b) => {
+    const pedido = b.pedidos.find((x) => x.codigo === "9010")!;
+    dom.despachar(b, [pedido.id], "motoboy-ing-1");
+    return pedido.valorRota!;
+  });
+  assert.ok(valorRota > 0);
+  await enviar(evento("evt-conc-3", "CON", "CONCLUDED", "order-conc-rota", "merchant-central"));
+  p = await pedidoPorCodigo("9010");
+  assert.equal(p.status, "entregue", "concluído no iFood sai da fila ativa");
+  assert.equal(p.conclusaoIfood.semDespacho, false);
+  assert.ok(p.entregueEm);
+  let taxas = await db.comLoja(pool, lojaCentral.lojaId, (b) =>
+    b.lancamentos.filter((l) => l.tipo === "taxa_entrega" && l.pedidoCodigo === "9010"),
+    { gravar: false });
+  assert.equal(taxas.length, 1, "faturamento da rota preservado (uma taxa)");
+  assert.equal(taxas[0].valor, valorRota);
+  // Repetição (ack perdido) e CANCELLED tardio: sem regressão, sem duplicar.
+  await enviar(evento("evt-conc-3", "CON", "CONCLUDED", "order-conc-rota", "merchant-central"));
+  await enviar(evento("evt-conc-4", "CAN", "CANCELLED", "order-conc-rota", "merchant-central"));
+  p = await pedidoPorCodigo("9010");
+  assert.equal(p.status, "entregue");
+  taxas = await db.comLoja(pool, lojaCentral.lojaId, (b) =>
+    b.lancamentos.filter((l) => l.tipo === "taxa_entrega" && l.pedidoCodigo === "9010"),
+    { gravar: false });
+  assert.equal(taxas.length, 1);
+});
+
+test("CONCLUDED sem despacho local encerra sem taxa; handshake pós-entrega é registrado", async () => {
+  await enviar(evento("evt-sem-1", "PLC", "PLACED", "order-conc-sem", "merchant-central"));
+  await enviar(evento("evt-sem-2", "CON", "CONCLUDED", "order-conc-sem", "merchant-central"));
+  let p = await pedidoPorCodigo("9011");
+  assert.equal(p.status, "entregue", "concluiu sem despacho: sai da fila ativa");
+  assert.equal(p.conclusaoIfood.semDespacho, true);
+  assert.equal(p.conclusaoIfood.statusAnterior, "aguardando_confirmacao");
+  const taxas = await db.comLoja(pool, lojaCentral.lojaId, (b) =>
+    b.lancamentos.filter((l) => l.pedidoCodigo === "9011"), { gravar: false });
+  assert.equal(taxas.length, 0, "sem rota local, sem faturamento inventado");
+  await enviar({
+    ...evento("evt-sem-3", "HSD", "HANDSHAKE_DISPUTE", "order-conc-sem", "merchant-central"),
+    metadata: { dispute: { expiresAt: "2026-12-12T23:00:00.000Z" } },
+  });
+  p = await pedidoPorCodigo("9011");
+  assert.equal(p.status, "entregue");
+  assert.equal(p.cancelamentoIfood.status, "aguardando_cliente",
+    "negociação pós-entrega aparece mesmo com pedido entregue");
+});
+
+test("CONCLUDED após CANCELLED não regride; DISPATCHED externo e informativos auditados", async () => {
+  await enviar(evento("evt-cc-1", "PLC", "PLACED", "order-conc-cancelado", "merchant-central"));
+  await enviar(evento("evt-cc-2", "CAN", "CANCELLED", "order-conc-cancelado", "merchant-central"));
+  await enviar(evento("evt-cc-3", "CON", "CONCLUDED", "order-conc-cancelado", "merchant-central"));
+  let p = await pedidoPorCodigo("9012");
+  assert.equal(p.status, "cancelado", "conclusão tardia não ressuscita pedido cancelado");
+
+  await enviar(evento("evt-de-1", "PLC", "PLACED", "order-desp-ext", "merchant-central"));
+  await enviar(evento("evt-de-2", "DSP", "DISPATCHED", "order-desp-ext", "merchant-central"));
+  p = await pedidoPorCodigo("9013");
+  assert.equal(p.status, "despachado", "despacho externo sai da fila de despacho");
+  assert.equal(p.motoboyId, undefined, "sem inventar motoboy");
+  // Informativo de rastreamento: registrado/auditado uma vez só.
+  await enviar(evento("evt-de-3", "ADR", "ASSIGN_DRIVER", "order-desp-ext", "merchant-central"));
+  await enviar(evento("evt-de-3", "ADR", "ASSIGN_DRIVER", "order-desp-ext", "merchant-central"));
+  p = await pedidoPorCodigo("9013");
+  assert.equal(p.status, "despachado");
+  assert.equal(p.ultimoEventoIfood.codigo, "ASSIGN_DRIVER");
+  const auditoria = await pool.query(
+    "SELECT detalhe FROM auditoria WHERE acao = 'ifood.pedido_atualizado'",
+  );
+  const doAdr = auditoria.rows.filter((r: any) =>
+    JSON.stringify(r.detalhe).includes("ASSIGN_DRIVER"));
+  assert.equal(doAdr.length, 1, "informativo auditado sem duplicar na repetição");
+  // DELIVERED (equivalente terminal) encerra sem taxa (sem motoboy local).
+  await enviar(evento("evt-de-4", "DELIVERED", "DELIVERED", "order-desp-ext", "merchant-central"));
+  p = await pedidoPorCodigo("9013");
+  assert.equal(p.status, "entregue");
+  assert.equal(p.conclusaoIfood.semDespacho, true);
+});
+
+test("DELIVERY_RETURNED_TO_ORIGIN baixa a devolução e preserva a decisão pendente", async () => {
+  let p = await pedidoPorCodigo("9001");
+  assert.equal(p.status, "devolucao_pendente");
+  await enviar(evento("evt-drdo-1", "DRDO", "DELIVERY_RETURNED_TO_ORIGIN", "order-central-1", "merchant-central"));
+  p = await pedidoPorCodigo("9001");
+  assert.equal(p.status, "devolvido");
+  assert.equal(p.pagamentoRotaCancelada.status, "pendente",
+    "decisão de pagamento da rota continua pendente para a loja");
 });

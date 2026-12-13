@@ -25,8 +25,11 @@ Princípios:
   sistema é só de logística. A ingestão (`src/ifood/ingestao.ts`) recebe
   os eventos por polling de 30s e/ou webhook pelo mesmo caminho
   idempotente: `PLACED` entra como aguardando confirmação, `CONFIRMED`
-  libera para despacho, `READY_TO_PICKUP` marca pronto e `CANCELLED`
-  segue a regra de devolução/decisão de pagamento. Ack só após persistir.
+  libera para despacho, `READY_TO_PICKUP` marca pronto, `CONCLUDED`
+  encerra o pedido (taxa da rota uma vez se despachado com motoboy; sem
+  taxa se concluiu sem despacho local; sem regressão sobre
+  cancelado/devolução) e `CANCELLED` segue a regra de
+  devolução/decisão de pagamento. Ack só após persistir.
 - Regras de negócio isoladas em `src/dominio.ts`, testáveis sem servidor.
 - **PostgreSQL multi-loja** (`src/db.ts`): toda tabela tem `loja_id`, toda
   consulta filtra pela loja do usuário logado, operações críticas em
@@ -60,7 +63,7 @@ bloqueia o uso até a troca (`trocarSenhaObrigatoria`).
 
 | Método e rota | Perfil | O que faz |
 |---|---|---|
-| `GET /api/saude` | público | estado da API e se a integração iFood está ligada |
+| `GET /api/saude` | público | liveness rápida sem tocar no banco (`?detalhe=1` também testa o banco) |
 | `POST /api/login` | público | login (admin/despachante por e-mail, motoboy por telefone) |
 | `GET /api/estado` | loja | tudo para o painel (loja, motoboys, pedidos, tabela, extrato, chat) |
 | `POST /api/loja/aberta` | admin | abrir/fechar a loja (trava da tabela de valores) |
@@ -73,8 +76,8 @@ bloqueia o uso até a troca (`trocarSenhaObrigatoria`).
 | `POST /api/despachar` | loja | despacha pedidos selecionados para um motoboy |
 | `POST /api/pedidos/:id/pronto` | loja | marca pronto |
 | `POST /api/pedidos/:id/editar` | loja | observação/bebida (só antes do despacho) |
-| `POST /api/pedidos/:id/motivos-cancelamento` | loja | motivos oficiais válidos do pedido no iFood |
-| `POST /api/pedidos/:id/cancelar` | loja | manual: cancela local; iFood: solicita com motivo (202=solicitado, só CANCELLED cancela; depois do despacho vira devolução) |
+| `POST /api/pedidos/:id/motivos-cancelamento` | loja (motoboy: 403) | motivos oficiais válidos do pedido no iFood + itens p/ seleção quando o motivo exige |
+| `POST /api/pedidos/:id/cancelar` | loja (motoboy: 403) | manual: cancela local; iFood: solicita com motivo e itens selecionados quando exigidos (202=solicitado, só CANCELLED cancela; depois do despacho vira devolução) |
 | `POST /api/pedidos/:id/gerar-codigo-devolucao` | loja | gera código de devolução (só a loja vê) |
 | `POST /api/pedidos/:id/decidir-pagamento-cancelamento` | administrador | decide integral/parcial/nenhum da rota cancelada; só então entra no extrato |
 | `POST /api/pedidos/:id/aprovar-localizacao` | loja | aprova/recusa localização corrigida (+ ajuste) |
@@ -122,3 +125,57 @@ bloqueia o uso até a troca (`trocarSenhaObrigatoria`).
   não vão para tela nenhuma; CPF sempre mascarado e cifrado no banco.
 - Pagamento de rota cancelada só entra no extrato após decisão da loja
   (integral/parcial/nenhum).
+
+## Performance (medido em `scripts/bench-performance.ts`, `npm run bench`)
+
+Cenário local fictício (280 pedidos, 800 lançamentos, 400 mensagens,
+latência de banco simulada de 10ms/consulta para representar o PostgreSQL
+remoto): o gargalo era a gravação — cada operação, inclusive o refresh de
+8s do painel/motoboy, apagava e reinseria **todas** as linhas da loja, uma
+consulta por linha, segurando a trava da loja (~1.627 consultas e ~19,6s
+por refresh; um ciclo de polling com 5 pedidos novos levava ~100s).
+
+Correções aplicadas, sem mudar comportamento de produto nem segurança:
+
+- **Gravação por diferença**: `comLoja` fotografa o estado carregado e
+  `salvarLoja` grava só linhas novas/alteradas (upsert em lote) e apaga só
+  o que sumiu. Refresh sem mudança = zero escritas.
+- **Carregamento em 2 consultas** (loja com trava + coleções agregadas com
+  `json_agg`) em vez de 9 sequenciais na mesma conexão.
+- **Estado v2 enxuto** (header `X-RotaCerta-Estado: 2`, usado pelas telas
+  web e pela visão do motoboy do APK): pedidos encerrados fora, extrato
+  (30/motoboy no painel, 100 no motoboy) e chat (100/motoboy) recentes,
+  totais de saldo/rotas/caixa como agregados do servidor. Sem o header
+  (APK antigo), o payload completo continua igual. Exportação segue completa.
+- **gzip** em JSON e HTML; HTML em cache de memória com ETag/304.
+- **scrypt assíncrono** com os mesmos parâmetros (N=16384): login não trava
+  mais o event loop nem as outras requisições. Consultas independentes do
+  login/estado em paralelo; sessão válida sem rotação devida = 1 consulta
+  de leitura, sem transação.
+- **iFood**: existência de pedido por consulta pontual com índice (não
+  carrega a loja), eventos de pedidos diferentes em paralelo (mesmo pedido
+  em ordem), registro de sincronização coalescido por ciclo, token sem
+  renovação duplicada, motivos de cancelamento em cache de 60s por
+  loja+pedido e despacho avisando em paralelo. Polling continua ≥30s com
+  o mesmo backoff/429.
+- **Índices** (migração 9, aditiva): merchantId, `ifood_order_id`,
+  `(loja_id, criado_em)` em pedidos/lançamentos/mensagens e sessões por loja.
+- Refresh de 8s pausa com a aba oculta e retoma ao voltar.
+
+Limitação que **não** é resolvida aqui: no Render free o serviço dorme após
+inatividade (cold start de dezenas de segundos no primeiro acesso) e o Neon
+free também suspende o compute; o primeiro login após a pausa paga essa
+acordada. Mitigação no código: health check sem banco, login sem chamadas
+externas e conexões do pool mantidas por 5 min com keep-alive. Eliminar o
+cold start exige plano pago (Render/Neon) ou um ping externo periódico —
+decisão de custo, não de código.
+
+## Auditoria geral de 2026-12-12
+
+Correções de consistência sem mudar a arquitetura: ordem de entrega
+continua entre levas de despacho para o mesmo motoboy; pedido em
+devolução pendente não regride para cancelado comum; tabela de valores
+exige ao menos uma faixa, sem raios duplicados e com tetos de valor/
+coordenadas; relato de localização só em rota e sem repetir após
+aprovação; valores monetários arredondados em centavos na entrada.
+Detalhes de segurança em `docs/seguranca.md`.

@@ -2,6 +2,7 @@
 // e devolve o resultado ou lança ErroDominio com mensagem para a tela.
 import type {
   Banco,
+  ItemPedidoIfood,
   Lancamento,
   OpcaoPagamentoRotaCancelada,
   Pedido,
@@ -55,7 +56,12 @@ export function definirAtivoHoje(b: Banco, motoboyId: string, ativo: boolean, au
   if (!m) throw new ErroDominio("Motoboy não encontrado");
   if (ativo && m.desativado) throw new ErroDominio("Motoboy desativado pelo administrador");
   m.ativoHoje = ativo;
-  m.status = ativo ? "na_loja" : "offline";
+  // Reativar quem já está em rota não pode fingir que voltou para a loja.
+  const emRota = b.pedidos.some((p) => p.motoboyId === motoboyId && p.status === "despachado");
+  const devolucao = b.pedidos.some(
+    (p) => p.motoboyId === motoboyId && p.status === "devolucao_pendente",
+  );
+  m.status = !ativo ? "offline" : emRota ? "em_rota" : devolucao ? "retornando" : "na_loja";
   if (ativo) {
     const chave = `${motoboyId}:${hoje()}`;
     if (!b.diariasLancadas.includes(chave)) {
@@ -85,6 +91,7 @@ export interface NovoPedido {
   // no Gestor/PDV; lançamento manual/simulador já nasce confirmado.
   status?: Pedido["status"];
   criadoEm?: string;
+  itensIfood?: ItemPedidoIfood[];
 }
 
 // Lançamento manual (modo manual) ou vindo do simulador/API do iFood.
@@ -111,6 +118,7 @@ export function criarPedido(b: Banco, dados: NovoPedido): Pedido {
     status: dados.status ?? "confirmado",
     tentativasCodigo: 0,
     criadoEm: dados.criadoEm ?? agora(),
+    itensIfood: dados.itensIfood,
   };
   b.pedidos.push(pedido);
   return pedido;
@@ -157,8 +165,19 @@ export function despachar(b: Banco, pedidoIds: string[], motoboyId: string) {
   if (m.desativado) throw new ErroDominio("Motoboy desativado pelo administrador");
   if (!m.ativoHoje) throw new ErroDominio("Motoboy não está ativo hoje");
   if (pedidoIds.length === 0) throw new ErroDominio("Selecione ao menos um pedido");
+  if (new Set(pedidoIds).size !== pedidoIds.length) {
+    throw new ErroDominio("Pedido selecionado em duplicidade");
+  }
   const tabela = tabelaAtual(b);
   const despachados: Pedido[] = [];
+  // Segunda leva para o mesmo motoboy continua a sequência (não reinicia
+  // em 1 e embaralha a ordem de entrega de quem já está em rota).
+  const ordemBase = Math.max(
+    0,
+    ...b.pedidos
+      .filter((p) => p.motoboyId === motoboyId && p.status === "despachado")
+      .map((p) => p.ordemEntrega ?? 0),
+  );
   pedidoIds.forEach((id, i) => {
     const p = buscarPedido(b, id);
     if (!["confirmado", "pronto"].includes(p.status)) {
@@ -166,7 +185,7 @@ export function despachar(b: Banco, pedidoIds: string[], motoboyId: string) {
     }
     p.status = "despachado";
     p.motoboyId = motoboyId;
-    p.ordemEntrega = i + 1;
+    p.ordemEntrega = ordemBase + i + 1;
     p.valorRota = calcularValorRota(b, p.lat, p.lng, tabela);
     p.tabelaVersao = tabela.versao;
     p.despachadoEm = agora();
@@ -178,6 +197,9 @@ export function despachar(b: Banco, pedidoIds: string[], motoboyId: string) {
 
 // Motoboy reordena a sequência de entrega dele.
 export function reordenarEntregas(b: Banco, motoboyId: string, pedidoIdsNaOrdem: string[]) {
+  if (new Set(pedidoIdsNaOrdem).size !== pedidoIdsNaOrdem.length) {
+    throw new ErroDominio("Pedido repetido na nova ordem de entrega");
+  }
   pedidoIdsNaOrdem.forEach((id, i) => {
     const p = buscarPedido(b, id);
     if (p.motoboyId !== motoboyId || p.status !== "despachado") {
@@ -211,7 +233,8 @@ export function confirmarEntrega(
   p.distanciaConfirmacaoM = gps
     ? Math.round(distanciaKm(gps.lat, gps.lng, p.lat, p.lng) * 1000)
     : undefined;
-  p.valorRecebido = valorRecebido;
+  p.valorRecebido =
+    valorRecebido === undefined ? undefined : Math.round(valorRecebido * 100) / 100;
   p.status = "entregue";
   p.entregueEm = agora();
   lancar(b, {
@@ -243,8 +266,12 @@ function atualizarStatusMotoboy(b: Banco, motoboyId: string) {
 // até a loja escolher integral, parcial (metade) ou nenhum pagamento.
 export function cancelarPedido(b: Banco, pedidoId: string, autor: string) {
   const p = buscarPedido(b, pedidoId);
-  if (["entregue", "cancelado", "devolvido"].includes(p.status)) {
-    throw new ErroDominio(`Pedido ${p.codigo} já está ${p.status}`);
+  if (["entregue", "cancelado", "devolvido", "devolucao_pendente"].includes(p.status)) {
+    throw new ErroDominio(
+      p.status === "devolucao_pendente"
+        ? `Pedido ${p.codigo} já está cancelado e aguardando devolução na loja`
+        : `Pedido ${p.codigo} já está ${p.status}`,
+    );
   }
   if (p.status === "despachado" && p.motoboyId) {
     p.status = "devolucao_pendente";
@@ -258,6 +285,58 @@ export function cancelarPedido(b: Banco, pedidoId: string, autor: string) {
     atualizarStatusMotoboy(b, p.motoboyId);
   } else {
     p.status = "cancelado";
+  }
+  return p;
+}
+
+// Conclusão confirmada pelo iFood (evento CONCLUDED e equivalente
+// DELIVERED): o pedido sai da fila ativa e vai para o histórico.
+//  - já entregue pelo motoboy: só registra a conclusão (a taxa já foi
+//    lançada na confirmação local; nunca lança de novo);
+//  - despachado com motoboy: entrega confirmada fora do app/timeout do
+//    iFood — encerra como entregue e lança a taxa da rota UMA vez;
+//  - sem despacho local (aguardando/confirmado/pronto, ou despachado
+//    fora do RotaCerta sem motoboy): encerra como entregue/concluído
+//    SEM taxa (ninguém fez rota aqui) e marca semDespacho;
+//  - cancelado/devolução pendente/devolvido: NÃO regride nem apaga a
+//    decisão de pagamento pendente; só registra a conclusão do iFood.
+// Idempotente: repetir o evento não duplica lançamento nem muda status.
+export function concluirPedidoIfood(b: Banco, pedidoId: string, em = agora()) {
+  const p = buscarPedido(b, pedidoId);
+  if (p.conclusaoIfood) return p; // repetição do evento: nada a fazer
+  const anterior = p.status;
+  const semDespacho = !p.motoboyId;
+  p.conclusaoIfood = { em, statusAnterior: anterior, semDespacho };
+  if (["cancelado", "devolucao_pendente", "devolvido"].includes(anterior)) {
+    return p;
+  }
+  if (anterior === "despachado" && p.motoboyId) {
+    p.status = "entregue";
+    p.entregueEm = em;
+    lancar(b, {
+      motoboyId: p.motoboyId,
+      tipo: "taxa_entrega",
+      valor: p.valorRota ?? 0,
+      descricao: `Entrega pedido ${p.codigo} (${p.bairro}) — conclusão confirmada pelo iFood`,
+      pedidoCodigo: p.codigo,
+      autor: "iFood",
+    });
+    atualizarStatusMotoboy(b, p.motoboyId);
+  } else if (anterior !== "entregue") {
+    p.status = "entregue";
+    p.entregueEm = em;
+  }
+  return p;
+}
+
+// Devolução confirmada pelo iFood (DELIVERY_RETURNED_TO_ORIGIN): baixa a
+// devolução pendente sem apagar a decisão de pagamento da rota. Sem
+// regressão a partir de entregue/cancelado.
+export function registrarDevolucaoIfood(b: Banco, pedidoId: string) {
+  const p = buscarPedido(b, pedidoId);
+  if (p.status === "devolucao_pendente" || p.status === "despachado") {
+    p.status = "devolvido";
+    if (p.motoboyId) atualizarStatusMotoboy(b, p.motoboyId);
   }
   return p;
 }
@@ -343,6 +422,9 @@ export function atualizarTabela(
   if (b.loja.aberta) {
     throw new ErroDominio("Feche a loja para alterar a tabela de valores");
   }
+  if (!Array.isArray(faixas) || !Array.isArray(regioes)) {
+    throw new ErroDominio("Tabela inválida");
+  }
   // Raio e valor podem ser digitados na tela: validar antes de versionar.
   const faixasValidas = faixas.map((f) => {
     const ateKm = Number(f.ateKm);
@@ -350,8 +432,8 @@ export function atualizarTabela(
     if (!Number.isFinite(ateKm) || ateKm <= 0 || ateKm > 200) {
       throw new ErroDominio("Raio da faixa deve ser maior que zero (em km)");
     }
-    if (!Number.isFinite(valor) || valor < 0) {
-      throw new ErroDominio("Valor da faixa deve ser zero ou maior");
+    if (!Number.isFinite(valor) || valor < 0 || valor > 100_000) {
+      throw new ErroDominio("Valor da faixa deve ser entre zero e R$ 100.000");
     }
     return { ateKm: Math.round(ateKm * 100) / 100, valor: Math.round(valor * 100) / 100 };
   });
@@ -359,13 +441,19 @@ export function atualizarTabela(
     const raioKm = Number(r.raioKm);
     const valor = Number(r.valor);
     if (!String(r.nome ?? "").trim()) throw new ErroDominio("Região precisa de um nome");
+    if (String(r.nome).trim().length > 80) {
+      throw new ErroDominio("Nome da região deve ter no máximo 80 caracteres");
+    }
     if (!Number.isFinite(raioKm) || raioKm <= 0 || raioKm > 100) {
       throw new ErroDominio("Raio da região deve ser maior que zero (em km)");
     }
-    if (!Number.isFinite(valor) || valor < 0) {
-      throw new ErroDominio("Valor da região deve ser zero ou maior");
+    if (!Number.isFinite(valor) || valor < 0 || valor > 100_000) {
+      throw new ErroDominio("Valor da região deve ser entre zero e R$ 100.000");
     }
-    if (!Number.isFinite(Number(r.lat)) || !Number.isFinite(Number(r.lng))) {
+    if (
+      !Number.isFinite(Number(r.lat)) || Number(r.lat) < -90 || Number(r.lat) > 90 ||
+      !Number.isFinite(Number(r.lng)) || Number(r.lng) < -180 || Number(r.lng) > 180
+    ) {
       throw new ErroDominio("Região sem localização válida no mapa");
     }
     return {
@@ -376,6 +464,12 @@ export function atualizarTabela(
       valor: Math.round(valor * 100) / 100,
     };
   });
+  if (faixasValidas.length === 0) {
+    throw new ErroDominio("A tabela precisa de ao menos uma faixa de raio");
+  }
+  if (new Set(faixasValidas.map((f) => f.ateKm)).size !== faixasValidas.length) {
+    throw new ErroDominio("Há duas faixas com o mesmo raio: ajuste os raios para salvar");
+  }
   const nova: TabelaValores = {
     versao: tabelaAtual(b).versao + 1,
     criadaEm: agora(),
@@ -397,6 +491,18 @@ export function relatarLocalizacaoErrada(
 ) {
   const p = buscarPedido(b, pedidoId);
   if (p.motoboyId !== motoboyId) throw new ErroDominio("Pedido não é deste motoboy");
+  if (!["despachado", "devolucao_pendente"].includes(p.status)) {
+    throw new ErroDominio("Só dá para relatar localização errada de pedido em rota");
+  }
+  if (p.localizacaoErrada?.status === "aprovada") {
+    throw new ErroDominio("A correção de localização deste pedido já foi aprovada pela loja");
+  }
+  if (
+    !Number.isFinite(latCorreta) || latCorreta < -90 || latCorreta > 90 ||
+    !Number.isFinite(lngCorreta) || lngCorreta < -180 || lngCorreta > 180
+  ) {
+    throw new ErroDominio("Localização correta inválida");
+  }
   p.localizacaoErrada = { latCorreta, lngCorreta, status: "pendente", relatadoEm: agora() };
   return p;
 }
@@ -415,7 +521,7 @@ export function aprovarLocalizacaoErrada(b: Banco, pedidoId: string, aprovar: bo
       p.localizacaoErrada.lngCorreta,
       tabela,
     );
-    const diferenca = novoValor - (p.valorRota ?? 0);
+    const diferenca = Math.round((novoValor - (p.valorRota ?? 0)) * 100) / 100;
     p.lat = p.localizacaoErrada.latCorreta;
     p.lng = p.localizacaoErrada.lngCorreta;
     if (diferenca !== 0) {
@@ -440,12 +546,15 @@ export function solicitarFinanceiro(
   tipo: "pagamento" | "vale",
   valor: number,
 ) {
-  if (valor <= 0) throw new ErroDominio("Valor deve ser positivo");
+  if (!Number.isFinite(valor) || valor <= 0 || valor > 1_000_000) {
+    throw new ErroDominio("Valor deve ser positivo");
+  }
+  if (tipo !== "pagamento" && tipo !== "vale") throw new ErroDominio("Tipo inválido");
   const s = {
     id: novoId(),
     motoboyId,
     tipo,
-    valor,
+    valor: Math.round(valor * 100) / 100,
     status: "pendente" as const,
     criadoEm: agora(),
   };

@@ -301,9 +301,9 @@
   </div>
   <h2>Entrar</h2>
   <p class="muted">Demonstração: telefone 61999990001 / senha 1234<br>(Carlos; Rafael é …0002, Diego é …0003)</p>
-  <input id="loginUsuario" placeholder="telefone" autocomplete="username" inputmode="tel">
+  <input id="loginUsuario" placeholder="telefone" autocomplete="username" inputmode="tel" aria-label="Telefone">
   <input id="loginSenha" type="password" placeholder="senha" autocomplete="current-password"
-    onkeydown="if(event.key==='Enter')entrar()">
+    onkeydown="if(event.key==='Enter')entrar()" aria-label="Senha">
   <label class="manter-conectado"><input type="checkbox" id="manterConectado" checked>
     <span><b>Manter conectado neste aparelho</b>
     <small>Você não precisa relogar no uso normal: a sessão só expira após 30 dias sem usar. Desmarque em computador compartilhado.</small></span></label>
@@ -353,7 +353,7 @@
     <div id="chat"></div>
     <div class="chat-form">
       <input id="chatTexto" placeholder="mensagem para a loja"
-        onkeydown="if(event.key==='Enter')enviarChat()">
+        onkeydown="if(event.key==='Enter')enviarChat()" aria-label="Mensagem para a loja">
       <button onclick="enviarChat()">Enviar</button>
     </div>
   </section>
@@ -371,9 +371,9 @@
   <div style="max-width:400px;margin:9vh auto;background:var(--cartao);padding:30px 28px;border-radius:20px;box-shadow:var(--sombra);border:1px solid var(--linha)">
     <h2 style="margin:0 0 4px">Troque sua senha</h2>
     <p class="muted">Você entrou com uma senha temporária. Defina a sua senha para continuar — 10+ caracteres, com letras e números.</p>
-    <input id="trocaSenhaAtual" type="password" placeholder="senha temporária atual" autocomplete="current-password" style="width:100%;margin:0 0 10px">
+    <input id="trocaSenhaAtual" type="password" placeholder="senha temporária atual" autocomplete="current-password" style="width:100%;margin:0 0 10px" aria-label="Senha temporária atual">
     <input id="trocaSenhaNova" type="password" placeholder="sua nova senha" autocomplete="new-password" style="width:100%;margin:0 0 10px"
-      onkeydown="if(event.key==='Enter')confirmarTrocaSenha()">
+      onkeydown="if(event.key==='Enter')confirmarTrocaSenha()" aria-label="Sua nova senha">
     <button class="primario" style="width:100%;padding:13px;font-size:16px" onclick="confirmarTrocaSenha()">Salvar minha senha e entrar</button>
     <p id="trocaSenhaErro" style="color:var(--alerta);font-weight:600;min-height:1.2em"></p>
     <button class="sec" style="width:100%" onclick="sair()">Sair</button>
@@ -480,6 +480,11 @@ function restaurarCampos(mapa){
 const $ = id => document.getElementById(id);
 const brl = v => Number(v||0).toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+// Texto dentro de onclick="fn('...')": esc() sozinho NÃO basta — o
+// navegador decodifica &#39; de volta para ' antes de rodar o JS, e um
+// nome com aspas quebrava a string (XSS). JSON.stringify + esc gera uma
+// string JS completa e segura para o atributo.
+const escJs = s => esc(JSON.stringify(String(s ?? '')));
 function toast(msg, erro){
   const t = $('toast'); t.textContent = msg;
   t.className = 'mostra' + (erro ? ' erro' : '');
@@ -495,7 +500,7 @@ function aparelhoId(){
   return id;
 }
 async function api(caminho, metodo='GET', corpo){
-  const r = await fetch(caminho,{method:metodo,headers:{'Content-Type':'application/json','X-RotaCerta':'1'},credentials:'same-origin',body:corpo?JSON.stringify(corpo):undefined});
+  const r = await fetch(caminho,{method:metodo,headers:{'Content-Type':'application/json','X-RotaCerta':'1','X-RotaCerta-Estado':'2'},credentials:'same-origin',body:corpo?JSON.stringify(corpo):undefined});
   const d = await r.json().catch(()=>({}));
   if(r.status===401 && caminho!=='/api/login' && !restaurandoSessao){
     token=''; localStorage.removeItem('rotacerta_logado');
@@ -582,7 +587,7 @@ function render(){
   const badge = $('badgeEntregas');
   if(badge){ badge.hidden = dados.pedidos.length===0; badge.textContent = dados.pedidos.length; }
   $('quem').innerHTML = `<b>${esc(dados.eu.nome)}</b> · ${esc(dados.loja.nome)} · status ${esc(dados.eu.status)}`;
-  const entregas = dados.lancamentos.filter(l=>l.tipo==='taxa_entrega').length;
+  const entregas = dados.entregasTotal ?? dados.lancamentos.filter(l=>l.tipo==='taxa_entrega').length;
   $('saldoValor').textContent = brl(dados.saldo);
   $('saldoValor').className = 'valor' + (dados.saldo<0?' neg':'');
   $('saldoMeta').textContent = dados.saldo<0
@@ -642,8 +647,8 @@ function render(){
         <div class="confirmar">
           <label for="cod-${p.id}">Código do cliente (ele informa na entrega)</label>
           <div class="campos">
-            <input id="cod-${p.id}" class="codigo-cliente" placeholder="····" size="14" inputmode="numeric" autocomplete="off">
-            ${p.pagamento!=='online'?`<input id="rec-${p.id}" placeholder="valor recebido R$" size="13" inputmode="decimal">`:''}
+            <input id="cod-${p.id}" class="codigo-cliente" placeholder="····" size="14" inputmode="numeric" autocomplete="off" aria-label="····">
+            ${p.pagamento!=='online'?`<input id="rec-${p.id}" placeholder="valor recebido R$" size="13" inputmode="decimal" aria-label="Valor recebido R$">`:''}
             <button class="primario" onclick="confirmar('${p.id}')">Confirmar entrega</button>
           </div>
         </div>
@@ -657,7 +662,7 @@ function render(){
         ${p.status==='devolucao_pendente'?`<div class="confirmar">
           <label for="dev-${p.id}">Código de devolução (a loja informa na devolução)</label>
           <div class="campos">
-            <input id="dev-${p.id}" class="codigo-cliente" placeholder="····" size="20" autocomplete="off">
+            <input id="dev-${p.id}" class="codigo-cliente" placeholder="····" size="20" autocomplete="off" aria-label="····">
             <button class="primario devolver-btn" onclick="devolver('${p.id}')">Confirmar devolução na loja</button>
           </div>
         </div>`:''}
@@ -738,7 +743,7 @@ async function confirmar(id){
     const rec = document.getElementById('rec-'+id);
     await api(`/api/pedidos/${id}/confirmar-entrega`,'POST',{
       codigoCliente:$('cod-'+id).value, gps,
-      valorRecebido: rec && rec.value ? Number(rec.value) : undefined});
+      valorRecebido: rec && rec.value ? Number(String(rec.value).replace(',', '.')) : undefined});
     recarregar(); toast('Entrega confirmada. Boa rota!');
   }catch(e){ toast(e.message,true); }
 }
@@ -773,11 +778,15 @@ async function resolverFin(id,aceitar){
 token = 'cookie'; carregar();
 setInterval(()=>{
   if(!token || !dados) return;
+  if(document.hidden) return; // aba oculta não gasta rede/servidor
   // Digitando código/valor/chat: não atualiza agora (o teclado não some);
   // a atualização pendente roda assim que o campo perde o foco.
   if(campoEmEdicao()){ refreshPendente = true; return; }
   recarregar().catch(()=>{});
 }, 8000);
+document.addEventListener('visibilitychange',()=>{
+  if(!document.hidden && token && dados && !campoEmEdicao()) recarregar().catch(()=>{});
+});
 </script>
 </body>
 </html>

@@ -228,9 +228,9 @@
   </div>
   <h2>Entrar na plataforma</h2>
   <p class="muted">Acesso do dono do RotaCerta: todas as lojas, ativar/desativar e administradores. Lojas entram pelo painel delas.</p>
-  <input id="loginUsuario" placeholder="usuário da plataforma" autocomplete="username">
+  <input id="loginUsuario" placeholder="usuário da plataforma" autocomplete="username" aria-label="Usuário da plataforma">
   <input id="loginSenha" type="password" placeholder="senha" autocomplete="current-password"
-    onkeydown="if(event.key==='Enter')entrar()">
+    onkeydown="if(event.key==='Enter')entrar()" aria-label="Senha">
   <label class="manter-conectado"><input type="checkbox" id="manterConectado" checked>
     <span><b>Manter conectado neste aparelho</b>
     <small>Você não precisa relogar no uso normal: a sessão só expira após 30 dias sem usar. Desmarque em computador compartilhado.</small></span></label>
@@ -243,8 +243,8 @@
     <h2>Minha senha</h2>
     <p class="desc">Trocar a senha derruba suas sessões nos outros aparelhos na hora.</p>
     <div class="linha-form">
-      <input id="senhaAtual" type="password" placeholder="senha atual" autocomplete="current-password" style="flex:1;min-width:180px">
-      <input id="senhaNova" type="password" placeholder="nova senha (10+ caracteres, letras e números)" autocomplete="new-password" style="flex:1;min-width:220px">
+      <input id="senhaAtual" type="password" placeholder="senha atual" autocomplete="current-password" style="flex:1;min-width:180px" aria-label="Senha atual">
+      <input id="senhaNova" type="password" placeholder="nova senha (10+ caracteres, letras e números)" autocomplete="new-password" style="flex:1;min-width:220px" aria-label="Nova senha (10+ caracteres, letras e números)">
       <button class="btn" onclick="trocarMinhaSenha()">Trocar senha</button>
     </div>
     <p id="minhaSenhaErro" style="color:var(--alerta);font-weight:600;min-height:1.2em"></p>
@@ -254,25 +254,25 @@
     <h2>Lojas <span class="muted" id="resumoLojas"></span></h2>
     <p class="desc" id="descCadastro"></p>
     <div class="linha-form">
-      <input id="buscaLoja" placeholder="Buscar loja ou administrador…" style="flex:1;min-width:200px" oninput="renderLojas()">
+      <input id="buscaLoja" placeholder="Buscar loja ou administrador…" style="flex:1;min-width:200px" oninput="renderLojas()" aria-label="Buscar loja ou administrador…">
       <button class="btn" onclick="alternarNovaLoja()">+ Nova loja</button>
     </div>
     <div id="novaLoja" style="display:none;margin-top:16px">
       <h3 style="margin-top:0">Provisionar loja nova</h3>
       <p class="desc">Cria a loja e o administrador inicial com <b>senha temporária</b> (aparece uma única vez para você repassar; a loja troca no primeiro login).</p>
       <div class="linha-form">
-        <input id="nlNomeLoja" placeholder="nome da loja" style="flex:1;min-width:180px">
-        <input id="nlNomeAdmin" placeholder="nome do administrador" style="flex:1;min-width:180px">
-        <input id="nlEmailAdmin" placeholder="e-mail do administrador (login)" autocomplete="email" style="flex:1;min-width:200px">
-        <input id="nlMerchantId" placeholder="ID da loja no iFood (merchantId, opcional)" style="flex:1;min-width:220px">
+        <input id="nlNomeLoja" placeholder="nome da loja" style="flex:1;min-width:180px" aria-label="Nome da loja">
+        <input id="nlNomeAdmin" placeholder="nome do administrador" style="flex:1;min-width:180px" aria-label="Nome do administrador">
+        <input id="nlEmailAdmin" placeholder="e-mail do administrador (login)" autocomplete="email" style="flex:1;min-width:200px" aria-label="E-mail do administrador (login)">
+        <input id="nlMerchantId" placeholder="ID da loja no iFood (merchantId, opcional)" style="flex:1;min-width:220px" aria-label="ID da loja no iFood (merchantId, opcional)">
       </div>
       <span class="rotulo-local">Onde fica a loja?</span>
       <p class="muted dica-local">Arraste o mapa até o pin ficar exatamente sobre a loja. Você também pode tocar no ponto certo ou arrastar o próprio pin.</p>
       <div id="mapaNovaLoja" class="mapa-seletor" role="application" aria-label="Mapa para marcar a localização da loja"></div>
       <button type="button" class="sec btn-geo" id="nlUsarLocalizacao" onclick="usarMinhaLocalizacaoNovaLoja()">◎ Usar minha localização</button>
       <div class="coords-linha">
-        <label>Latitude <input id="nlLat" placeholder="ex.: -15.826700" inputmode="decimal" value="-15.819000"></label>
-        <label>Longitude <input id="nlLng" placeholder="ex.: -48.113900" inputmode="decimal" value="-48.108000"></label>
+        <label>Latitude <input id="nlLat" placeholder="ex.: -15.826700" inputmode="decimal" value="-15.819000" aria-label="Ex.: -15.826700"></label>
+        <label>Longitude <input id="nlLng" placeholder="ex.: -48.113900" inputmode="decimal" value="-48.108000" aria-label="Ex.: -48.113900"></label>
       </div>
       <p id="nlLocalErro" class="erro-local" role="alert"></p>
       <div class="linha-form" style="margin-top:10px">
@@ -322,6 +322,11 @@ function travarBotaoEntrar(travar){
 }
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+// Texto dentro de onclick="fn('...')": esc() sozinho NÃO basta — o
+// navegador decodifica &#39; de volta para ' antes de rodar o JS, e um
+// nome com aspas quebrava a string (XSS). JSON.stringify + esc gera uma
+// string JS completa e segura para o atributo.
+const escJs = s => esc(JSON.stringify(String(s ?? '')));
 function toast(msg, erro){
   const t = $('toast'); t.textContent = msg;
   t.className = 'mostra' + (erro ? ' erro' : '');
@@ -400,7 +405,7 @@ function renderLojas(){
         </div>
         <div class="loja-acoes">
           ${l.ativa
-            ? `<button class="perigo mini" onclick="desativarLoja('${l.id}','${esc(l.nome).replace(/'/g,"\\'")}')">Desativar loja</button>`
+            ? `<button class="perigo mini" onclick="desativarLoja('${l.id}',${escJs(l.nome)})">Desativar loja</button>`
             : `<button class="btn mini" onclick="reativarLoja('${l.id}')">Reativar loja</button>`}
         </div>
       </div>
@@ -411,15 +416,15 @@ function renderLojas(){
             ${a.ativo?'':'<span class="selo inativa">desativado</span>'}
             ${a.senhaTemporaria?'<span class="selo temporaria">senha temporária pendente</span>':''}</span>
           <span class="admin-acoes">
-            <button class="sec mini" onclick="redefinirSenhaAdmin('${l.id}','${a.id}','${esc(a.login).replace(/'/g,"\\'")}')">Redefinir senha</button>
+            <button class="sec mini" onclick="redefinirSenhaAdmin('${l.id}','${a.id}',${escJs(a.login)})">Redefinir senha</button>
             ${a.ativo
-              ? `<button class="perigo mini" onclick="desativarAdmin('${l.id}','${a.id}','${esc(a.nome).replace(/'/g,"\\'")}')">Desativar</button>`
+              ? `<button class="perigo mini" onclick="desativarAdmin('${l.id}','${a.id}',${escJs(a.nome)})">Desativar</button>`
               : `<button class="sec mini" onclick="reativarAdmin('${l.id}','${a.id}')">Reativar</button>`}
           </span>
         </div>`).join('') : '<p class="muted">Nenhum administrador. Crie um abaixo para a loja conseguir entrar.</p>'}
       <div class="linha-form" style="margin-top:10px">
-        <input id="novoAdminNome-${l.id}" placeholder="nome do novo administrador" style="flex:1;min-width:170px">
-        <input id="novoAdminLogin-${l.id}" placeholder="e-mail (login)" style="flex:1;min-width:190px">
+        <input id="novoAdminNome-${l.id}" placeholder="nome do novo administrador" style="flex:1;min-width:170px" aria-label="Nome do novo administrador">
+        <input id="novoAdminLogin-${l.id}" placeholder="e-mail (login)" style="flex:1;min-width:190px" aria-label="E-mail (login)">
         <button class="sec" onclick="criarAdmin('${l.id}')">+ Administrador</button>
       </div>
     </article>`).join('')

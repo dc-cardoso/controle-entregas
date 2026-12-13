@@ -13,6 +13,7 @@
 import * as db from "../db.js";
 import {
   ErroIfood,
+  erroPedeItensCancelamento,
   sanitizarTextoErroIfood,
   type DiagnosticoErroIfood,
   type OperacaoIfood,
@@ -72,6 +73,10 @@ export function mensagemSimplesErroIfood(e: unknown): string {
     return "Já existe um cancelamento em andamento para este pedido no iFood. Aguarde o resultado (a tela atualiza sozinha).";
   if (e.codigoErro === "OrderNotFound" || (status === 404 && e.operacao.includes("cancelamento")))
     return "O iFood não encontrou este pedido para cancelar (404). Ele pode já ter sido concluído/cancelado; atualize os pedidos e confira.";
+  if (e.operacao === "solicitar_cancelamento" && erroPedeItensCancelamento(e))
+    return "O iFood exige selecionar os itens do pedido para este motivo de cancelamento (400). Marque os itens no modal de cancelamento e solicite de novo.";
+  if (status === 400 && e.operacao === "solicitar_cancelamento")
+    return `O iFood recusou a solicitação de cancelamento (400)${e.codigoErro ? ` — código ${e.codigoErro}` : ""}. Confira o motivo e os itens selecionados; se repetir, trate pelo Gestor e veja o detalhe técnico no diagnóstico.`;
   if (status === 400)
     return `O iFood recusou a requisição na ${rotulo} (400)${e.codigoErro ? ` — código ${e.codigoErro}` : ""}. Veja o detalhe técnico no diagnóstico.`;
   if (status !== undefined)

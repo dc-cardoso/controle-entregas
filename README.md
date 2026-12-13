@@ -69,6 +69,7 @@ Sem Docker, os testes rodam com PostgreSQL em memória (pg-mem), sem nuvem:
 ```bash
 npm test          # domínio + segurança/multi-loja (integração HTTP real)
 npm run test:ui   # interface (jsdom)
+npm run bench     # benchmark local de performance (fictício, sem rede)
 npm run typecheck
 npm run build     # compila para dist/ (start de produção: npm start)
 ```

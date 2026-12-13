@@ -201,6 +201,13 @@
     border-radius:12px;padding:11px 12px;cursor:pointer;background:var(--cartao)}
   .motivo-cancelamento input{width:20px;height:20px;accent-color:var(--alerta);margin:0;flex:none}
   .motivo-cancelamento:has(input:checked){border-color:var(--alerta);background:var(--alerta-fundo)}
+  .itens-cancelamento{display:grid;gap:8px;margin:12px 0;text-align:left}
+  .itens-cancelamento .titulo-itens{font-weight:850}
+  .itens-cancelamento .explica-itens{color:var(--suave);font-size:13px}
+  .item-cancelamento{display:flex;align-items:center;gap:10px;border:1.5px solid var(--linha);
+    border-radius:12px;padding:11px 12px;cursor:pointer;background:var(--cartao)}
+  .item-cancelamento input{width:20px;height:20px;accent-color:var(--alerta);margin:0;flex:none}
+  .item-cancelamento:has(input:checked){border-color:var(--alerta);background:var(--alerta-fundo)}
   .status.pronto{background:var(--sinal-fundo);color:var(--sinal-texto)}
   .status.despachado{background:var(--maquininha-fundo);color:var(--maquininha)}
   .status.devolucao{background:var(--alerta);color:#fff}
@@ -461,9 +468,9 @@
   </div>
   <h2>Entrar no painel</h2>
   <p class="muted">Demonstração: admin@loja.demo / admin123<br>despacho@loja.demo / despacho123</p>
-  <input id="loginUsuario" placeholder="login" autocomplete="username">
+  <input id="loginUsuario" placeholder="login" autocomplete="username" aria-label="Login">
   <input id="loginSenha" type="password" placeholder="senha" autocomplete="current-password"
-    onkeydown="if(event.key==='Enter')entrar()">
+    onkeydown="if(event.key==='Enter')entrar()" aria-label="Senha">
   <label class="manter-conectado"><input type="checkbox" id="manterConectado" checked>
     <span><b>Manter conectado neste aparelho</b>
     <small>Você não precisa relogar no uso normal: a sessão só expira após 30 dias sem usar. Desmarque em computador compartilhado.</small></span></label>
@@ -473,10 +480,10 @@
   <div id="cadastroLoja" style="display:none;margin-top:14px">
     <h2>Criar loja</h2>
     <p class="muted">Cria a loja e o administrador. Senha com 10+ caracteres, letras e números.</p>
-    <input id="cadNomeLoja" placeholder="nome da loja">
-    <input id="cadNomeAdmin" placeholder="seu nome (administrador)">
-    <input id="cadEmail" placeholder="seu e-mail (login)" autocomplete="email">
-    <input id="cadSenha" type="password" placeholder="senha forte" autocomplete="new-password">
+    <input id="cadNomeLoja" placeholder="nome da loja" aria-label="Nome da loja">
+    <input id="cadNomeAdmin" placeholder="seu nome (administrador)" aria-label="Seu nome (administrador)">
+    <input id="cadEmail" placeholder="seu e-mail (login)" autocomplete="email" aria-label="Seu e-mail (login)">
+    <input id="cadSenha" type="password" placeholder="senha forte" autocomplete="new-password" aria-label="Senha forte">
     <span class="rotulo-local">Onde fica a loja?</span>
     <p class="muted dica-local">Arraste o mapa até o pin ficar exatamente sobre a loja.
       Você também pode tocar no ponto certo ou arrastar o próprio pin.</p>
@@ -486,9 +493,9 @@
       onclick="usarMinhaLocalizacao('cadastro')">◎ Usar minha localização</button>
     <div class="coords-linha">
       <label>Latitude
-        <input id="cadLat" placeholder="ex.: -15.826700" inputmode="decimal" value="-15.819000"></label>
+        <input id="cadLat" placeholder="ex.: -15.826700" inputmode="decimal" value="-15.819000" aria-label="Ex.: -15.826700"></label>
       <label>Longitude
-        <input id="cadLng" placeholder="ex.: -48.113900" inputmode="decimal" value="-48.108000"></label>
+        <input id="cadLng" placeholder="ex.: -48.113900" inputmode="decimal" value="-48.108000" aria-label="Ex.: -48.113900"></label>
     </div>
     <p id="cadLocalErro" class="erro-local" role="alert"></p>
     <button class="primario" onclick="criarLoja()">Criar loja e entrar</button>
@@ -537,21 +544,21 @@
     </div>
     <div id="novoPedido" style="display:none;margin-bottom:14px">
       <div class="linha-form">
-        <input id="npCodigo" placeholder="código" size="8">
-        <input id="npCliente" placeholder="cliente" style="flex:1">
+        <input id="npCodigo" placeholder="código" size="8" aria-label="Código">
+        <input id="npCliente" placeholder="cliente" style="flex:1" aria-label="Cliente">
       </div>
       <div class="linha-form" style="margin-top:8px">
-        <input id="npItens" placeholder="itens resumidos" style="flex:1">
+        <input id="npItens" placeholder="itens resumidos" style="flex:1" aria-label="Itens resumidos">
       </div>
       <div class="linha-form" style="margin-top:8px">
-        <input id="npEndereco" placeholder="endereço" style="flex:1">
-        <input id="npBairro" placeholder="bairro" size="14">
+        <input id="npEndereco" placeholder="endereço" style="flex:1" aria-label="Endereço">
+        <input id="npBairro" placeholder="bairro" size="14" aria-label="Bairro">
       </div>
       <div class="linha-form" style="margin-top:8px">
-        <input id="npLat" placeholder="lat" size="10" value="-15.819">
-        <input id="npLng" placeholder="lng" size="10" value="-48.108">
-        <select id="npPagamento"><option value="online">já pago online</option><option value="dinheiro">dinheiro na entrega</option><option value="maquininha">levar maquininha</option></select>
-        <input id="npValor" placeholder="valor R$" size="8">
+        <input id="npLat" placeholder="lat" size="10" value="-15.819" aria-label="Lat">
+        <input id="npLng" placeholder="lng" size="10" value="-48.108" aria-label="Lng">
+        <select id="npPagamento" aria-label="Forma de pagamento"><option value="online">já pago online</option><option value="dinheiro">dinheiro na entrega</option><option value="maquininha">levar maquininha</option></select>
+        <input id="npValor" placeholder="valor R$" size="8" aria-label="Valor R$">
         <label class="check-bebida"><input type="checkbox" id="npBebida"> tem bebida</label>
         <button class="btn" onclick="lancarManual()">Lançar</button>
       </div>
@@ -574,13 +581,13 @@
     <div id="usuariosAdmin"></div>
     <h3>Cadastrar motoboy</h3>
     <div class="linha-form">
-      <input id="mbNome" placeholder="nome completo" style="flex:1">
-      <input id="mbTelefone" placeholder="telefone (login)" style="flex:1" inputmode="tel">
+      <input id="mbNome" placeholder="nome completo" style="flex:1" aria-label="Nome completo">
+      <input id="mbTelefone" placeholder="telefone (login)" style="flex:1" inputmode="tel" aria-label="Telefone (login)">
     </div>
     <div class="linha-form" style="margin-top:8px">
-      <input id="mbPlaca" placeholder="placa" size="9">
-      <input id="mbCpf" placeholder="CPF" size="14">
-      <input id="mbDiaria" placeholder="diária R$" size="8" value="80">
+      <input id="mbPlaca" placeholder="placa" size="9" aria-label="Placa">
+      <input id="mbCpf" placeholder="CPF" size="14" aria-label="CPF">
+      <input id="mbDiaria" placeholder="diária R$" size="8" value="80" aria-label="Diária R$">
     </div>
     <div class="linha-form" style="margin-top:8px">
       <span class="campo-senha">
@@ -593,8 +600,8 @@
     </div>
     <h3>Cadastrar usuário da loja</h3>
     <div class="linha-form">
-      <input id="usNome" placeholder="nome completo" style="flex:1">
-      <input id="usLogin" placeholder="e-mail (login)" style="flex:1" autocomplete="email">
+      <input id="usNome" placeholder="nome completo" style="flex:1" aria-label="Nome completo">
+      <input id="usLogin" placeholder="e-mail (login)" style="flex:1" autocomplete="email" aria-label="E-mail (login)">
       <select id="usPerfil" aria-label="Perfil do usuário">
         <option value="despachante">Despachante</option>
         <option value="administrador">Administrador</option>
@@ -641,7 +648,7 @@
     <h3>Dados da loja</h3>
     <div class="linha-form">
       <input id="cfgNomeLoja" placeholder="nome da loja" style="flex:1"
-        oninput="this.dataset.sujo='1'">
+        oninput="this.dataset.sujo='1'" aria-label="Nome da loja">
       <button class="btn cfg-admin" onclick="salvarConfiguracoes()">Salvar</button>
     </div>
     <div id="blocoLocalizacaoLoja">
@@ -652,9 +659,9 @@
         aria-label="Mapa para ajustar a localização da loja"></div>
       <div class="coords-linha">
         <label>Latitude
-          <input id="locLat" placeholder="ex.: -15.826700" inputmode="decimal"></label>
+          <input id="locLat" placeholder="ex.: -15.826700" inputmode="decimal" aria-label="Ex.: -15.826700"></label>
         <label>Longitude
-          <input id="locLng" placeholder="ex.: -48.113900" inputmode="decimal"></label>
+          <input id="locLng" placeholder="ex.: -48.113900" inputmode="decimal" aria-label="Ex.: -48.113900"></label>
       </div>
       <p id="locErro" class="erro-local" role="alert"></p>
       <div class="acoes-local">
@@ -693,7 +700,7 @@
       <div class="linha-form">
         <input id="cfgAuthorizationCode" placeholder="cole aqui o código de autorização do portal"
           style="flex:1" autocomplete="off"
-          onkeydown="if(event.key==='Enter')conectarIfoodConcluir()">
+          onkeydown="if(event.key==='Enter')conectarIfoodConcluir()" aria-label="Cole aqui o código de autorização do portal">
         <button type="button" class="btn cfg-admin" onclick="conectarIfoodConcluir()">
           Já autorizei</button>
       </div>
@@ -707,7 +714,7 @@
       autorizada na lista.</p>
     <div class="linha-form">
       <input id="cfgMerchantId" placeholder="ex.: 0a1b2c3d-0000-4000-8000-000000000000" style="flex:1"
-        oninput="this.dataset.sujo='1'">
+        oninput="this.dataset.sujo='1'" aria-label="Ex.: 0a1b2c3d-0000-4000-8000-000000000000">
       <button class="btn cfg-admin" onclick="salvarConfiguracoes()">Salvar</button>
     </div>
     <div class="acoes-local" style="margin-top:10px">
@@ -772,9 +779,9 @@
     <div id="faturamento"></div>
     <h3>Pagamento / vale</h3>
     <div class="linha-form">
-      <select id="finMotoboy" style="flex:1"></select>
-      <select id="finTipo"><option value="pagamento">pagamento</option><option value="vale">vale</option></select>
-      <input id="finValor" placeholder="valor R$" size="9" inputmode="decimal">
+      <select id="finMotoboy" style="flex:1" aria-label="Motoboy do pagamento ou vale"></select>
+      <select id="finTipo" aria-label="Tipo: pagamento ou vale"><option value="pagamento">pagamento</option><option value="vale">vale</option></select>
+      <input id="finValor" placeholder="valor R$" size="9" inputmode="decimal" aria-label="Valor R$">
       <button class="btn" onclick="solicitarFinanceiro()">Solicitar</button>
     </div>
     <p class="muted">O motoboy confirma o recebimento (ou aceita o vale) no aplicativo dele.</p>
@@ -782,11 +789,11 @@
 
   <section class="bloco" data-aba="chat">
     <h2>Chat com o motoboy</h2>
-    <select id="chatMotoboy" onchange="render()" style="width:100%"></select>
+    <select id="chatMotoboy" onchange="render()" style="width:100%" aria-label="Motoboy da conversa"></select>
     <div id="chat"></div>
     <div class="chat-form">
       <input id="chatTexto" placeholder="mensagem para o motoboy"
-        onkeydown="if(event.key==='Enter')enviarChat()">
+        onkeydown="if(event.key==='Enter')enviarChat()" aria-label="Mensagem para o motoboy">
       <button class="btn" onclick="enviarChat()">Enviar</button>
     </div>
   </section>
@@ -795,9 +802,9 @@
   <div style="max-width:400px;margin:9vh auto;background:var(--cartao);padding:30px 28px;border-radius:20px;box-shadow:var(--sombra);border:1px solid var(--linha)">
     <h2 style="margin:0 0 4px">Troque sua senha</h2>
     <p class="muted">Você entrou com uma senha temporária. Defina sua senha definitiva para continuar — 10+ caracteres, com letras e números.</p>
-    <input id="trocaSenhaAtual" type="password" placeholder="senha temporária atual" autocomplete="current-password" style="width:100%;margin:0 0 10px">
+    <input id="trocaSenhaAtual" type="password" placeholder="senha temporária atual" autocomplete="current-password" style="width:100%;margin:0 0 10px" aria-label="Senha temporária atual">
     <input id="trocaSenhaNova" type="password" placeholder="nova senha" autocomplete="new-password" style="width:100%;margin:0 0 10px"
-      onkeydown="if(event.key==='Enter')confirmarTrocaSenha()">
+      onkeydown="if(event.key==='Enter')confirmarTrocaSenha()" aria-label="Nova senha">
     <button class="primario" style="width:100%;padding:13px;font-size:16px" onclick="confirmarTrocaSenha()">Salvar nova senha e entrar</button>
     <p id="trocaSenhaErro" style="color:var(--alerta);font-weight:600;min-height:1.2em"></p>
     <button class="sec" style="width:100%" onclick="sair()">Sair</button>
@@ -824,6 +831,7 @@
     <h2 style="margin:0 0 4px" id="cancelarPedidoTitulo">Cancelar pedido</h2>
     <p class="muted" id="cancelarPedidoTexto">Escolha o motivo do cancelamento.</p>
     <div class="motivos-cancelamento" id="motivosCancelamento" role="radiogroup" aria-label="Motivo do cancelamento"></div>
+    <div class="itens-cancelamento" id="itensCancelamento" style="display:none"></div>
     <p id="cancelarPedidoErro" style="color:var(--alerta);font-weight:650;min-height:1.2em" role="alert"></p>
     <button class="perigo" id="btnConfirmarCancelamento" style="width:100%;padding:13px;font-size:16px" onclick="confirmarCancelamentoPedido()">Solicitar cancelamento</button>
     <button class="sec" style="width:100%;margin-top:8px" onclick="fecharCancelamentoPedido()">Voltar</button>
@@ -1145,6 +1153,11 @@ function restaurarCampos(mapa){
 const $ = id => document.getElementById(id);
 const brl = v => Number(v||0).toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+// Texto dentro de onclick="fn('...')": esc() sozinho NÃO basta — o
+// navegador decodifica &#39; de volta para ' antes de rodar o JS, e um
+// nome com aspas quebrava a string (XSS). JSON.stringify + esc gera uma
+// string JS completa e segura para o atributo.
+const escJs = s => esc(JSON.stringify(String(s ?? '')));
 function toast(msg, erro){
   const t = $('toast'); t.textContent = msg;
   t.className = 'mostra' + (erro ? ' erro' : '');
@@ -1160,7 +1173,7 @@ function aparelhoId(){
   return id;
 }
 async function api(caminho, metodo='GET', corpo){
-  const r = await fetch(caminho,{method:metodo,headers:{'Content-Type':'application/json','X-RotaCerta':'1'},credentials:'same-origin',body:corpo?JSON.stringify(corpo):undefined});
+  const r = await fetch(caminho,{method:metodo,headers:{'Content-Type':'application/json','X-RotaCerta':'1','X-RotaCerta-Estado':'2'},credentials:'same-origin',body:corpo?JSON.stringify(corpo):undefined});
   const d = await r.json().catch(()=>({}));
   if(r.status===401 && caminho!=='/api/login' && !restaurandoSessao){
     token=''; localStorage.removeItem('rotacerta_logado');
@@ -1331,7 +1344,7 @@ function render(){
   const ativos = estado.motoboys.filter(m=>m.ativoHoje);
   const fila = estado.pedidos.filter(p=>['aguardando_confirmacao','confirmado','pronto'].includes(p.status));
   const emRota = estado.pedidos.filter(p=>p.status==='despachado');
-  const saldoTotal = estado.lancamentos.reduce((s,l)=>s+l.valor,0);
+  const saldoTotal = estado.resumo?.saldoTotal ?? estado.lancamentos.reduce((s,l)=>s+l.valor,0);
   $('kpiFila').textContent = fila.length;
   const badge = $('badgePedidos');
   badge.hidden = fila.length===0; badge.textContent = fila.length;
@@ -1397,20 +1410,20 @@ function render(){
       ${['aguardando_confirmacao','confirmado','pronto'].includes(p.status)?`
         ${p.status==='aguardando_confirmacao'?`<div class="obs">Confirme este pedido do jeito que a loja já faz no iFood (Gestor/PDV). Assim que confirmar, ele libera para despacho aqui.</div>`:''}
         <div class="rodape">
-          <input type="text" id="obs-${p.id}" placeholder="observação do logista" value="${esc(p.observacaoLoja||'')}">
+          <input type="text" id="obs-${p.id}" placeholder="observação do logista" value="${esc(p.observacaoLoja||'')}" aria-label="Observação do logista">
           <label class="check-bebida"><input type="checkbox" id="beb-${p.id}" ${p.temBebida?'checked':''}> bebida</label>
           <button class="sec mini" onclick="editarPedido('${p.id}')">Salvar</button>
           ${p.status==='confirmado'?`<button class="btn mini" onclick="acaoPedido('${p.id}','pronto')">Marcar pronto</button>`:''}
           ${botaoCancelarPedido(p,'Cancelar')}
         </div>`
       : `<div class="obs"><b>Obs. da loja:</b> ${esc(p.observacaoLoja||'—')} <span class="muted">(travada após o despacho)</span></div>
-        ${p.status==='despachado'?`<div class="rodape"><button class="perigo mini" onclick="if(confirm('Cancelar pedido ${esc(p.codigo)} já despachado? O motoboy será avisado para devolver e você decide depois o pagamento da rota (integral, metade ou nenhum).'))acaoPedido('${p.id}','cancelar')">Cancelar e pedir devolução</button></div>`:''}`}
+        ${p.status==='despachado'?`<div class="rodape">${botaoCancelarPedido(p,'Cancelar e pedir devolução')}</div>`:''}`}
     </article>`).join('')
     || `<div class="vazio">${ICO.rotaVazia}<b>Nenhum pedido ativo</b>
         <p>Quando um pedido do iFood chegar, ele aparece aqui em até ~30 segundos.</p></div>`;
 
   $('motoboys').innerHTML = estado.motoboys.map(m=>{
-    const saldo = estado.lancamentos.filter(l=>l.motoboyId===m.id).reduce((s,l)=>s+l.valor,0);
+    const saldo = estado.resumo?.saldoPorMotoboy?.[m.id] ?? estado.lancamentos.filter(l=>l.motoboyId===m.id).reduce((s,l)=>s+l.valor,0);
     return `<div class="motoboy">
       <div class="cab">
         <span class="avatar">${esc(iniciais(m.nome))}</span>
@@ -1430,7 +1443,7 @@ function render(){
       </div>
       ${estado.eu && estado.eu.perfil==='administrador' ? `<div class="rodape">
         <button class="sec mini" onclick="encerrarSessoesMotoboy('${m.id}')">Encerrar sessões</button>
-        <button class="sec mini" onclick="abrirResetSenha('motoboy','${m.id}','${esc(m.nome).replace(/'/g,"\\'")}')">Resetar senha</button>
+        <button class="sec mini" onclick="abrirResetSenha('motoboy','${m.id}',${escJs(m.nome)})">Resetar senha</button>
         ${m.desativado
           ? `<button class="btn mini" onclick="alternarMotoboyAtivo('${m.id}',true)">Reativar acesso</button>`
           : `<button class="perigo mini" onclick="alternarMotoboyAtivo('${m.id}',false)">Desativar acesso</button>`}
@@ -1448,7 +1461,7 @@ function render(){
       <span class="muted">${esc(u.login)}</span></div>
       <div class="rodape">
         <button class="sec mini" onclick="encerrarSessoesUsuario('${u.id}')">Encerrar sessões</button>
-        ${u.id===estado.eu.id ? '' : `<button class="sec mini" onclick="abrirResetSenha('usuario','${u.id}','${esc(u.nome).replace(/'/g,"\\'")}')">Resetar senha</button>`}
+        ${u.id===estado.eu.id ? '' : `<button class="sec mini" onclick="abrirResetSenha('usuario','${u.id}',${escJs(u.nome)})">Resetar senha</button>`}
         ${u.senhaTemporaria ? '<span class="muted">senha temporária pendente</span>' : ''}
         ${u.id===estado.eu.id ? '<span class="muted">você</span>' : (u.ativo===false
           ? `<button class="btn mini" onclick="alternarUsuarioAtivo('${u.id}',true)">Reativar acesso</button>`
@@ -1457,9 +1470,9 @@ function render(){
 
   $('faturamento').innerHTML = estado.motoboys.map(m=>{
     const ls = estado.lancamentos.filter(l=>l.motoboyId===m.id);
-    const saldo = ls.reduce((s,l)=>s+l.valor,0);
-    const rotas = ls.filter(l=>l.tipo==='taxa_entrega').length;
-    const caixa = estado.pedidos.filter(p=>p.motoboyId===m.id&&p.valorRecebido).reduce((s,p)=>s+p.valorRecebido,0);
+    const saldo = estado.resumo?.saldoPorMotoboy?.[m.id] ?? ls.reduce((s,l)=>s+l.valor,0);
+    const rotas = estado.resumo?.rotasPorMotoboy?.[m.id] ?? ls.filter(l=>l.tipo==='taxa_entrega').length;
+    const caixa = estado.resumo?.caixaPorMotoboy?.[m.id] ?? estado.pedidos.filter(p=>p.motoboyId===m.id&&p.valorRecebido).reduce((s,p)=>s+p.valorRecebido,0);
     return `<div class="fin">
       <div class="cab"><span class="nome">${esc(m.nome)}</span>
         <span class="saldo ${saldo<0?'neg':''}">${brl(saldo)}</span></div>
@@ -2005,11 +2018,47 @@ async function atualizarPedidos(){
   }
 }
 let cancelamentoPedidoId = null;
+let cancelamentoMotivos = [];
+let cancelamentoItens = [];
+let cancelamentoForcarItens = false; // 400 do iFood pedindo itens: revela a seleção
 function fecharCancelamentoPedido(){
   $('cancelarPedido').style.display = 'none';
   $('motivosCancelamento').innerHTML = '';
+  $('itensCancelamento').innerHTML = '';
+  $('itensCancelamento').style.display = 'none';
   $('cancelarPedidoErro').textContent = '';
   cancelamentoPedidoId = null;
+  cancelamentoMotivos = [];
+  cancelamentoItens = [];
+  cancelamentoForcarItens = false;
+}
+function motivoCancelamentoSelecionado(){
+  const marcada = document.querySelector('input[name="motivo-cancelamento"]:checked');
+  return cancelamentoMotivos.find(m=>m.codigo===(marcada&&marcada.value)) || null;
+}
+function cancelamentoExigeItens(){
+  const m = motivoCancelamentoSelecionado();
+  return cancelamentoForcarItens || !!(m && m.exigeItens);
+}
+// Lista de itens do pedido com checkbox (todos marcados por padrão,
+// dá para desmarcar) — só aparece quando o motivo exige a seleção.
+function renderItensCancelamento(){
+  const caixa = $('itensCancelamento');
+  if(!cancelamentoExigeItens()){
+    caixa.style.display = 'none';
+    caixa.innerHTML = '';
+    return;
+  }
+  caixa.style.display = 'grid';
+  caixa.innerHTML = '<div class="titulo-itens">Quais itens serão cancelados?</div>'
+    + '<div class="explica-itens">Este motivo exige selecionar os itens do pedido. '
+    + 'Todos vêm marcados; desmarque os que não entram no cancelamento.</div>'
+    + (cancelamentoItens.length ? cancelamentoItens.map((item,i)=>`
+      <label class="item-cancelamento">
+        <input type="checkbox" name="item-cancelamento" value="${i}" checked>
+        <span>${esc(item.quantidade)}x ${esc(item.nome)}</span>
+      </label>`).join('')
+      : '<div class="explica-itens">Não foi possível carregar os itens deste pedido agora. Tente de novo em instantes ou trate pelo Gestor.</div>');
 }
 async function abrirCancelamentoPedido(id){
   const p = (estado?.pedidos || []).find(x=>x.id===id);
@@ -2024,18 +2073,24 @@ async function abrirCancelamentoPedido(id){
       ? 'Pedido manual já despachado: o motoboy será avisado para devolver e você decide depois o pagamento da rota (integral, metade ou nenhum).'
       : 'Este é um pedido manual/local. Confirmar cancela aqui no RotaCerta.';
     $('motivosCancelamento').innerHTML = '';
+    cancelamentoMotivos = []; cancelamentoItens = []; cancelamentoForcarItens = false;
+    renderItensCancelamento();
     btn.textContent = 'Confirmar cancelamento';
     $('cancelarPedido').style.display = 'block';
     return;
   }
   $('cancelarPedidoTexto').textContent = 'Buscando os motivos válidos no iFood…';
   $('motivosCancelamento').innerHTML = '';
+  cancelamentoMotivos = []; cancelamentoItens = []; cancelamentoForcarItens = false;
+  renderItensCancelamento();
   btn.disabled = true; btn.textContent = 'Carregando motivos…';
   $('cancelarPedido').style.display = 'block';
   try{
     const d = await api(`/api/pedidos/${id}/motivos-cancelamento`,'POST',{});
     if(cancelamentoPedidoId !== id) return; // modal fechado/trocado
     const motivos = d.motivos || [];
+    cancelamentoMotivos = motivos;
+    cancelamentoItens = d.itens || [];
     $('cancelarPedidoTexto').textContent = motivos.length
       ? (p.status==='despachado'
         ? 'Pedido já despachado: escolha o motivo. O cancelamento só vale quando o iFood confirmar; aí o motoboy devolve e você decide o pagamento da rota.'
@@ -2043,9 +2098,10 @@ async function abrirCancelamentoPedido(id){
       : (d.mensagem || 'O iFood não oferece cancelamento para este pedido agora.');
     $('motivosCancelamento').innerHTML = motivos.map((m,i)=>`
       <label class="motivo-cancelamento">
-        <input type="radio" name="motivo-cancelamento" value="${esc(m.codigo)}" ${i===0?'checked':''}>
+        <input type="radio" name="motivo-cancelamento" value="${esc(m.codigo)}" ${i===0?'checked':''} onchange="renderItensCancelamento()">
         <span>${esc(m.descricao)}</span>
       </label>`).join('');
+    renderItensCancelamento();
     btn.disabled = motivos.length===0;
     btn.textContent = 'Solicitar cancelamento ao iFood';
   }catch(e){
@@ -2064,17 +2120,38 @@ async function confirmarCancelamentoPedido(){
     $('cancelarPedidoErro').textContent = 'Escolha um motivo para continuar.';
     return;
   }
+  let itensSelecionados = null;
+  if(p?.ifoodOrderId && cancelamentoExigeItens()){
+    itensSelecionados = [...document.querySelectorAll('input[name="item-cancelamento"]:checked')]
+      .map(caixa => cancelamentoItens[Number(caixa.value)])
+      .filter(Boolean)
+      .map(item => ({id:item.id, uniqueId:item.uniqueId, quantidade:item.quantidade}));
+    if(!itensSelecionados.length){
+      $('cancelarPedidoErro').textContent = 'Selecione ao menos um item do pedido para cancelar com este motivo.';
+      return;
+    }
+  }
   const btn = $('btnConfirmarCancelamento');
   btn.disabled = true; btn.textContent = 'Enviando…';
   $('cancelarPedidoErro').textContent = '';
   try{
     const d = await api(`/api/pedidos/${id}/cancelar`,'POST',
-      p?.ifoodOrderId ? {motivoCodigo:marcada.value} : {});
+      p?.ifoodOrderId
+        ? {motivoCodigo:marcada.value, ...(itensSelecionados ? {itensSelecionados} : {})}
+        : {});
     fecharCancelamentoPedido();
     await recarregar();
     toast(d.cancelamento?.mensagem || 'Cancelamento registrado.');
   }catch(e){
     $('cancelarPedidoErro').textContent = e.message;
+    // iFood pediu a seleção de itens (400): revela os itens no modal
+    // para a loja marcar e reenviar, sem fechar nem perder o motivo.
+    if(e.dados && e.dados.exigeItens){
+      cancelamentoForcarItens = true;
+      if(Array.isArray(e.dados.itens) && e.dados.itens.length)
+        cancelamentoItens = e.dados.itens;
+      renderItensCancelamento();
+    }
     btn.disabled = false;
     btn.textContent = p?.ifoodOrderId ? 'Solicitar cancelamento ao iFood' : 'Confirmar cancelamento';
     recarregar().catch(()=>{});
@@ -2270,9 +2347,13 @@ async function reiniciar(){
 token = 'cookie'; carregar(); conferirCadastroPublico();
 setInterval(()=>{
   if(!token || !estado) return;
+  if(document.hidden) return; // aba oculta não gasta rede/servidor
   if(campoEmEdicao()){ refreshPendente = true; return; }
   recarregar().catch(()=>{});
 }, 8000);
+document.addEventListener('visibilitychange',()=>{
+  if(!document.hidden && token && estado && !campoEmEdicao()) recarregar().catch(()=>{});
+});
 </script>
 </body>
 </html>

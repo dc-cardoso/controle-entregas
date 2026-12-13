@@ -69,8 +69,11 @@ function abrirPainel(html, chamadas) {
             mensagem: "Pedidos atualizados: 1 evento(s) verificado(s) no iFood." };
         if (/\/api\/pedidos\/[^/]+\/motivos-cancelamento$/.test(caminho))
           corpo = { ifood: true, motivos: [
-            { codigo: "503", descricao: "Item indisponível" },
-            { codigo: "504", descricao: "Loja sem motoboy disponível" } ] };
+            { codigo: "503", descricao: "Item indisponível", exigeItens: true },
+            { codigo: "504", descricao: "Loja sem motoboy disponível", exigeItens: false } ],
+            itens: [
+              { id: "item-combo", uniqueId: "linha-combo", nome: "Combo", quantidade: 1, indice: 0 },
+              { id: "item-suco", uniqueId: "linha-suco", nome: "Suco", quantidade: 2, indice: 1 } ] };
         if (/\/api\/pedidos\/[^/]+\/cancelar$/.test(caminho)) {
           if (window.__erroCancelar)
             return { ok: false, status: 400, headers: { get: () => null },
@@ -1041,7 +1044,52 @@ for (const [rotulo, caminho] of [
   ok(d.getElementById("cancelarPedidoErro").textContent.includes("passou do prazo")
      && d.getElementById("cancelarPedido").style.display === "block",
      rotulo + ": erro específico do iFood dentro do modal");
+  // Seleção de itens: motivo 503 mostra itens todos marcados; desmarcar
+  // um envia parcial; nenhum marcado bloqueia sem chamar o servidor.
+  w.__erroCancelar = false;
+  await w.eval("abrirCancelamentoPedido('p1')");
+  const caixasItens = [...d.querySelectorAll('input[name="item-cancelamento"]')];
+  ok(d.getElementById("itensCancelamento").style.display !== "none"
+     && caixasItens.length === 2 && caixasItens.every(c => c.checked)
+     && d.getElementById("itensCancelamento").textContent.includes("Combo"),
+     rotulo + ": modal lista itens com checkbox, todos marcados por padrão");
+  caixasItens[0].checked = false;
+  const chamadasAntes = chamadas.filter(c => /\/cancelar$/.test(c.caminho)).length;
+  await w.eval("confirmarCancelamentoPedido()");
+  const envioParcial = chamadas.filter(c => /\/cancelar$/.test(c.caminho)).at(-1);
+  ok(chamadas.filter(c => /\/cancelar$/.test(c.caminho)).length === chamadasAntes + 1
+     && envioParcial.corpo.motivoCodigo === "503"
+     && envioParcial.corpo.itensSelecionados.length === 1
+     && envioParcial.corpo.itensSelecionados[0].uniqueId === "linha-suco",
+     rotulo + ": desmarcar item envia cancelamento parcial só com o selecionado");
+  await w.eval("abrirCancelamentoPedido('p1')");
+  [...d.querySelectorAll('input[name="item-cancelamento"]')].forEach(c => { c.checked = false; });
+  const chamadasAntes2 = chamadas.filter(c => /\/cancelar$/.test(c.caminho)).length;
+  await w.eval("confirmarCancelamentoPedido()");
+  ok(chamadas.filter(c => /\/cancelar$/.test(c.caminho)).length === chamadasAntes2
+     && d.getElementById("cancelarPedidoErro").textContent.includes("ao menos um item"),
+     rotulo + ": nenhum item marcado bloqueia o envio com aviso");
+  // Motivo que não exige itens: seção some e o corpo não leva itens.
+  const radio504 = d.querySelector('input[name="motivo-cancelamento"][value="504"]');
+  radio504.checked = true;
+  radio504.dispatchEvent(new w.Event("change"));
+  ok(d.getElementById("itensCancelamento").style.display === "none",
+     rotulo + ": motivo sem exigência esconde a seleção de itens");
+  await w.eval("confirmarCancelamentoPedido()");
+  const envioSemItens = chamadas.filter(c => /\/cancelar$/.test(c.caminho)).at(-1);
+  ok(envioSemItens.corpo.motivoCodigo === "504" && !("itensSelecionados" in envioSemItens.corpo),
+     rotulo + ": motivo sem exigência não força itens no envio");
   w.close();
+}
+
+// Motoboy não tem botão de cancelar (web e APK): só a loja cancela.
+for (const [rotulo, caminho] of [
+  ["web", join(raiz, "web", "motoboy.html")],
+  ["apk", join(apkWww, "motoboy.html")],
+]) {
+  const html = readFileSync(caminho, "utf8");
+  ok(!/cancelar/i.test(html) && !html.includes("motivos-cancelamento"),
+     rotulo + " motoboy: sem botão nem chamada de cancelamento");
 }
 
 // Estrutura HTML íntegra: um único <style> e </head> antes do <body> (regressão /plataforma)
@@ -1050,6 +1098,25 @@ for (const arq of ["painel.html", "motoboy.html", "plataforma.html"]) {
   ok((h.match(/<style>/g) || []).length === 1 && (h.match(/<\/style>/g) || []).length === 1
      && h.indexOf("</head>") > -1 && h.indexOf("</head>") < h.indexOf("<body"),
      arq + " com estrutura head/style íntegra");
+}
+
+// XSS em onclick com nome/login: esc() sozinho não basta (o navegador
+// decodifica &#39; antes do JS). Todas as telas usam escJs (JSON+esc).
+for (const [rotulo, caminho] of [
+  ["web painel", join(raiz, "web", "painel.html")],
+  ["web plataforma", join(raiz, "web", "plataforma.html")],
+  ["apk painel", join(apkWww, "painel.html")],
+]) {
+  const html = readFileSync(caminho, "utf8");
+  ok(html.includes("const escJs") && html.includes("escJs(")
+     && !/esc\([^)]*\)\.replace/.test(html),
+     rotulo + ": onclick com texto usa escJs, sem o padrão vulnerável");
+  // Nome malicioso com aspas vira string JS inofensiva.
+  const esc = s2 => String(s2 ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  const escJs = s2 => esc(JSON.stringify(String(s2 ?? '')));
+  const gerado = escJs("x');alert(1);//");
+  ok(!gerado.includes("');") && gerado.includes("&quot;"),
+     rotulo + ": escJs neutraliza aspas em nome malicioso");
 }
 
 console.log(`\nUI: ${passou} passaram, ${falhou} falharam`);

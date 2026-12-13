@@ -7,9 +7,18 @@ import {
   createHash,
   createHmac,
   randomBytes,
+  scrypt,
   scryptSync,
   timingSafeEqual,
 } from "node:crypto";
+import { promisify } from "node:util";
+
+const scryptAsync = promisify(scrypt) as (
+  senha: string,
+  salt: Buffer,
+  keylen: number,
+  opcoes: { N: number; r: number; p: number },
+) => Promise<Buffer>;
 
 // ---------------------------------------------------------------- senhas
 // scrypt (função de derivação forte, recomendada pelo OWASP) com salt
@@ -22,12 +31,56 @@ export function hashSenha(senha: string): string {
   return ["scrypt", SCRYPT.N, SCRYPT.r, SCRYPT.p, salt.toString("base64"), hash.toString("base64")].join("$");
 }
 
+// Parâmetros lidos do banco são validados antes do scrypt: um registro
+// adulterado com N gigante não pode virar DoS de CPU/memória no login.
+function parametrosScryptValidos(n: string, r: string, p: string, salt: Buffer, hash: Buffer): boolean {
+  const N = Number(n);
+  return (
+    Number.isInteger(N) && N >= 1024 && N <= 65536 && (N & (N - 1)) === 0 &&
+    Number(r) >= 1 && Number(r) <= 16 && Number(p) >= 1 && Number(p) <= 4 &&
+    salt.length >= 8 && salt.length <= 64 && hash.length >= 16 && hash.length <= 128
+  );
+}
+
 export function verificarSenha(senha: string, guardado: string): boolean {
   try {
+    if (typeof senha !== "string" || senha.length > 128) return false;
     const [alg, n, r, p, saltB64, hashB64] = guardado.split("$");
     if (alg !== "scrypt") return false;
     const esperado = Buffer.from(hashB64, "base64");
-    const calculado = scryptSync(senha, Buffer.from(saltB64, "base64"), esperado.length, {
+    const salt = Buffer.from(saltB64, "base64");
+    if (!parametrosScryptValidos(n, r, p, salt, esperado)) return false;
+    const calculado = scryptSync(senha, salt, esperado.length, {
+      N: Number(n),
+      r: Number(r),
+      p: Number(p),
+    });
+    return calculado.length === esperado.length && timingSafeEqual(calculado, esperado);
+  } catch {
+    return false;
+  }
+}
+
+// Versões assíncronas (MESMOS parâmetros N=16384/r=8/p=1 — custo de
+// segurança intacto): o scrypt roda no threadpool do libuv em vez de
+// travar o event loop por ~50-300ms a cada login, congelando todas as
+// outras requisições (refresh do painel, polling, motoboys). Use estas
+// em qualquer caminho de requisição; as síncronas ficam para seed/testes.
+export async function hashSenhaAsync(senha: string): Promise<string> {
+  const salt = randomBytes(16);
+  const hash = await scryptAsync(senha, salt, SCRYPT.keylen, SCRYPT);
+  return ["scrypt", SCRYPT.N, SCRYPT.r, SCRYPT.p, salt.toString("base64"), hash.toString("base64")].join("$");
+}
+
+export async function verificarSenhaAsync(senha: string, guardado: string): Promise<boolean> {
+  try {
+    if (typeof senha !== "string" || senha.length > 128) return false;
+    const [alg, n, r, p, saltB64, hashB64] = guardado.split("$");
+    if (alg !== "scrypt") return false;
+    const esperado = Buffer.from(hashB64, "base64");
+    const salt = Buffer.from(saltB64, "base64");
+    if (!parametrosScryptValidos(n, r, p, salt, esperado)) return false;
+    const calculado = await scryptAsync(senha, salt, esperado.length, {
       N: Number(n),
       r: Number(r),
       p: Number(p),
@@ -104,14 +157,20 @@ export function cifrar(texto: string): string {
 
 export function decifrar(guardado: string | null | undefined): string {
   if (!guardado) return "";
-  const [versao, ivB64, tagB64, dadosB64] = guardado.split(".");
-  if (versao !== "v1") return "";
-  const decipher = createDecipheriv("aes-256-gcm", chaveDados(), Buffer.from(ivB64, "base64"));
-  decipher.setAuthTag(Buffer.from(tagB64, "base64"));
-  return Buffer.concat([
-    decipher.update(Buffer.from(dadosB64, "base64")),
-    decipher.final(),
-  ]).toString("utf8");
+  try {
+    const [versao, ivB64, tagB64, dadosB64] = guardado.split(".");
+    if (versao !== "v1" || !ivB64 || !tagB64 || !dadosB64) return "";
+    const decipher = createDecipheriv("aes-256-gcm", chaveDados(), Buffer.from(ivB64, "base64"));
+    decipher.setAuthTag(Buffer.from(tagB64, "base64"));
+    return Buffer.concat([
+      decipher.update(Buffer.from(dadosB64, "base64")),
+      decipher.final(),
+    ]).toString("utf8");
+  } catch {
+    // Registro corrompido/chave trocada: campo ilegível vira vazio em vez
+    // de derrubar a loja inteira com 500 a cada carregamento.
+    return "";
+  }
 }
 
 // ------------------------------------------------------------ sessões
@@ -142,6 +201,13 @@ export class Limitador {
   ) {}
   /** true = pode passar; false = estourou o limite. */
   permitir(chave: string, agoraMs = Date.now()): boolean {
+    // Poda oportunista: sem isso, IPs/chaves rotativas fariam o Map
+    // crescer sem limite (vazamento de memória em processo longevo).
+    if (this.janelas.size > 10_000) {
+      for (const [k, v] of this.janelas) {
+        if (agoraMs - v.inicio >= this.janelaMs) this.janelas.delete(k);
+      }
+    }
     const atual = this.janelas.get(chave);
     if (!atual || agoraMs - atual.inicio >= this.janelaMs) {
       this.janelas.set(chave, { inicio: agoraMs, contagem: 1 });

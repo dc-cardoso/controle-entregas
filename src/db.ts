@@ -15,7 +15,7 @@ import type { Banco, Usuario } from "./tipos.js";
 import { agora, hoje, novoId } from "./util.js";
 import { cifrar, decifrar, hashToken, novoTokenSessao } from "./seguranca.js";
 import { bancoSeed, LOJA_DEMO_ID, tabelaPadrao } from "./banco.js";
-import { hashSenha } from "./seguranca.js";
+import { hashSenhaAsync } from "./seguranca.js";
 
 export interface Consultavel {
   query(texto: string, params?: unknown[]): Promise<{ rows: any[] }>;
@@ -38,8 +38,13 @@ export function criarPool(): PoolMinimo {
     // Neon/Render exigem TLS; verificação completa do certificado.
     ssl: /localhost|127\.0\.0\.1/.test(url) ? undefined : { rejectUnauthorized: true },
     max: 10,
-    idleTimeoutMillis: 30_000,
+    // Conexão ociosa fica 5 min (era 30s): fechar/reabrir TLS com o Neon a
+    // cada pausa custava centenas de ms no primeiro clique. keepAlive
+    // evita a conexão morrer em silêncio atrás do proxy do Render/Neon.
+    idleTimeoutMillis: 5 * 60_000,
+    keepAlive: true,
     connectionTimeoutMillis: 10_000,
+    query_timeout: 20_000,
   });
   return pool as unknown as PoolMinimo;
 }
@@ -367,6 +372,37 @@ CREATE INDEX IF NOT EXISTS idx_ifood_erros_loja
 ALTER TABLE pedidos ADD COLUMN IF NOT EXISTS cancelamento_ifood JSONB;
 `,
   },
+  {
+    // Conclusão do iFood (CONCLUDED) encerrando o pedido interno, itens
+    // estruturados para cancelamento com seleção de itens e último
+    // evento informativo registrado (rastreamento etc.).
+    versao: 8,
+    sql: `
+ALTER TABLE pedidos ADD COLUMN IF NOT EXISTS itens_ifood JSONB;
+ALTER TABLE pedidos ADD COLUMN IF NOT EXISTS conclusao_ifood JSONB;
+ALTER TABLE pedidos ADD COLUMN IF NOT EXISTS ultimo_evento_ifood JSONB;
+`,
+  },
+  {
+    // Performance (aditiva, só índices): roteamento de evento/webhook por
+    // merchantId e por ifood_order_id acontecia sem índice (varredura da
+    // tabela inteira a cada evento), e o carregamento do estado ordena
+    // por criado_em dentro da loja. IF NOT EXISTS = idempotente.
+    versao: 9,
+    sql: `
+CREATE INDEX IF NOT EXISTS idx_lojas_ifood_merchant
+  ON lojas(ifood_merchant_id) WHERE ifood_merchant_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_pedidos_ifood_order
+  ON pedidos(ifood_order_id) WHERE ifood_order_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_pedidos_loja_criado
+  ON pedidos(loja_id, criado_em);
+CREATE INDEX IF NOT EXISTS idx_lancamentos_loja_criado
+  ON lancamentos(loja_id, criado_em);
+CREATE INDEX IF NOT EXISTS idx_mensagens_loja_criado
+  ON mensagens(loja_id, criado_em);
+CREATE INDEX IF NOT EXISTS idx_sessoes_loja ON sessoes(loja_id);
+`,
+  },
 ];
 
 export async function migrar(pool: Consultavel): Promise<void> {
@@ -412,20 +448,60 @@ export async function emTransacao<T>(
 const json = (v: unknown): unknown =>
   typeof v === "string" ? JSON.parse(v) : (v ?? undefined);
 
-export async function carregarLoja(tx: Consultavel, lojaId: string): Promise<Banco | null> {
-  const loja = (await tx.query("SELECT * FROM lojas WHERE id = $1", [lojaId])).rows[0];
+// json_agg devolve array de objetos no PostgreSQL; o pg-mem (testes)
+// aninha um nível a mais ([[...]]). Normaliza os dois formatos.
+const linhasAgregadas = (v: unknown): any[] => {
+  const bruto = typeof v === "string" ? JSON.parse(v) : v;
+  if (!Array.isArray(bruto)) return [];
+  if (bruto.length === 1 && Array.isArray(bruto[0])) return bruto[0];
+  return bruto;
+};
+
+// Carrega o estado da loja em 2 consultas (loja + coleções agregadas numa
+// só ida ao banco): com o PostgreSQL remoto (Neon), cada consulta extra é
+// um RTT inteiro — antes eram 9 consultas sequenciais na mesma conexão.
+export async function carregarLoja(
+  tx: Consultavel,
+  lojaId: string,
+  { travar = false }: { travar?: boolean } = {},
+): Promise<Banco | null> {
+  const loja = (
+    await tx.query(
+      `SELECT * FROM lojas WHERE id = $1${travar ? " FOR UPDATE" : ""}`,
+      [lojaId],
+    )
+  ).rows[0];
   if (!loja) return null;
-  const [usuarios, motoboys, pedidos, tabelas, lancamentos, solicitacoes, mensagens, diarias] =
-    await Promise.all([
-      tx.query("SELECT * FROM usuarios WHERE loja_id = $1 ORDER BY criado_em", [lojaId]),
-      tx.query("SELECT * FROM motoboys WHERE loja_id = $1 ORDER BY ordem_fila", [lojaId]),
-      tx.query("SELECT * FROM pedidos WHERE loja_id = $1 ORDER BY criado_em", [lojaId]),
-      tx.query("SELECT * FROM tabelas_valores WHERE loja_id = $1 ORDER BY versao", [lojaId]),
-      tx.query("SELECT * FROM lancamentos WHERE loja_id = $1 ORDER BY criado_em", [lojaId]),
-      tx.query("SELECT * FROM solicitacoes WHERE loja_id = $1 ORDER BY criado_em", [lojaId]),
-      tx.query("SELECT * FROM mensagens WHERE loja_id = $1 ORDER BY criado_em", [lojaId]),
-      tx.query("SELECT motoboy_id, dia FROM diarias_lancadas WHERE loja_id = $1", [lojaId]),
-    ]);
+  const agg = (
+    await tx.query(
+      `SELECT
+        (SELECT COALESCE(json_agg(x ORDER BY x.criado_em), '[]'::json)
+           FROM (SELECT * FROM usuarios WHERE loja_id = $1) x) AS usuarios,
+        (SELECT COALESCE(json_agg(x ORDER BY x.ordem_fila), '[]'::json)
+           FROM (SELECT * FROM motoboys WHERE loja_id = $1) x) AS motoboys,
+        (SELECT COALESCE(json_agg(x ORDER BY x.criado_em), '[]'::json)
+           FROM (SELECT * FROM pedidos WHERE loja_id = $1) x) AS pedidos,
+        (SELECT COALESCE(json_agg(x ORDER BY x.versao), '[]'::json)
+           FROM (SELECT * FROM tabelas_valores WHERE loja_id = $1) x) AS tabelas,
+        (SELECT COALESCE(json_agg(x ORDER BY x.criado_em), '[]'::json)
+           FROM (SELECT * FROM lancamentos WHERE loja_id = $1) x) AS lancamentos,
+        (SELECT COALESCE(json_agg(x ORDER BY x.criado_em), '[]'::json)
+           FROM (SELECT * FROM solicitacoes WHERE loja_id = $1) x) AS solicitacoes,
+        (SELECT COALESCE(json_agg(x ORDER BY x.criado_em), '[]'::json)
+           FROM (SELECT * FROM mensagens WHERE loja_id = $1) x) AS mensagens,
+        (SELECT COALESCE(json_agg(x), '[]'::json)
+           FROM (SELECT motoboy_id, dia FROM diarias_lancadas WHERE loja_id = $1) x) AS diarias`,
+      [lojaId],
+    )
+  ).rows[0];
+  const usuarios = linhasAgregadas(agg?.usuarios);
+  const motoboys = linhasAgregadas(agg?.motoboys);
+  const pedidos = linhasAgregadas(agg?.pedidos);
+  const tabelas = linhasAgregadas(agg?.tabelas);
+  const lancamentos = linhasAgregadas(agg?.lancamentos);
+  const solicitacoes = linhasAgregadas(agg?.solicitacoes);
+  const mensagens = linhasAgregadas(agg?.mensagens);
+  const diarias = linhasAgregadas(agg?.diarias);
   return {
     loja: {
       id: loja.id,
@@ -439,7 +515,7 @@ export async function carregarLoja(tx: Consultavel, lojaId: string): Promise<Ban
       desativadaPor: loja.desativada_por ?? undefined,
       criadaEm: loja.criada_em ?? undefined,
     },
-    usuarios: usuarios.rows.map((u) => ({
+    usuarios: usuarios.map((u) => ({
       id: u.id,
       lojaId: u.loja_id,
       nome: u.nome,
@@ -452,7 +528,7 @@ export async function carregarLoja(tx: Consultavel, lojaId: string): Promise<Ban
       desativadoPor: u.desativado_por ?? undefined,
       senhaTemporaria: u.senha_temporaria === true,
     })),
-    motoboys: motoboys.rows.map((m) => ({
+    motoboys: motoboys.map((m) => ({
       id: m.id,
       nome: m.nome,
       telefone: m.telefone,
@@ -469,7 +545,7 @@ export async function carregarLoja(tx: Consultavel, lojaId: string): Promise<Ban
       desativadoPor: m.desativado_por ?? undefined,
       localizacao: json(m.localizacao) as Banco["motoboys"][number]["localizacao"],
     })),
-    pedidos: pedidos.rows.map((p) => ({
+    pedidos: pedidos.map((p) => ({
       id: p.id,
       codigo: p.codigo,
       localizador: decifrar(p.localizador_cifrado),
@@ -508,15 +584,18 @@ export async function carregarLoja(tx: Consultavel, lojaId: string): Promise<Ban
         : undefined,
       pagamentoRotaCancelada: json(p.pagamento_rota_cancelada) as Banco["pedidos"][number]["pagamentoRotaCancelada"],
       cancelamentoIfood: json(p.cancelamento_ifood) as Banco["pedidos"][number]["cancelamentoIfood"],
+      itensIfood: json(p.itens_ifood) as Banco["pedidos"][number]["itensIfood"],
+      conclusaoIfood: json(p.conclusao_ifood) as Banco["pedidos"][number]["conclusaoIfood"],
+      ultimoEventoIfood: json(p.ultimo_evento_ifood) as Banco["pedidos"][number]["ultimoEventoIfood"],
       localizacaoErrada: json(p.localizacao_errada) as Banco["pedidos"][number]["localizacaoErrada"],
     })),
-    tabelas: tabelas.rows.map((t) => ({
+    tabelas: tabelas.map((t) => ({
       versao: t.versao,
       criadaEm: t.criada_em,
       faixas: json(t.faixas) as Banco["tabelas"][number]["faixas"],
       regioes: json(t.regioes) as Banco["tabelas"][number]["regioes"],
     })),
-    lancamentos: lancamentos.rows.map((l) => ({
+    lancamentos: lancamentos.map((l) => ({
       id: l.id,
       motoboyId: l.motoboy_id,
       tipo: l.tipo,
@@ -526,7 +605,7 @@ export async function carregarLoja(tx: Consultavel, lojaId: string): Promise<Ban
       criadoEm: l.criado_em,
       autor: l.autor,
     })),
-    solicitacoes: solicitacoes.rows.map((s) => ({
+    solicitacoes: solicitacoes.map((s) => ({
       id: s.id,
       motoboyId: s.motoboy_id,
       tipo: s.tipo,
@@ -535,7 +614,7 @@ export async function carregarLoja(tx: Consultavel, lojaId: string): Promise<Ban
       criadoEm: s.criado_em,
       resolvidoEm: s.resolvido_em ?? undefined,
     })),
-    mensagens: mensagens.rows.map((m) => ({
+    mensagens: mensagens.map((m) => ({
       id: m.id,
       motoboyId: m.motoboy_id,
       de: m.de,
@@ -543,124 +622,302 @@ export async function carregarLoja(tx: Consultavel, lojaId: string): Promise<Ban
       texto: m.texto,
       criadoEm: m.criado_em,
     })),
-    diariasLancadas: diarias.rows.map((d) => `${d.motoboy_id}:${d.dia}`),
+    diariasLancadas: diarias.map((d) => `${d.motoboy_id}:${d.dia}`),
   };
 }
 
-// Grava o estado da loja de volta, sempre filtrando por loja_id. Usuários são
-// upsert (nunca apagados aqui, para não derrubar sessões); as coleções de
-// negócio são regravadas dentro da transação — atômico com a operação.
-export async function salvarLoja(tx: Consultavel, b: Banco): Promise<void> {
+// ------------------------------------------- gravação por diferença
+// ANTES: salvarLoja apagava e reinseria TODAS as linhas da loja, uma
+// consulta por linha, a cada operação — inclusive no GET /api/estado do
+// refresh de 8s. Com histórico (centenas de pedidos/lançamentos/mensagens)
+// eram >1.600 consultas sequenciais segurando a trava da loja: painel,
+// motoboy e polling iFood enfileiravam atrás disso (medido em
+// scripts/bench-performance.ts: estado ~19,6s com 10ms de RTT).
+//
+// AGORA: comLoja fotografa o estado carregado e salvarLoja grava só o que
+// mudou/nasceu (upsert em lote, várias linhas por consulta) e apaga só o
+// que sumiu do estado. Refresh sem mudança = zero escritas. Sem fotografia
+// (seed/reiniciar), grava tudo em lote, sem apagar nada além do que o
+// chamador já apagou explicitamente.
+export interface FotografiaLoja {
+  loja: string;
+  usuarios: Map<string, string>;
+  motoboys: Map<string, string>;
+  pedidos: Map<string, string>;
+  tabelas: Map<number, string>;
+  lancamentos: Map<string, string>;
+  solicitacoes: Map<string, string>;
+  mensagens: Map<string, string>;
+  diariasLancadas: Set<string>;
+}
+
+const retrato = (valor: unknown): string => JSON.stringify(valor) ?? "";
+const mapaRetratos = <T,>(itens: T[], chave: (item: T) => string): Map<string, string> =>
+  new Map(itens.map((item) => [chave(item), retrato(item)]));
+
+export function fotografarLoja(b: Banco): FotografiaLoja {
+  return {
+    loja: retrato(b.loja),
+    usuarios: mapaRetratos(b.usuarios, (u) => u.id),
+    motoboys: mapaRetratos(b.motoboys, (m) => m.id),
+    pedidos: mapaRetratos(b.pedidos, (p) => p.id),
+    tabelas: new Map(b.tabelas.map((t) => [t.versao, retrato(t)])),
+    lancamentos: mapaRetratos(b.lancamentos, (l) => l.id),
+    solicitacoes: mapaRetratos(b.solicitacoes, (s) => s.id),
+    mensagens: mapaRetratos(b.mensagens, (m) => m.id),
+    diariasLancadas: new Set(b.diariasLancadas),
+  };
+}
+
+// Upsert em lote: VALUES com várias linhas por consulta (respeitando o
+// teto de parâmetros do PostgreSQL com folga). `atualizar` lista as
+// colunas do DO UPDATE SET col=EXCLUDED.col; vazio = DO NOTHING.
+async function upsertEmLote(
+  tx: Consultavel,
+  tabela: string,
+  colunas: string[],
+  linhas: unknown[][],
+  conflito: string,
+  atualizar: string[],
+): Promise<void> {
+  if (!linhas.length) return;
+  const porLote = Math.max(1, Math.floor(8000 / colunas.length));
+  for (let i = 0; i < linhas.length; i += porLote) {
+    const lote = linhas.slice(i, i + porLote);
+    const valores = lote
+      .map(
+        (_, linha) =>
+          `(${colunas.map((_, col) => `$${linha * colunas.length + col + 1}`).join(",")})`,
+      )
+      .join(",");
+    const acao = atualizar.length
+      ? `DO UPDATE SET ${atualizar.map((c) => `${c}=EXCLUDED.${c}`).join(", ")}`
+      : "DO NOTHING";
+    await tx.query(
+      `INSERT INTO ${tabela} (${colunas.join(", ")}) VALUES ${valores} ON CONFLICT ${conflito} ${acao}`,
+      lote.flat(),
+    );
+  }
+}
+
+async function apagarRemovidos(
+  tx: Consultavel,
+  tabela: string,
+  lojaId: string,
+  idsRemovidos: string[],
+): Promise<void> {
+  for (let i = 0; i < idsRemovidos.length; i += 500) {
+    const lote = idsRemovidos.slice(i, i + 500);
+    const marcadores = lote.map((_, j) => `$${j + 2}`).join(",");
+    await tx.query(
+      `DELETE FROM ${tabela} WHERE loja_id = $1 AND id IN (${marcadores})`,
+      [lojaId, ...lote],
+    );
+  }
+}
+
+// Linhas novas/alteradas em relação à fotografia (sem fotografia = todas).
+function alterados<T>(
+  itens: T[],
+  fotografia: Map<string, string> | undefined,
+  chave: (item: T) => string,
+): T[] {
+  if (!fotografia) return itens;
+  return itens.filter((item) => fotografia.get(chave(item)) !== retrato(item));
+}
+function removidos<T>(
+  itens: T[],
+  fotografia: Map<string, string> | undefined,
+  chave: (item: T) => string,
+): string[] {
+  if (!fotografia) return [];
+  const atuais = new Set(itens.map(chave));
+  return [...fotografia.keys()].filter((id) => !atuais.has(id));
+}
+
+export async function salvarLoja(
+  tx: Consultavel,
+  b: Banco,
+  antes?: FotografiaLoja,
+): Promise<void> {
   const lojaId = b.loja.id;
-  await tx.query(
-    `INSERT INTO lojas (id, nome, aberta, lat, lng, ifood_merchant_id, criada_em)
-     VALUES ($1,$2,$3,$4,$5,$6,$7)
-     ON CONFLICT (id) DO UPDATE SET nome=$2, aberta=$3, lat=$4, lng=$5, ifood_merchant_id=$6`,
-    [lojaId, b.loja.nome, b.loja.aberta, b.loja.lat, b.loja.lng, b.loja.ifoodMerchantId ?? null, agora()],
+  if (!antes || antes.loja !== retrato(b.loja)) {
+    await tx.query(
+      `INSERT INTO lojas (id, nome, aberta, lat, lng, ifood_merchant_id, criada_em)
+       VALUES ($1,$2,$3,$4,$5,$6,$7)
+       ON CONFLICT (id) DO UPDATE SET nome=EXCLUDED.nome, aberta=EXCLUDED.aberta,
+         lat=EXCLUDED.lat, lng=EXCLUDED.lng, ifood_merchant_id=EXCLUDED.ifood_merchant_id`,
+      [lojaId, b.loja.nome, b.loja.aberta, b.loja.lat, b.loja.lng, b.loja.ifoodMerchantId ?? null, b.loja.criadaEm ?? agora()],
+    );
+  }
+  // Usuários: upsert dos alterados, nunca apagados aqui (sessões apontam
+  // para eles; desativação é flag, não delete — como sempre foi).
+  await upsertEmLote(
+    tx,
+    "usuarios",
+    ["id", "loja_id", "nome", "login", "senha_hash", "perfil", "motoboy_id", "criado_em",
+     "ativo", "desativado_em", "desativado_por", "senha_temporaria"],
+    alterados(b.usuarios, antes?.usuarios, (u) => u.id).map((u) => [
+      u.id, lojaId, u.nome, u.login, u.senhaHash, u.perfil, u.motoboyId ?? null, agora(),
+      u.ativo !== false, u.desativadoEm ?? null, u.desativadoPor ?? null,
+      u.senhaTemporaria === true,
+    ]),
+    "(id)",
+    ["nome", "senha_hash", "perfil", "motoboy_id", "ativo", "desativado_em",
+     "desativado_por", "senha_temporaria"],
   );
-  for (const u of b.usuarios) {
-    await tx.query(
-      `INSERT INTO usuarios (id, loja_id, nome, login, senha_hash, perfil, motoboy_id, criado_em,
-                             ativo, desativado_em, desativado_por, senha_temporaria)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
-       ON CONFLICT (id) DO UPDATE SET nome=$3, senha_hash=$5, perfil=$6, motoboy_id=$7,
-         ativo=$9, desativado_em=$10, desativado_por=$11, senha_temporaria=$12`,
-      [
-        u.id, lojaId, u.nome, u.login, u.senhaHash, u.perfil, u.motoboyId ?? null, agora(),
-        u.ativo !== false, u.desativadoEm ?? null, u.desativadoPor ?? null,
-        u.senhaTemporaria === true,
-      ],
-    );
+  await upsertEmLote(
+    tx,
+    "motoboys",
+    ["id", "loja_id", "nome", "telefone", "placa", "cpf_cifrado", "ativo_hoje", "status",
+     "ordem_fila", "diaria", "diaria_alterada_em", "diaria_alterada_por", "localizacao",
+     "desativado", "desativado_em", "desativado_por"],
+    alterados(b.motoboys, antes?.motoboys, (m) => m.id).map((m) => [
+      m.id, lojaId, m.nome, m.telefone, m.placa, cifrar(m.cpf), m.ativoHoje, m.status,
+      m.ordemFila, m.diaria, m.diariaAlteradaEm ?? null, m.diariaAlteradaPor ?? null,
+      m.localizacao ? JSON.stringify(m.localizacao) : null,
+      m.desativado === true, m.desativadoEm ?? null, m.desativadoPor ?? null,
+    ]),
+    "(id)",
+    ["nome", "telefone", "placa", "cpf_cifrado", "ativo_hoje", "status", "ordem_fila",
+     "diaria", "diaria_alterada_em", "diaria_alterada_por", "localizacao", "desativado",
+     "desativado_em", "desativado_por"],
+  );
+  await apagarRemovidos(tx, "motoboys", lojaId, removidos(b.motoboys, antes?.motoboys, (m) => m.id));
+  await upsertEmLote(
+    tx,
+    "pedidos",
+    ["id", "loja_id", "codigo", "localizador_cifrado", "ifood_order_id", "cliente",
+     "itens_resumo", "endereco", "bairro", "lat", "lng", "pagamento", "troco_para",
+     "valor_pedido", "tem_bebida", "bebida_sugerida", "observacao_cliente",
+     "observacao_loja", "observacao_loja_autor", "observacao_loja_em", "status",
+     "motoboy_id", "ordem_entrega", "valor_rota", "tabela_versao", "criado_em",
+     "despachado_em", "entregue_em", "codigo_cliente_cifrado",
+     "distancia_confirmacao_m", "tentativas_codigo", "valor_recebido",
+     "codigo_devolucao_cifrado", "pagamento_rota_cancelada", "localizacao_errada",
+     "cancelamento_ifood", "itens_ifood", "conclusao_ifood", "ultimo_evento_ifood"],
+    alterados(b.pedidos, antes?.pedidos, (p) => p.id).map((p) => [
+      p.id, lojaId, p.codigo, cifrar(p.localizador), p.ifoodOrderId ?? null, p.cliente,
+      p.itensResumo, p.endereco, p.bairro, p.lat, p.lng, p.pagamento, p.trocoPara ?? null,
+      p.valorPedido, p.temBebida, p.bebidaSugerida, p.observacaoCliente, p.observacaoLoja,
+      p.observacaoLojaAutor ?? null, p.observacaoLojaEm ?? null, p.status, p.motoboyId ?? null,
+      p.ordemEntrega ?? null, p.valorRota ?? null, p.tabelaVersao ?? null, p.criadoEm,
+      p.despachadoEm ?? null, p.entregueEm ?? null,
+      p.codigoClienteDigitado ? cifrar(p.codigoClienteDigitado) : null,
+      p.distanciaConfirmacaoM ?? null, p.tentativasCodigo, p.valorRecebido ?? null,
+      p.codigoDevolucao ? cifrar(p.codigoDevolucao) : null,
+      p.pagamentoRotaCancelada ? JSON.stringify(p.pagamentoRotaCancelada) : null,
+      p.localizacaoErrada ? JSON.stringify(p.localizacaoErrada) : null,
+      p.cancelamentoIfood ? JSON.stringify(p.cancelamentoIfood) : null,
+      p.itensIfood ? JSON.stringify(p.itensIfood) : null,
+      p.conclusaoIfood ? JSON.stringify(p.conclusaoIfood) : null,
+      p.ultimoEventoIfood ? JSON.stringify(p.ultimoEventoIfood) : null,
+    ]),
+    "(id)",
+    ["codigo", "localizador_cifrado", "ifood_order_id", "cliente", "itens_resumo",
+     "endereco", "bairro", "lat", "lng", "pagamento", "troco_para", "valor_pedido",
+     "tem_bebida", "bebida_sugerida", "observacao_cliente", "observacao_loja",
+     "observacao_loja_autor", "observacao_loja_em", "status", "motoboy_id",
+     "ordem_entrega", "valor_rota", "tabela_versao", "criado_em", "despachado_em",
+     "entregue_em", "codigo_cliente_cifrado", "distancia_confirmacao_m",
+     "tentativas_codigo", "valor_recebido", "codigo_devolucao_cifrado",
+     "pagamento_rota_cancelada", "localizacao_errada", "cancelamento_ifood",
+     "itens_ifood", "conclusao_ifood", "ultimo_evento_ifood"],
+  );
+  await apagarRemovidos(tx, "pedidos", lojaId, removidos(b.pedidos, antes?.pedidos, (p) => p.id));
+  // Tabelas de valores são versionadas: chave natural (loja_id, versao).
+  const tabelasAlteradas = antes
+    ? b.tabelas.filter((t) => antes.tabelas.get(t.versao) !== retrato(t))
+    : b.tabelas;
+  await upsertEmLote(
+    tx,
+    "tabelas_valores",
+    ["id", "loja_id", "versao", "criada_em", "faixas", "regioes"],
+    tabelasAlteradas.map((t) => [
+      novoId(), lojaId, t.versao, t.criadaEm,
+      JSON.stringify(t.faixas), JSON.stringify(t.regioes),
+    ]),
+    "(loja_id, versao)",
+    ["criada_em", "faixas", "regioes"],
+  );
+  if (antes) {
+    const versoesAtuais = new Set(b.tabelas.map((t) => t.versao));
+    for (const versao of antes.tabelas.keys()) {
+      if (!versoesAtuais.has(versao)) {
+        await tx.query(
+          "DELETE FROM tabelas_valores WHERE loja_id = $1 AND versao = $2",
+          [lojaId, versao],
+        );
+      }
+    }
   }
-  const regravar = async (tabela: string) =>
-    tx.query(`DELETE FROM ${tabela} WHERE loja_id = $1`, [lojaId]);
-  await regravar("motoboys");
-  for (const m of b.motoboys) {
-    await tx.query(
-      `INSERT INTO motoboys (id, loja_id, nome, telefone, placa, cpf_cifrado, ativo_hoje, status,
-        ordem_fila, diaria, diaria_alterada_em, diaria_alterada_por, localizacao,
-        desativado, desativado_em, desativado_por)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)`,
-      [
-        m.id, lojaId, m.nome, m.telefone, m.placa, cifrar(m.cpf), m.ativoHoje, m.status,
-        m.ordemFila, m.diaria, m.diariaAlteradaEm ?? null, m.diariaAlteradaPor ?? null,
-        m.localizacao ? JSON.stringify(m.localizacao) : null,
-        m.desativado === true, m.desativadoEm ?? null, m.desativadoPor ?? null,
-      ],
-    );
-  }
-  await regravar("pedidos");
-  for (const p of b.pedidos) {
-    await tx.query(
-      `INSERT INTO pedidos (id, loja_id, codigo, localizador_cifrado, ifood_order_id, cliente,
-        itens_resumo, endereco, bairro, lat, lng, pagamento, troco_para, valor_pedido, tem_bebida,
-        bebida_sugerida, observacao_cliente, observacao_loja, observacao_loja_autor, observacao_loja_em,
-        status, motoboy_id, ordem_entrega, valor_rota, tabela_versao, criado_em, despachado_em,
-        entregue_em, codigo_cliente_cifrado, distancia_confirmacao_m, tentativas_codigo,
-        valor_recebido, codigo_devolucao_cifrado, pagamento_rota_cancelada, localizacao_errada,
-        cancelamento_ifood)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,
-               $24,$25,$26,$27,$28,$29,$30,$31,$32,$33,$34,$35,$36)`,
-      [
-        p.id, lojaId, p.codigo, cifrar(p.localizador), p.ifoodOrderId ?? null, p.cliente,
-        p.itensResumo, p.endereco, p.bairro, p.lat, p.lng, p.pagamento, p.trocoPara ?? null,
-        p.valorPedido, p.temBebida, p.bebidaSugerida, p.observacaoCliente, p.observacaoLoja,
-        p.observacaoLojaAutor ?? null, p.observacaoLojaEm ?? null, p.status, p.motoboyId ?? null,
-        p.ordemEntrega ?? null, p.valorRota ?? null, p.tabelaVersao ?? null, p.criadoEm,
-        p.despachadoEm ?? null, p.entregueEm ?? null,
-        p.codigoClienteDigitado ? cifrar(p.codigoClienteDigitado) : null,
-        p.distanciaConfirmacaoM ?? null, p.tentativasCodigo, p.valorRecebido ?? null,
-        p.codigoDevolucao ? cifrar(p.codigoDevolucao) : null,
-        p.pagamentoRotaCancelada ? JSON.stringify(p.pagamentoRotaCancelada) : null,
-        p.localizacaoErrada ? JSON.stringify(p.localizacaoErrada) : null,
-        p.cancelamentoIfood ? JSON.stringify(p.cancelamentoIfood) : null,
-      ],
-    );
-  }
-  await regravar("tabelas_valores");
-  for (const t of b.tabelas) {
-    await tx.query(
-      "INSERT INTO tabelas_valores (id, loja_id, versao, criada_em, faixas, regioes) VALUES ($1,$2,$3,$4,$5,$6)",
-      [novoId(), lojaId, t.versao, t.criadaEm, JSON.stringify(t.faixas), JSON.stringify(t.regioes)],
-    );
-  }
-  await regravar("lancamentos");
-  for (const l of b.lancamentos) {
-    await tx.query(
-      `INSERT INTO lancamentos (id, loja_id, motoboy_id, tipo, valor, descricao, pedido_codigo, criado_em, autor)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
-      [l.id, lojaId, l.motoboyId, l.tipo, l.valor, l.descricao, l.pedidoCodigo ?? null, l.criadoEm, l.autor],
-    );
-  }
-  await regravar("solicitacoes");
-  for (const s of b.solicitacoes) {
-    await tx.query(
-      `INSERT INTO solicitacoes (id, loja_id, motoboy_id, tipo, valor, status, criado_em, resolvido_em)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
-      [s.id, lojaId, s.motoboyId, s.tipo, s.valor, s.status, s.criadoEm, s.resolvidoEm ?? null],
-    );
-  }
-  await regravar("mensagens");
-  for (const m of b.mensagens) {
-    await tx.query(
-      `INSERT INTO mensagens (id, loja_id, motoboy_id, de, autor_nome, texto, criado_em)
-       VALUES ($1,$2,$3,$4,$5,$6,$7)`,
-      [m.id, lojaId, m.motoboyId, m.de, m.autorNome, m.texto, m.criadoEm],
-    );
-  }
-  await regravar("diarias_lancadas");
-  for (const chave of b.diariasLancadas) {
-    const [motoboyId, dia] = chave.split(":");
-    await tx.query(
-      "INSERT INTO diarias_lancadas (loja_id, motoboy_id, dia) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING",
-      [lojaId, motoboyId, dia],
-    );
+  await upsertEmLote(
+    tx,
+    "lancamentos",
+    ["id", "loja_id", "motoboy_id", "tipo", "valor", "descricao", "pedido_codigo",
+     "criado_em", "autor"],
+    alterados(b.lancamentos, antes?.lancamentos, (l) => l.id).map((l) => [
+      l.id, lojaId, l.motoboyId, l.tipo, l.valor, l.descricao, l.pedidoCodigo ?? null,
+      l.criadoEm, l.autor,
+    ]),
+    "(id)",
+    ["motoboy_id", "tipo", "valor", "descricao", "pedido_codigo", "criado_em", "autor"],
+  );
+  await apagarRemovidos(tx, "lancamentos", lojaId, removidos(b.lancamentos, antes?.lancamentos, (l) => l.id));
+  await upsertEmLote(
+    tx,
+    "solicitacoes",
+    ["id", "loja_id", "motoboy_id", "tipo", "valor", "status", "criado_em", "resolvido_em"],
+    alterados(b.solicitacoes, antes?.solicitacoes, (s) => s.id).map((s) => [
+      s.id, lojaId, s.motoboyId, s.tipo, s.valor, s.status, s.criadoEm, s.resolvidoEm ?? null,
+    ]),
+    "(id)",
+    ["motoboy_id", "tipo", "valor", "status", "criado_em", "resolvido_em"],
+  );
+  await apagarRemovidos(tx, "solicitacoes", lojaId, removidos(b.solicitacoes, antes?.solicitacoes, (s) => s.id));
+  await upsertEmLote(
+    tx,
+    "mensagens",
+    ["id", "loja_id", "motoboy_id", "de", "autor_nome", "texto", "criado_em"],
+    alterados(b.mensagens, antes?.mensagens, (m) => m.id).map((m) => [
+      m.id, lojaId, m.motoboyId, m.de, m.autorNome, m.texto, m.criadoEm,
+    ]),
+    "(id)",
+    ["motoboy_id", "de", "autor_nome", "texto", "criado_em"],
+  );
+  await apagarRemovidos(tx, "mensagens", lojaId, removidos(b.mensagens, antes?.mensagens, (m) => m.id));
+  const diariasNovas = antes
+    ? b.diariasLancadas.filter((chave) => !antes.diariasLancadas.has(chave))
+    : b.diariasLancadas;
+  await upsertEmLote(
+    tx,
+    "diarias_lancadas",
+    ["loja_id", "motoboy_id", "dia"],
+    diariasNovas.map((chave) => {
+      const [motoboyId, dia] = chave.split(":");
+      return [lojaId, motoboyId, dia];
+    }),
+    "(loja_id, motoboy_id, dia)",
+    [],
+  );
+  if (antes) {
+    const atuais = new Set(b.diariasLancadas);
+    for (const chave of antes.diariasLancadas) {
+      if (!atuais.has(chave)) {
+        const [motoboyId, dia] = chave.split(":");
+        await tx.query(
+          "DELETE FROM diarias_lancadas WHERE loja_id = $1 AND motoboy_id = $2 AND dia = $3",
+          [lojaId, motoboyId, dia],
+        );
+      }
+    }
   }
 }
 
 // Executa uma operação no estado da loja com trava + transação: duas
 // requisições simultâneas da mesma loja não se atropelam (despacho,
-// confirmação e faturamento ficam consistentes).
+// confirmação e faturamento ficam consistentes). A gravação é por
+// diferença (ver salvarLoja): leitura/refresh sem mudança não escreve nada.
 export async function comLoja<T>(
   pool: PoolMinimo,
   lojaId: string,
@@ -668,11 +925,11 @@ export async function comLoja<T>(
   { gravar = true }: { gravar?: boolean } = {},
 ): Promise<T> {
   return emTransacao(pool, async (tx) => {
-    await tx.query("SELECT id FROM lojas WHERE id = $1 FOR UPDATE", [lojaId]);
-    const b = await carregarLoja(tx, lojaId);
+    const b = await carregarLoja(tx, lojaId, { travar: true });
     if (!b) throw new Error("Loja não encontrada");
+    const antes = gravar ? fotografarLoja(b) : undefined;
     const resultado = await fn(b, tx);
-    if (gravar) await salvarLoja(tx, b);
+    if (gravar) await salvarLoja(tx, b, antes);
     return resultado;
   });
 }
@@ -704,8 +961,15 @@ export function garantirDiarias(b: Banco): boolean {
 export async function buscarUsuarioPorLogin(
   pool: Consultavel,
   login: string,
-): Promise<Usuario | null> {
-  const { rows } = await pool.query("SELECT * FROM usuarios WHERE login = $1", [login]);
+): Promise<(Usuario & { lojaAtiva: boolean }) | null> {
+  // JOIN com a loja: o login confere "loja desativada" sem uma segunda
+  // ida ao banco remoto.
+  const { rows } = await pool.query(
+    `SELECT u.*, l.ativa AS loja_ativa
+       FROM usuarios u JOIN lojas l ON l.id = u.loja_id
+      WHERE u.login = $1`,
+    [login],
+  );
   const u = rows[0];
   if (!u) return null;
   return {
@@ -720,13 +984,8 @@ export async function buscarUsuarioPorLogin(
     desativadoEm: u.desativado_em ?? undefined,
     desativadoPor: u.desativado_por ?? undefined,
     senhaTemporaria: u.senha_temporaria === true,
+    lojaAtiva: u.loja_ativa !== false,
   };
-}
-
-// Loja do usuário está ativa na plataforma? (loja desativada = ninguém entra)
-export async function lojaEstaAtiva(pool: Consultavel, lojaId: string): Promise<boolean> {
-  const { rows } = await pool.query("SELECT ativa FROM lojas WHERE id = $1", [lojaId]);
-  return rows.length > 0 && rows[0].ativa !== false;
 }
 
 // Vínculo loja <-> iFood: cada loja guarda só o seu merchantId (os segredos
@@ -982,13 +1241,31 @@ export async function buscarLojaPorPedidoIfood(
     `SELECT l.id, l.ativa, l.ifood_merchant_id
        FROM pedidos p JOIN lojas l ON l.id = p.loja_id
       WHERE p.ifood_order_id = $1
-      LIMIT 1`,
+      LIMIT 2`,
     [ifoodOrderId],
   );
+  // Mesmo orderId em duas lojas (não deveria, mas o índice único é por
+  // loja): sem merchantId não dá para saber a dona — não chutar.
+  if (rows.length !== 1) return null;
   const r = rows[0];
   return r
     ? { id: r.id, ativa: r.ativa !== false, merchantId: r.ifood_merchant_id ?? null }
     : null;
+}
+
+// O pedido do iFood já existe nesta loja? Consulta pontual com índice —
+// a ingestão usava comLoja (carregar o estado inteiro com trava) só para
+// responder isso a cada evento.
+export async function existePedidoIfood(
+  pool: Consultavel,
+  lojaId: string,
+  ifoodOrderId: string,
+): Promise<boolean> {
+  const { rows } = await pool.query(
+    "SELECT 1 AS ok FROM pedidos WHERE loja_id = $1 AND ifood_order_id = $2 LIMIT 1",
+    [lojaId, ifoodOrderId],
+  );
+  return rows.length > 0;
 }
 
 export interface StatusSincronizacaoIfood {
@@ -1313,6 +1590,17 @@ const usuarioDaLinha = (r: LinhaSessao): Usuario => ({
   senhaTemporaria: r.senha_temporaria === true,
 });
 
+const SQL_SESSAO = `SELECT s.id AS sessao_id, s.familia_id, s.manter_conectado, s.expira_em,
+              s.ultimo_uso_em, s.token_emitido_em, s.autenticado_em, s.revogada_em,
+              s.token_hash, s.token_anterior_hash, s.anterior_valido_ate,
+              s.token_anterior2_hash, s.anterior2_valido_ate,
+              u.id AS usuario_id, u.loja_id, u.nome, u.login, u.senha_hash,
+              u.perfil, u.motoboy_id, u.ativo, u.desativado_em, u.desativado_por,
+              u.senha_temporaria, l.ativa AS loja_ativa
+         FROM sessoes s JOIN usuarios u ON u.id = s.usuario_id
+         JOIN lojas l ON l.id = s.loja_id
+        WHERE s.token_hash = $1 OR s.token_anterior_hash = $1 OR s.token_anterior2_hash = $1`;
+
 // Autentica e, de quebra, renova: desliza a expiração por inatividade e
 // gira o token 1x/dia (devolvendo o novo para o cliente guardar). Token
 // anterior só vale na janela de graça; depois dela, reuso derruba a sessão.
@@ -1324,21 +1612,49 @@ export async function autenticarSessao(
 ): Promise<SessaoAutenticada | null> {
   if (!token) return null;
   const hash = hashToken(token);
+  // Caminho rápido (o caso comum, a cada refresh de 8s): sessão válida,
+  // token atual, sem rotação devida e sem deslizar expiração ainda =
+  // UMA consulta de leitura, sem BEGIN/FOR UPDATE/COMMIT (3 RTTs viram 1).
+  // Qualquer ação (girar, deslizar, revogar, reuso) cai no caminho
+  // transacional completo abaixo, que relê com trava e decide de novo —
+  // a leitura rápida nunca autoriza o que a transação recusaria.
+  if (!opcoes.forcarRotacaoSemGraca) {
+    const { rows } = await pool.query(SQL_SESSAO, [hash]);
+    const r = rows[0] as LinhaSessao | undefined;
+    if (!r || r.revogada_em) return null;
+    const emitidoMs = Date.parse(r.token_emitido_em || r.ultimo_uso_em);
+    const semAcao =
+      r.ativo !== false &&
+      r.loja_ativa !== false &&
+      Date.parse(r.expira_em) > agoraMs &&
+      r.token_hash === hash &&
+      agoraMs - emitidoMs < POLITICA_SESSAO.rotacaoTokenMs &&
+      agoraMs - Date.parse(r.ultimo_uso_em) < POLITICA_SESSAO.atualizarUsoMs;
+    if (semAcao) {
+      const manterConectado = r.manter_conectado !== false;
+      return {
+        usuario: usuarioDaLinha(r),
+        sessaoId: r.sessao_id,
+        familiaId: r.familia_id,
+        manterConectado,
+        // Sem deslizar nesta requisição: a expiração vigente é a do banco
+        // (o deslize acontece quando atualizarUsoMs vencer, como antes).
+        expiraEm: r.expira_em,
+        ultimoUsoEm: iso(agoraMs),
+        autenticadoEm: r.autenticado_em,
+      };
+    }
+  }
   return emTransacao(pool, async (tx) => {
-    const { rows } = await tx.query(
-      `SELECT s.id AS sessao_id, s.familia_id, s.manter_conectado, s.expira_em,
-              s.ultimo_uso_em, s.token_emitido_em, s.autenticado_em, s.revogada_em,
-              s.token_hash, s.token_anterior_hash, s.anterior_valido_ate,
-              s.token_anterior2_hash, s.anterior2_valido_ate,
-              u.id AS usuario_id, u.loja_id, u.nome, u.login, u.senha_hash,
-              u.perfil, u.motoboy_id, u.ativo, u.desativado_em, u.desativado_por,
-              u.senha_temporaria, l.ativa AS loja_ativa
-         FROM sessoes s JOIN usuarios u ON u.id = s.usuario_id
-         JOIN lojas l ON l.id = s.loja_id
-        WHERE s.token_hash = $1 OR s.token_anterior_hash = $1 OR s.token_anterior2_hash = $1
+    // Trava só a linha da sessão (FOR UPDATE no JOIN travaria também
+    // usuário e loja, brigando com a trava do estado da loja).
+    await tx.query(
+      `SELECT id FROM sessoes
+        WHERE token_hash = $1 OR token_anterior_hash = $1 OR token_anterior2_hash = $1
         FOR UPDATE`,
       [hash],
     );
+    const { rows } = await tx.query(SQL_SESSAO, [hash]);
     const r = rows[0] as LinhaSessao | undefined;
     if (!r || r.revogada_em) return null;
 
@@ -1439,13 +1755,6 @@ export async function autenticarSessao(
   });
 }
 
-export async function usuarioDaSessao(
-  pool: PoolMinimo,
-  token: string,
-): Promise<Usuario | null> {
-  return (await autenticarSessao(pool, token))?.usuario ?? null;
-}
-
 // Revogação é imediata e registrada (a linha fica para auditoria/reuso;
 // o expurgo apaga depois do prazo de retenção).
 export async function revogarSessaoPorToken(
@@ -1525,25 +1834,6 @@ export async function listarSessoesDaLoja(
   }));
 }
 
-export const apagarSessao = (pool: Consultavel, token: string) =>
-  revogarSessaoPorToken(pool, token, "logout");
-
-export async function apagarSessoesDoUsuario(
-  pool: Consultavel,
-  usuarioId: string,
-  excetoToken?: string,
-): Promise<number> {
-  if (!excetoToken) return revogarSessoesDoUsuario(pool, usuarioId);
-  const hash = hashToken(excetoToken);
-  const { rows } = await pool.query(
-    `SELECT familia_id FROM sessoes
-      WHERE token_hash = $1 OR token_anterior_hash = $1 OR token_anterior2_hash = $1`,
-    [hash],
-  );
-  return revogarSessoesDoUsuario(pool, usuarioId, {
-    excetoFamiliaId: rows[0]?.familia_id,
-  });
-}
 
 // ------------------------------------------------- bloqueio de login
 const MAX_FALHAS = 5;
@@ -1567,18 +1857,21 @@ export async function registrarFalhaLogin(
   login: string,
   ip: string,
 ): Promise<void> {
-  const { rows } = await pool.query(
-    "SELECT tentativas FROM login_falhas WHERE login = $1 AND ip = $2",
-    [login, ip],
-  );
-  const tentativas = (rows[0]?.tentativas ?? 0) + 1;
-  const bloqueadoAte =
-    tentativas >= MAX_FALHAS ? new Date(Date.now() + BLOQUEIO_MS).toISOString() : null;
+  // Incremento atômico no banco: falhas simultâneas não se perdem numa
+  // leitura-e-escrita (que subcontava e adiava o bloqueio).
+  const bloqueadoAte = new Date(Date.now() + BLOQUEIO_MS).toISOString();
   await pool.query(
     `INSERT INTO login_falhas (login, ip, tentativas, bloqueado_ate, atualizado_em)
-     VALUES ($1,$2,$3,$4,$5)
-     ON CONFLICT (login, ip) DO UPDATE SET tentativas=$3, bloqueado_ate=$4, atualizado_em=$5`,
-    [login, ip, tentativas, bloqueadoAte, agora()],
+     VALUES ($1,$2,1,NULL,$3)
+     ON CONFLICT (login, ip) DO UPDATE SET
+       tentativas = login_falhas.tentativas + 1,
+       atualizado_em = $3`,
+    [login, ip, agora()],
+  );
+  await pool.query(
+    `UPDATE login_falhas SET bloqueado_ate = $3
+      WHERE login = $1 AND ip = $2 AND tentativas >= $4`,
+    [login, ip, bloqueadoAte, MAX_FALHAS],
   );
 }
 
@@ -1620,7 +1913,7 @@ export async function criarLoja(pool: PoolMinimo, dados: NovaLoja): Promise<{ lo
     lojaId,
     nome: dados.nomeAdmin,
     login: dados.emailAdmin,
-    senhaHash: hashSenha(dados.senhaAdmin),
+    senhaHash: await hashSenhaAsync(dados.senhaAdmin),
     perfil: "administrador",
     ativo: true,
     senhaTemporaria: dados.senhaAdminTemporaria === true,
@@ -1670,33 +1963,47 @@ export async function expurgarDadosAntigos(
   pool: Consultavel,
   diasPedidos = 90,
   diasMensagens = 180,
+  // Com lojaId (botão do administrador da loja), o expurgo é SÓ daquela
+  // loja — nunca apaga/anonimiza dados de outras lojas. Sem lojaId é a
+  // rotina do servidor (subida/1x ao dia), que cobre a plataforma toda.
+  lojaId?: string,
 ): Promise<{ pedidosAnonimizados: number; mensagensApagadas: number }> {
   const cortePedidos = new Date(Date.now() - diasPedidos * 24 * 3600_000).toISOString();
   const corteMensagens = new Date(Date.now() - diasMensagens * 24 * 3600_000).toISOString();
+  const filtroLoja = lojaId ? " AND loja_id = $3" : "";
+  const paramsLoja = lojaId ? [lojaId] : [];
   const anon = await pool.query(
-    `UPDATE pedidos SET cliente = '(removido)', endereco = '', observacao_cliente = '',
-       observacao_loja = '', codigo_cliente_cifrado = NULL, localizador_cifrado = '',
+    `UPDATE pedidos SET cliente = '(removido)', endereco = '', bairro = '',
+       itens_resumo = '', observacao_cliente = '', observacao_loja = '',
+       lat = 0, lng = 0, codigo_cliente_cifrado = NULL, localizador_cifrado = '',
+       codigo_devolucao_cifrado = NULL, cancelamento_ifood = NULL,
+       itens_ifood = NULL, localizacao_errada = NULL,
        anonimizado_em = $2
      WHERE status IN ('entregue','cancelado','devolvido') AND criado_em < $1
-       AND anonimizado_em IS NULL RETURNING id`,
-    [cortePedidos, agora()],
+       AND anonimizado_em IS NULL${filtroLoja} RETURNING id`,
+    [cortePedidos, agora(), ...paramsLoja],
   );
-  const msgs = await pool.query("DELETE FROM mensagens WHERE criado_em < $1 RETURNING id", [
-    corteMensagens,
-  ]);
+  const msgs = await pool.query(
+    `DELETE FROM mensagens WHERE criado_em < $1${lojaId ? " AND loja_id = $2" : ""} RETURNING id`,
+    [corteMensagens, ...paramsLoja],
+  );
   // Sessões expiradas saem; revogadas ficam 30 dias para auditoria/reuso.
-  await pool.query("DELETE FROM sessoes WHERE expira_em < $1", [agora()]);
+  const filtroSessao = lojaId ? " AND loja_id = $2" : "";
+  await pool.query(`DELETE FROM sessoes WHERE expira_em < $1${filtroSessao}`, [agora(), ...paramsLoja]);
   const corteRevogadas = new Date(Date.now() - 30 * 24 * 3600_000).toISOString();
   await pool.query(
-    "DELETE FROM sessoes WHERE revogada_em IS NOT NULL AND revogada_em < $1",
-    [corteRevogadas],
+    `DELETE FROM sessoes WHERE revogada_em IS NOT NULL AND revogada_em < $1${filtroSessao}`,
+    [corteRevogadas, ...paramsLoja],
   );
-  await pool.query("DELETE FROM plataforma_sessoes WHERE expira_em < $1", [agora()]);
-  await pool.query(
-    "DELETE FROM plataforma_sessoes WHERE revogada_em IS NOT NULL AND revogada_em < $1",
-    [corteRevogadas],
-  );
-  await pool.query("DELETE FROM login_falhas WHERE atualizado_em < $1", [corteMensagens]);
+  if (!lojaId) {
+    // Tabelas da plataforma/login só na rotina global do servidor.
+    await pool.query("DELETE FROM plataforma_sessoes WHERE expira_em < $1", [agora()]);
+    await pool.query(
+      "DELETE FROM plataforma_sessoes WHERE revogada_em IS NOT NULL AND revogada_em < $1",
+      [corteRevogadas],
+    );
+    await pool.query("DELETE FROM login_falhas WHERE atualizado_em < $1", [corteMensagens]);
+  }
   return { pedidosAnonimizados: anon.rows.length, mensagensApagadas: msgs.rows.length };
 }
 
@@ -1741,9 +2048,10 @@ export async function garantirAdminPlataforma(
   const existente = await buscarAdminPlataformaPorLogin(pool, login);
   if (existente) {
     if (env.PLATAFORMA_ADMIN_REDEFINIR !== "1") return "existente";
+    const senhaHash = await hashSenhaAsync(senha);
     await emTransacao(pool, async (tx) => {
       await tx.query("UPDATE plataforma_admins SET senha_hash = $2, nome = $3 WHERE id = $1", [
-        existente.id, hashSenha(senha), nome,
+        existente.id, senhaHash, nome,
       ]);
       await tx.query(
         `UPDATE plataforma_sessoes SET revogada_em = $2, revogacao_motivo = 'redefinida_pelo_ambiente'
@@ -1760,10 +2068,11 @@ export async function garantirAdminPlataforma(
     );
   }
   const id = novoId();
+  const senhaHash = await hashSenhaAsync(senha);
   await emTransacao(pool, async (tx) => {
     await tx.query(
       "INSERT INTO plataforma_admins (id, nome, login, senha_hash, criado_em) VALUES ($1,$2,$3,$4,$5)",
-      [id, nome, login, hashSenha(senha), agora()],
+      [id, nome, login, senhaHash, agora()],
     );
     await auditar(tx, null, id, "plataforma.admin_criado", {});
   });
@@ -1815,6 +2124,12 @@ export async function autenticarSessaoPlataforma(
   if (!token) return null;
   const hash = hashToken(token);
   return emTransacao(pool, async (tx) => {
+    await tx.query(
+      `SELECT id FROM plataforma_sessoes
+        WHERE token_hash = $1 OR token_anterior_hash = $1 OR token_anterior2_hash = $1
+        FOR UPDATE`,
+      [hash],
+    );
     const { rows } = await tx.query(
       `SELECT s.id AS sessao_id, s.familia_id, s.manter_conectado, s.expira_em,
               s.ultimo_uso_em, s.token_emitido_em, s.revogada_em, s.token_hash,
@@ -1822,8 +2137,7 @@ export async function autenticarSessaoPlataforma(
               s.token_anterior2_hash, s.anterior2_valido_ate,
               a.id AS admin_id, a.nome, a.login, a.senha_hash
          FROM plataforma_sessoes s JOIN plataforma_admins a ON a.id = s.admin_id
-        WHERE s.token_hash = $1 OR s.token_anterior_hash = $1 OR s.token_anterior2_hash = $1
-        FOR UPDATE`,
+        WHERE s.token_hash = $1 OR s.token_anterior_hash = $1 OR s.token_anterior2_hash = $1`,
       [hash],
     );
     const r = rows[0];

@@ -81,6 +81,32 @@
      `RTP`: marca pronto. `CANCELLED`/`CAN`: cancela; se já despachado,
      vira devolução pendente com a decisão de pagamento da rota
      (integral/metade/nenhum) já existente.
+   - `CONCLUDED`/`CON` (e o equivalente terminal `DELIVERED`): **encerra o
+     pedido interno** — sai da fila ativa e vai para o histórico como
+     entregue/concluído. Se estava despachado com motoboy, a taxa da rota
+     é lançada **uma vez** no faturamento dele (entrega confirmada fora
+     do app ou por timeout do iFood); se já tinha sido entregue pelo
+     motoboy, nada é lançado de novo. Se concluiu **sem despacho local**
+     (aguardando/confirmado/pronto, ou despachado fora do RotaCerta sem
+     motoboy), encerra sem taxa — ninguém fez rota aqui — e fica marcado
+     `conclusaoIfood.semDespacho`. Sobre pedido já cancelado/devolução
+     pendente/devolvido, a conclusão só é registrada: **não regride** o
+     status nem apaga a decisão de pagamento pendente. Repetição do
+     evento é idempotente (sem duplicar pedido nem lançamento).
+   - Demais eventos oficiais tratados/registrados: `DISPATCHED`/`DSP`
+     feito fora do RotaCerta tira o pedido da fila de despacho (sem
+     inventar motoboy/valor); `DELIVERY_RETURNED_TO_ORIGIN`/`DRDO` baixa
+     a devolução preservando a decisão pendente; rastreamento e
+     informativos (`ASSIGN_DRIVER`, `GOING_TO_ORIGIN`,
+     `ARRIVED_AT_ORIGIN`, `COLLECTED`, `ARRIVED_AT_DESTINATION`,
+     `DELIVERY_RETURNING_TO_ORIGIN`, `DELIVERY_RETURN_CODE_REQUESTED`,
+     `RECOMMENDED_PREPARATION_START`, `DELIVERY_GROUP_ASSOCIATED`) são
+     registrados no pedido e auditados uma vez por código, sem mudar
+     status. `HANDSHAKE_DISPUTE`/`HANDSHAKE_SETTLEMENT` e
+     `CANCELLATION_REQUESTED`/`_FAILED` também são registrados após a
+     entrega (negociação pós-entrega). `ORDER_PATCHED`/
+     `DELIVERY_ADDRESS_CHANGE_REQUESTED` atualizam os dados e os itens
+     estruturados do pedido.
    - **Cancelamento de pedido do iFood** (botão Cancelar no card, inclusive
      em Aguardando confirmação): o painel busca os motivos válidos daquele
      pedido (`GET /order/v1.0/orders/{id}/cancellationReasons`), mostra em
@@ -97,6 +123,24 @@
      vira mensagem específica na tela e registro sanitizado no log de
      diagnóstico, nunca erro genérico. Pedido manual/local continua
      cancelando só no RotaCerta, como antes.
+     **Seleção de itens:** motivo que exige indicar os itens (503 item
+     indisponível, flag da API quando presente, ou 400 do iFood pedindo
+     itens) mostra no modal a lista de itens do pedido com checkbox —
+     todos marcados por padrão, desmarcar gera cancelamento parcial.
+     Os itens estruturados vêm dos detalhes oficiais (`items[]` com
+     `id`/`uniqueId`/`externalCode`/`quantity`/`index`, guardados na
+     ingestão; pedido antigo busca os detalhes ao abrir o modal) e são
+     validados no servidor (pertencem ao pedido, sem duplicidade,
+     quantidade ≤ a do pedido) antes de enviar
+     `{reason, items: [{id, uniqueId, externalCode, quantity, index}]}`
+     no `requestCancellation`. Motivo que não exige itens não força a
+     seleção nem envia `items`. Sem nenhum item marcado, o envio é
+     bloqueado na tela e no servidor (400 local, sem chamar o iFood).
+     **Só a loja cancela:** administrador/despachante solicitam;
+     motoboy recebe **403** no servidor em `cancelar`,
+     `motivos-cancelamento` e `decidir-pagamento-cancelamento` (iFood e
+     manual/local, web e API local do APK) e a visão do motoboy não tem
+     botão de cancelar.
    - **Botão "Atualizar pedidos"** (aba Pedidos): força uma verificação
      imediata da loja no iFood, além do polling automático de 30s,
      respeitando o intervalo oficial de 30s entre consultas e o backoff
@@ -171,6 +215,35 @@
 - Eventos de pedido (estrutura `id/code/fullCode/orderId/merchantId`,
   `PLC=PLACED`, `CFM=CONFIRMED`, `RTP=READY_TO_PICKUP`, `CAN=CANCELLED`):
   https://developer.ifood.com.br/pt-BR/docs/guides/modules/order/events.md
+  Catálogo completo consultado em 12/12/2026 na mesma página:
+  `DSP=DISPATCHED`, `CON=CONCLUDED` (arquivar pedido), `CAR/CARF`,
+  `ADR=ASSIGN_DRIVER`, `GTO=GOING_TO_ORIGIN`, `AAO=ARRIVED_AT_ORIGIN`,
+  `CLT=COLLECTED`, `AAD=ARRIVED_AT_DESTINATION`,
+  `DRGO=DELIVERY_RETURNING_TO_ORIGIN`, `DRDO=DELIVERY_RETURNED_TO_ORIGIN`,
+  `DRCR=DELIVERY_RETURN_CODE_REQUESTED`, `HSD/HSS`, `OPA=ORDER_PATCHED`,
+  `DAR=DELIVERY_ADDRESS_CHANGE_REQUESTED`,
+  `RPS=RECOMMENDED_PREPARATION_START`, `DGAC=DELIVERY_GROUP_ASSOCIATED`,
+  `PRS/SPS/SPE`. `DELIVERED` aparece como estado terminal no guia de
+  implementação (FOOD_SELF_SERVICE):
+  https://developer.ifood.com.br/pt-BR/docs/guides/modules/order/workflow
+- Cancelamento (motivos por pedido, códigos 501–512, `requestCancellation`
+  com `{reason}`, 202 ≠ cancelado, erros 400 `InvalidParameter`/
+  `OrderExceededCancellationDeadline`/`OrderHasACancellationInProgress`,
+  404 `OrderNotFound`, 204 sem política; cancelamento parcial gera
+  `ORDER_PATCHED`):
+  https://developer.ifood.com.br/en-US/docs/food/guides/modules/order/cancellation
+  e endpoints: https://developer.ifood.com.br/en-US/docs/food/guides/modules/order/endpoints
+  **A documentação pública não documenta campo de itens no
+  `requestCancellation`** — só `{reason}`. O formato de item enviado
+  (`items[]` com `id`, `uniqueId`, `externalCode`, `quantity`, `index`)
+  segue o `Item` documentado para cancelamento parcial na plataforma de
+  negociação (https://developer.ifood.com.br/pt-BR/docs/guides/modules/order/handshake-platform)
+  e os campos de `items[]` dos detalhes do pedido
+  (https://developer.ifood.com.br/pt-BR/docs/guides/modules/order/details/?category=FOOD).
+  Validar no sandbox real se o 503 aceita esse corpo; se o iFood
+  responder 400, a tela mostra a mensagem específica, revela a seleção
+  de itens para reenviar e o diagnóstico guarda código/mensagem
+  sanitizados para ajustar o formato com evidência.
 - Guia de implementação do módulo Order (polling a cada 30s, ack só do
   que foi processado, detalhes podem dar 404 logo após o `PLACED` e
   pedem nova tentativa):

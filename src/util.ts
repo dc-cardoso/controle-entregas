@@ -3,7 +3,15 @@ import { randomUUID, randomInt } from "node:crypto";
 
 export const novoId = (): string => randomUUID();
 export const agora = (): string => new Date().toISOString();
-export const hoje = (): string => new Date().toISOString().slice(0, 10);
+// Dia civil no fuso das lojas (Brasil): a diária não pode virar às 21h
+// locais só porque em UTC já é o dia seguinte (diária duplicada).
+export const hoje = (agoraMs: number = Date.now()): string =>
+  new Intl.DateTimeFormat("en-CA", {
+    timeZone: "America/Sao_Paulo",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(new Date(agoraMs));
 
 
 // Código de devolução aleatório de 4 dígitos (a loja passa ao motoboy no retorno).

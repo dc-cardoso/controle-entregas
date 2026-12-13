@@ -74,10 +74,25 @@ export interface PagamentoRotaCancelada {
 // cancela de verdade quando chega o evento CANCELLED. CARF recusa;
 // HANDSHAKE_DISPUTE é negociação iniciada pelo cliente (responder no
 // iFood/Gestor). Guardamos o estado para a tela nunca fingir que cancelou.
+// Item estruturado do pedido do iFood (detalhes oficiais: items[] com
+// id do catálogo, uniqueId da linha no pedido, externalCode e quantity).
+// Guardado para a loja poder selecionar os itens num cancelamento que
+// exige essa seleção (ex.: motivo 503, item indisponível).
+export interface ItemPedidoIfood {
+  id?: string;
+  uniqueId?: string;
+  externalCode?: string;
+  nome: string;
+  quantidade: number;
+  indice?: number;
+}
+
 export interface CancelamentoIfood {
   status: "solicitado" | "aguardando_cliente" | "recusado" | "confirmado";
   codigoMotivo?: string;
   motivo?: string;
+  // Itens que a loja selecionou ao solicitar (quando o motivo exige).
+  itensSelecionados?: ItemPedidoIfood[];
   solicitadoEm?: string;
   solicitadoPor?: string;
   atualizadoEm: string;
@@ -120,6 +135,13 @@ export interface Pedido {
   codigoDevolucao?: string; // gerado pela loja, só a loja vê
   pagamentoRotaCancelada?: PagamentoRotaCancelada; // só em cancelamento após despacho
   cancelamentoIfood?: CancelamentoIfood; // solicitação/negociação no iFood
+  itensIfood?: ItemPedidoIfood[]; // itens estruturados (cancelamento com seleção)
+  // Conclusão confirmada pelo iFood (CONCLUDED/DELIVERED): encerra o
+  // pedido interno. semDespacho = concluiu sem rota local (sem taxa).
+  conclusaoIfood?: { em: string; statusAnterior: string; semDespacho: boolean };
+  // Último evento informativo do iFood registrado (rastreamento etc.),
+  // para auditar sem duplicar em repetição de polling/webhook.
+  ultimoEventoIfood?: { codigo: string; em: string };
   localizacaoErrada?: {
     latCorreta: number;
     lngCorreta: number;

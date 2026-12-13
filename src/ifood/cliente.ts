@@ -249,12 +249,14 @@ function interpretarTokens(dados: unknown, operacao: OperacaoIfood): TokensIfood
   return {
     accessToken,
     refreshToken: refresh,
-    expiresIn: typeof d.expiresIn === "number" && d.expiresIn > 0 ? d.expiresIn : 3600,
+    expiresIn: typeof d.expiresIn === "number" && d.expiresIn > 0 ? Math.min(d.expiresIn, 86_400) : 3600,
   };
 }
 
 // OAuth 2.0 client_credentials (aplicativo Centralizado). Renova antes de
 // vencer (boa prática oficial).
+let tokenRenovando: Promise<string> | null = null;
+
 export async function obterToken(): Promise<string> {
   const { clientId, clientSecret } = credenciais();
   if (
@@ -263,21 +265,28 @@ export async function obterToken(): Promise<string> {
     tokenCache.clientSecret === clientSecret &&
     tokenCache.expiraEm > Date.now() + 5 * 60_000
   ) return tokenCache.valor;
-  const tokens = interpretarTokens(
-    await postFormulario("/authentication/v1.0/oauth/token", {
-      grantType: "client_credentials",
+  // Chamadas simultâneas (polling + despacho + pronto) compartilham UMA
+  // renovação em vez de disparar várias autenticações em paralelo.
+  tokenRenovando ??= (async () => {
+    const tokens = interpretarTokens(
+      await postFormulario("/authentication/v1.0/oauth/token", {
+        grantType: "client_credentials",
+        clientId,
+        clientSecret,
+      }, "autenticacao_centralizada"),
+      "autenticacao_centralizada",
+    );
+    tokenCache = {
+      valor: tokens.accessToken,
+      expiraEm: Date.now() + tokens.expiresIn * 1000,
       clientId,
       clientSecret,
-    }, "autenticacao_centralizada"),
-    "autenticacao_centralizada",
-  );
-  tokenCache = {
-    valor: tokens.accessToken,
-    expiraEm: Date.now() + tokens.expiresIn * 1000,
-    clientId,
-    clientSecret,
-  };
-  return tokens.accessToken;
+    };
+    return tokens.accessToken;
+  })().finally(() => {
+    tokenRenovando = null;
+  });
+  return tokenRenovando;
 }
 
 // ------------------------------------------------ aplicativo Distribuído
@@ -313,20 +322,29 @@ export async function solicitarCodigoVinculoIfood(): Promise<CodigoVinculoIfood>
       codigoErro: "resposta_incompleta_user_code",
       mensagemIfood: "O iFood respondeu sem userCode/verifier.",
     });
+  // URL que a tela abre em nova aba: só https de domínio iFood. Resposta
+  // adulterada com javascript:/site falso nunca vira link clicável.
+  const urlSegura = (v: unknown): string | null => {
+    if (typeof v !== "string" || v.length > 500) return null;
+    try {
+      const u = new URL(v);
+      return u.protocol === "https:" &&
+        (u.hostname === "ifood.com.br" || u.hostname.endsWith(".ifood.com.br"))
+        ? u.toString()
+        : null;
+    } catch { return null; }
+  };
   const verificationUrl =
-    typeof dados?.verificationUrl === "string" && dados.verificationUrl
-      ? dados.verificationUrl
-      : "https://portal.ifood.com.br/apps/code";
+    urlSegura(dados?.verificationUrl) ?? "https://portal.ifood.com.br/apps/code";
   return {
-    userCode,
+    userCode: userCode.slice(0, 64),
     authorizationCodeVerifier: verifier,
     verificationUrl,
-    verificationUrlComplete:
-      typeof dados?.verificationUrlComplete === "string" && dados.verificationUrlComplete
-        ? dados.verificationUrlComplete
-        : verificationUrl,
+    verificationUrlComplete: urlSegura(dados?.verificationUrlComplete) ?? verificationUrl,
     expiresIn:
-      typeof dados?.expiresIn === "number" && dados.expiresIn > 0 ? dados.expiresIn : 600,
+      typeof dados?.expiresIn === "number" && dados.expiresIn > 0
+        ? Math.min(dados.expiresIn, 3600)
+        : 600,
   };
 }
 
@@ -471,7 +489,7 @@ export async function buscarEventos(
     : Array.isArray((dados as { events?: unknown })?.events)
       ? (dados as { events: unknown[] }).events
       : [];
-  return lista.filter(
+  return lista.slice(0, 500).filter(
     (e): e is EventoIfood =>
       Boolean(e) && typeof e === "object" &&
       typeof (e as EventoIfood).id === "string" &&
@@ -536,9 +554,28 @@ export const confirmarEntregaIfood = (orderId: string, localizador: string, toke
 // evento: CANCELLED (aceito) ou CANCELLATION_REQUEST_FAILED (recusado).
 // 204 no requestCancellation = nenhuma política de cancelamento encontrada
 // para o pedido. Fontes em docs/ifood-sandbox.md.
+//
+// Seleção de itens: no sandbox, alguns motivos (ex.: 503 item
+// indisponível) só são aceitos indicando QUAIS itens do pedido estão
+// indisponíveis/a cancelar — sem isso a API responde 400. A documentação
+// pública do requestCancellation só documenta {reason}; o formato de
+// item usado aqui segue o Item documentado para cancelamento parcial
+// (id, uniqueId, externalCode, quantity, index) dentro de "items".
+// Incerteza registrada em docs/ifood-sandbox.md para validar no sandbox.
 export interface MotivoCancelamentoIfood {
   codigo: string;
   descricao: string;
+  // true quando a loja precisa selecionar os itens (503, flag da API
+  // quando presente, ou descrição de item indisponível).
+  exigeItens: boolean;
+}
+
+export interface ItemCancelamentoIfood {
+  id?: string;
+  uniqueId?: string;
+  externalCode?: string;
+  quantity: number;
+  index?: number;
 }
 
 // Tradução clara dos códigos oficiais conhecidos; a lista e os códigos vêm
@@ -581,11 +618,22 @@ export async function motivosCancelamentoIfood(
     const descricaoApi = [m.description, m.reason, m.name].find(
       (v) => typeof v === "string" && v.trim(),
     ) as string | undefined;
+    const descricao = DESCRICAO_MOTIVO_CANCELAMENTO[codigo] ??
+      sanitizarTextoErroIfood(descricaoApi, 120) ??
+      `Motivo ${codigo}`;
+    // Flags defensivas: se a API passar a indicar a exigência no motivo,
+    // respeitamos; 503 (item indisponível) exige por natureza.
+    const flagItens = [
+      m.requiresItems, m.requireItems, m.itemSelectionRequired,
+      m.requiresItemSelection, m.needsItems, m.selectItems,
+      m.requiresItem, m.itemRequired,
+    ].some((v) => v === true);
     motivos.push({
       codigo,
-      descricao: DESCRICAO_MOTIVO_CANCELAMENTO[codigo] ??
-        sanitizarTextoErroIfood(descricaoApi, 120) ??
-        `Motivo ${codigo}`,
+      descricao,
+      exigeItens:
+        flagItens || codigo === "503" ||
+        /item (unavailable|indispon)/i.test(descricaoApi ?? ""),
     });
   }
   return motivos;
@@ -595,13 +643,32 @@ export async function solicitarCancelamentoIfood(
   orderId: string,
   codigoMotivo: string,
   tokenDaLoja?: string,
+  itens?: ItemCancelamentoIfood[],
 ): Promise<{ statusHttp: number }> {
+  const corpo: Record<string, unknown> = { reason: codigoMotivo };
+  if (itens && itens.length) {
+    corpo.items = itens.map((i) => ({
+      ...(i.id ? { id: i.id } : {}),
+      ...(i.uniqueId ? { uniqueId: i.uniqueId } : {}),
+      ...(i.externalCode ? { externalCode: i.externalCode } : {}),
+      quantity: i.quantity,
+      ...(i.index !== undefined ? { index: i.index } : {}),
+    }));
+  }
   const r = await chamarComStatus(
     `/order/v1.0/orders/${encodeURIComponent(orderId)}/requestCancellation`,
-    "POST", { reason: codigoMotivo }, tokenDaLoja, undefined,
+    "POST", corpo, tokenDaLoja, undefined,
     "solicitar_cancelamento",
   );
   return { statusHttp: r.statusHttp };
+}
+
+// O 400 foi por faltar a seleção de itens? (código/mensagem sanitizados
+// mencionando item) — a tela então pede a seleção e permite reenviar.
+export function erroPedeItensCancelamento(e: unknown): boolean {
+  if (!(e instanceof ErroIfood) || e.status !== 400) return false;
+  const texto = `${e.codigoErro ?? ""} ${e.mensagemIfood ?? ""}`;
+  return /item/i.test(texto);
 }
 
 export interface LojaAutorizadaIfood {
@@ -632,7 +699,7 @@ export async function listarLojasAutorizadasIfood(
     const nomeBruto = [m.name, m.corporateName, m.tradeName].find(
       (v) => typeof v === "string" && v.trim(),
     ) as string | undefined;
-    lojas.push({ id, nome: nomeBruto?.trim() || "Loja sem nome no iFood" });
+    lojas.push({ id: id.slice(0, 80), nome: (nomeBruto?.trim() || "Loja sem nome no iFood").slice(0, 120) });
   }
   return lojas;
 }

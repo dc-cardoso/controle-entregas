@@ -11,15 +11,21 @@
 //    polling e é reprocessado sem duplicar (idempotência por ifoodOrderId);
 //  - PLACED cria o pedido como "aguardando_confirmacao": a confirmação no
 //    iFood continua como a loja já faz (Gestor/PDV); CONFIRMED libera para
-//    despacho, READY_TO_PICKUP marca pronto e CANCELLED cancela seguindo a
-//    regra existente (após o despacho vira devolução + decisão de pagamento);
+//    despacho, READY_TO_PICKUP marca pronto, CONCLUDED/DELIVERED encerra o
+//    pedido (sai da fila ativa; taxa da rota lançada uma vez se despachado
+//    com motoboy, sem taxa se concluiu sem despacho local) e CANCELLED
+//    cancela seguindo a regra existente (após o despacho vira devolução +
+//    decisão de pagamento). DISPATCHED externo tira da fila de despacho,
+//    DELIVERY_RETURNED_TO_ORIGIN baixa a devolução e os eventos de
+//    rastreamento/informativos são registrados/auditados sem regressão.
+//    Catálogo oficial completo em docs/ifood-sandbox.md;
 //  - loja desativada: evento só auditado, nenhum pedido criado;
 //    merchantId desconhecido: auditado e ignorado com segurança;
 //  - erro/429: backoff exponencial (com Retry-After quando o iFood manda),
 //    sem martelar a API e sem travar a subida do servidor.
 import * as db from "../db.js";
 import * as dom from "../dominio.js";
-import type { Banco, Pedido } from "../tipos.js";
+import type { Banco, ItemPedidoIfood, Pedido } from "../tipos.js";
 import { dinheiro, sugereBebida } from "../util.js";
 import {
   ErroIfood,
@@ -35,6 +41,9 @@ import { mensagemSimplesErroIfood, registrarErroIfood } from "./diagnostico.js";
 
 export const INTERVALO_POLLING_MS = 30_000; // mínimo oficial recomendado
 
+// Catálogo oficial de eventos de pedido (Order events): código curto ->
+// fullCode. Inclui os terminais (CONCLUDED/CANCELLED), despacho, retorno/
+// devolução, handshake, alteração e rastreamento da entrega iFood.
 const CODIGOS_CURTOS: Record<string, string> = {
   PLC: "PLACED",
   CFM: "CONFIRMED",
@@ -51,8 +60,24 @@ const CODIGOS_CURTOS: Record<string, string> = {
   HSS: "HANDSHAKE_SETTLEMENT",
   OPA: "ORDER_PATCHED",
   DAR: "DELIVERY_ADDRESS_CHANGE_REQUESTED",
+  ADR: "ASSIGN_DRIVER",
+  GTO: "GOING_TO_ORIGIN",
+  AAO: "ARRIVED_AT_ORIGIN",
+  CLT: "COLLECTED",
+  AAD: "ARRIVED_AT_DESTINATION",
+  DRGO: "DELIVERY_RETURNING_TO_ORIGIN",
+  DRDO: "DELIVERY_RETURNED_TO_ORIGIN",
+  DRCR: "DELIVERY_RETURN_CODE_REQUESTED",
+  RPS: "RECOMMENDED_PREPARATION_START",
+  DGAC: "DELIVERY_GROUP_ASSOCIATED",
+  // Variações de fullCode que aparecem em páginas oficiais do módulo:
+  ORDER_CONFIRMED: "CONFIRMED",
+  ORDER_CANCELLED: "CANCELLED",
 };
 
+// Todos os eventos oficiais são tratados ou registrados/auditados —
+// nenhum terminal pode ficar ignorado (era a causa de pedido concluído
+// no iFood continuar ativo aqui: CONCLUDED não estava nesta lista).
 const CODIGOS_RELEVANTES = new Set([
   "PLACED",
   "CONFIRMED",
@@ -60,6 +85,9 @@ const CODIGOS_RELEVANTES = new Set([
   "SEPARATION_STARTED",
   "SEPARATION_ENDED",
   "READY_TO_PICKUP",
+  "DISPATCHED",
+  "CONCLUDED",
+  "DELIVERED", // equivalente terminal (FOOD_SELF_SERVICE)
   "CANCELLED",
   "CANCELLATION_REQUESTED",
   "CANCELLATION_REQUEST_FAILED",
@@ -67,6 +95,31 @@ const CODIGOS_RELEVANTES = new Set([
   "HANDSHAKE_SETTLEMENT",
   "ORDER_PATCHED",
   "DELIVERY_ADDRESS_CHANGE_REQUESTED",
+  "ASSIGN_DRIVER",
+  "GOING_TO_ORIGIN",
+  "ARRIVED_AT_ORIGIN",
+  "COLLECTED",
+  "ARRIVED_AT_DESTINATION",
+  "DELIVERY_RETURNING_TO_ORIGIN",
+  "DELIVERY_RETURNED_TO_ORIGIN",
+  "DELIVERY_RETURN_CODE_REQUESTED",
+  "RECOMMENDED_PREPARATION_START",
+  "DELIVERY_GROUP_ASSOCIATED",
+]);
+
+// Informativos/rastreamento: sem mudança de status (entrega própria não
+// usa entregador do iFood), mas registrados no pedido e auditados uma
+// vez por código — repetição de polling/webhook não duplica a auditoria.
+const CODIGOS_INFORMATIVOS = new Set([
+  "ASSIGN_DRIVER",
+  "GOING_TO_ORIGIN",
+  "ARRIVED_AT_ORIGIN",
+  "COLLECTED",
+  "ARRIVED_AT_DESTINATION",
+  "DELIVERY_RETURNING_TO_ORIGIN",
+  "DELIVERY_RETURN_CODE_REQUESTED",
+  "RECOMMENDED_PREPARATION_START",
+  "DELIVERY_GROUP_ASSOCIATED",
 ]);
 
 export interface EventoNormalizado {
@@ -95,25 +148,32 @@ const numero = (v: unknown): number | null => {
 export function normalizarEventoIfood(bruto: unknown): EventoNormalizado | null {
   const e = objeto(bruto);
   const metadata = objeto(e.metadata);
-  const orderId = texto(e.orderId) || texto(metadata.orderId);
+  const orderId = (texto(e.orderId) || texto(metadata.orderId)).slice(0, 80);
   if (!orderId) return null;
-  const brutoCodigo = (texto(e.fullCode) || texto(e.code)).toUpperCase();
+  const brutoCodigo = (texto(e.fullCode) || texto(e.code)).toUpperCase().slice(0, 64);
   const codigo = CODIGOS_CURTOS[brutoCodigo] ?? brutoCodigo;
   if (!codigo) return null;
   const merchantId =
-    texto(e.merchantId) || texto(metadata.merchantId) || texto(objeto(e.merchant).id) || null;
+    (texto(e.merchantId) || texto(metadata.merchantId) || texto(objeto(e.merchant).id)).slice(0, 80) || null;
   const disputa = objeto(metadata.dispute ?? e.dispute);
   const acordo = objeto(metadata.settlement ?? e.settlement);
   const prazoBruto = texto(disputa.expiresAt) || texto(metadata.expiresAt);
   return {
-    id: texto(e.id) || `${codigo}:${orderId}`,
+    id: (texto(e.id) || `${codigo}:${orderId}`).slice(0, 128),
     codigo,
     orderId,
     merchantId,
-    createdAt: texto(e.createdAt) || null,
+    // Data inválida/futura não entra: viraria entregueEm/despachadoEm falso.
+    createdAt: (() => {
+      const bruto = texto(e.createdAt);
+      const ms = Date.parse(bruto);
+      return Number.isFinite(ms) && ms <= Date.now() + 3600_000
+        ? new Date(ms).toISOString()
+        : null;
+    })(),
     motivoCancelamento:
-      texto(metadata.reason) || texto(e.reason) || texto(acordo.reason) || undefined,
-    statusNegociacao: texto(acordo.status) || texto(metadata.status) || undefined,
+      (texto(metadata.reason) || texto(e.reason) || texto(acordo.reason)).slice(0, 200) || undefined,
+    statusNegociacao: (texto(acordo.status) || texto(metadata.status)).slice(0, 64) || undefined,
     prazoRespostaEm: Number.isFinite(Date.parse(prazoBruto))
       ? new Date(prazoBruto).toISOString() : undefined,
   };
@@ -130,7 +190,7 @@ function resumoItens(itensBrutos: unknown): string {
   const nomeComOpcoes = (item: Record<string, unknown>): string => {
     const nome = texto(item.name);
     if (!nome) return "";
-    const opcoes = Array.isArray(item.options) ? item.options : [];
+    const opcoes = Array.isArray(item.options) ? item.options.slice(0, 30) : [];
     const nomesOpcoes = opcoes
       .map((o) => {
         const op = objeto(o);
@@ -146,7 +206,7 @@ function resumoItens(itensBrutos: unknown): string {
       .filter(Boolean);
     return nomesOpcoes.length ? `${nome} (${nomesOpcoes.join("; ")})` : nome;
   };
-  for (const bruto of itensBrutos) {
+  for (const bruto of itensBrutos.slice(0, 100)) {
     const item = objeto(bruto);
     const nome = nomeComOpcoes(item);
     if (!nome) continue;
@@ -159,6 +219,30 @@ function resumoItens(itensBrutos: unknown): string {
 
 const formatarQuantidade = (q: number): string =>
   Number.isInteger(q) ? String(q) : String(Math.round(q * 100) / 100).replace(".", ",");
+
+// Itens estruturados dos detalhes oficiais (items[]: id do catálogo,
+// uniqueId da linha, externalCode, name, quantity, index) — guardados
+// para o cancelamento com seleção de itens. Sem inventar identificador.
+export function extrairItensIfood(detalhesBrutos: unknown): ItemPedidoIfood[] {
+  const d = objeto(detalhesBrutos);
+  if (!Array.isArray(d.items)) return [];
+  const itens: ItemPedidoIfood[] = [];
+  d.items.slice(0, 100).forEach((bruto, i) => {
+    const item = objeto(bruto);
+    const nome = texto(item.name);
+    if (!nome) return;
+    const quantidade = numero(item.quantity) ?? 1;
+    itens.push({
+      ...(texto(item.id) ? { id: texto(item.id).slice(0, 128) } : {}),
+      ...(texto(item.uniqueId) ? { uniqueId: texto(item.uniqueId).slice(0, 128) } : {}),
+      ...(texto(item.externalCode) ? { externalCode: texto(item.externalCode).slice(0, 128) } : {}),
+      nome: nome.slice(0, 200),
+      quantidade: quantidade > 0 ? Math.min(quantidade, 10_000) : 1,
+      indice: numero(item.index) ?? i,
+    });
+  });
+  return itens;
+}
 
 interface PedidoMapeado {
   dados: dom.NovoPedido;
@@ -242,15 +326,15 @@ export function mapearDetalhesPedidoIfood(
     : undefined;
 
   return {
-    merchantIdDetalhes: texto(objeto(d.merchant).id) || null,
+    merchantIdDetalhes: texto(objeto(d.merchant).id).slice(0, 80) || null,
     dados: {
-      codigo: texto(d.displayId) || evento.orderId.slice(-6).toUpperCase(),
-      localizador: texto(objeto(cliente.phone).localizer),
+      codigo: (texto(d.displayId) || evento.orderId.slice(-6).toUpperCase()).slice(0, 32),
+      localizador: texto(objeto(cliente.phone).localizer).slice(0, 64),
       ifoodOrderId: evento.orderId,
-      cliente: texto(cliente.name) || "Cliente iFood",
+      cliente: (texto(cliente.name) || "Cliente iFood").slice(0, 120),
       itensResumo: resumoItens(d.items),
-      endereco: [enderecoBase, ...complementos].filter(Boolean).join(" - ") || "Endereço não informado pelo iFood",
-      bairro: texto(endereco.neighborhood) || texto(endereco.city),
+      endereco: ([enderecoBase, ...complementos].filter(Boolean).join(" - ") || "Endereço não informado pelo iFood").slice(0, 300),
+      bairro: (texto(endereco.neighborhood) || texto(endereco.city)).slice(0, 80),
       lat: coordsValidas ? latBruta! : loja.lat,
       lng: coordsValidas ? lngBruta! : loja.lng,
       pagamento,
@@ -259,6 +343,7 @@ export function mapearDetalhesPedidoIfood(
       observacaoCliente: observacoes.join(" ").slice(0, 2000),
       status: statusInicialDoEvento(evento.codigo),
       criadoEm,
+      itensIfood: extrairItensIfood(detalhesBrutos),
     },
   };
 }
@@ -272,6 +357,13 @@ function statusInicialDoEvento(codigo: string): Pedido["status"] {
     case "READY_TO_PICKUP":
     case "SEPARATION_ENDED":
       return "pronto";
+    case "DISPATCHED":
+      return "despachado";
+    case "CONCLUDED":
+    case "DELIVERED":
+      return "entregue";
+    case "DELIVERY_RETURNED_TO_ORIGIN":
+      return "devolvido";
     case "CANCELLED":
       return "cancelado";
     default:
@@ -297,6 +389,10 @@ export interface OpcoesProcessarEvento {
   origem: "polling" | "webhook";
   token?: string; // token já obtido pelo polling (da loja ou centralizado)
   lojaForcada?: LojaAlvo; // polling distribuído: a loja dona do token
+  // Polling em lote: o ciclo registra a sincronização UMA vez por loja
+  // (com pedidoRecebido agregado) em vez de uma escrita por evento.
+  // Erro continua registrado na hora, evento a evento.
+  coalescerSincronizacao?: boolean;
 }
 
 // Processa UM evento pelo caminho único (polling e webhook). Lança em falha
@@ -359,13 +455,10 @@ export async function processarEventoIfood(
 
   try {
     // Já existe? PLACED repetido é duplicado (não busca detalhes à toa);
-    // status subsequente atualiza sem precisar dos detalhes.
-    const existenteAntes = await db.comLoja(
-      pool,
-      loja.id,
-      (b) => b.pedidos.find((p) => p.ifoodOrderId === evento.orderId) ?? null,
-      { gravar: false },
-    );
+    // status subsequente atualiza sem precisar dos detalhes. Consulta
+    // pontual com índice — antes carregava o estado inteiro da loja
+    // (com trava) só para responder isso, a cada evento.
+    const existenteAntes = await db.existePedidoIfood(pool, loja.id, evento.orderId);
     const precisaDetalhes =
       !existenteAntes ||
       evento.codigo === "ORDER_PATCHED" ||
@@ -374,8 +467,16 @@ export async function processarEventoIfood(
     if (precisaDetalhes) {
       const token = opcoes.token ?? (await tokenParaLoja(pool, loja.id));
       detalhes = await detalhesPedido(evento.orderId, token);
-      const merchantDetalhes = texto(objeto(objeto(detalhes).merchant).id);
-      if (merchantDetalhes && loja.merchantId && merchantDetalhes !== loja.merchantId) {
+      const merchantDetalhes = texto(objeto(objeto(detalhes).merchant).id).slice(0, 80);
+      const donaDetalhes = merchantDetalhes
+        ? await db.buscarLojaIdPorMerchantId(pool, merchantDetalhes)
+        : null;
+      if (
+        merchantDetalhes &&
+        ((loja.merchantId && merchantDetalhes !== loja.merchantId) ||
+          (evento.merchantId && merchantDetalhes !== evento.merchantId) ||
+          (donaDetalhes && donaDetalhes !== loja.id))
+      ) {
         await db.auditar(pool, loja.id, null, "ifood.evento_ignorado", {
           origem: opcoes.origem,
           code: evento.codigo,
@@ -388,8 +489,7 @@ export async function processarEventoIfood(
       if (merchantDetalhes && !loja.merchantId) {
         // Loja conectada (distribuído) ainda sem merchantId vinculado: o
         // evento chegou pelo token dela; vincula se ninguém mais é dona.
-        const dona = await db.buscarLojaIdPorMerchantId(pool, merchantDetalhes);
-        if (!dona || dona === loja.id) {
+        if (!donaDetalhes || donaDetalhes === loja.id) {
           await db.definirMerchantIdLoja(pool, loja.id, merchantDetalhes);
           loja = { ...loja, merchantId: merchantDetalhes };
         }
@@ -418,6 +518,14 @@ export async function processarEventoIfood(
         };
       }
       let mudou = false;
+      if (detalhes && !["entregue", "cancelado", "devolvido"].includes(existente.status)) {
+        const itensNovos = extrairItensIfood(detalhes);
+        if (itensNovos.length &&
+            JSON.stringify(itensNovos) !== JSON.stringify(existente.itensIfood ?? [])) {
+          existente.itensIfood = itensNovos;
+          mudou = true;
+        }
+      }
       if (detalhes && ["aguardando_confirmacao", "confirmado", "pronto"].includes(existente.status)) {
         const { dados } = mapearDetalhesPedidoIfood(detalhes, evento, b.loja);
         const antes = JSON.stringify([
@@ -445,13 +553,19 @@ export async function processarEventoIfood(
           existente.bairro, existente.lat, existente.lng, existente.pagamento,
           existente.trocoPara, existente.valorPedido, existente.observacaoCliente,
         ]);
-        mudou = antes !== depois;
+        if (antes !== depois) mudou = true;
       }
       const statusAntes = existente.status;
       const cancelamentoAntes = JSON.stringify(existente.cancelamentoIfood ?? null);
+      const conclusaoAntes = JSON.stringify(existente.conclusaoIfood ?? null);
+      const ultimoEventoAntes = JSON.stringify(existente.ultimoEventoIfood ?? null);
+      const lancamentosAntes = b.lancamentos.length;
       aplicarStatusDoEvento(b, existente, evento);
       if (existente.status !== statusAntes) mudou = true;
       if (JSON.stringify(existente.cancelamentoIfood ?? null) !== cancelamentoAntes) mudou = true;
+      if (JSON.stringify(existente.conclusaoIfood ?? null) !== conclusaoAntes) mudou = true;
+      if (JSON.stringify(existente.ultimoEventoIfood ?? null) !== ultimoEventoAntes) mudou = true;
+      if (b.lancamentos.length !== lancamentosAntes) mudou = true;
       if (mudou) {
         await db.auditar(tx, loja!.id, null, "ifood.pedido_atualizado", {
           origem: opcoes.origem,
@@ -468,13 +582,15 @@ export async function processarEventoIfood(
         codigoPedido: existente.codigo,
       };
     });
-    await db
-      .registrarSincronizacaoIfood(pool, loja.id, {
-        verificou: true,
-        pedidoRecebido: resultado.resultado === "criado",
-        erro: null,
-      })
-      .catch(() => {});
+    if (!opcoes.coalescerSincronizacao) {
+      await db
+        .registrarSincronizacaoIfood(pool, loja.id, {
+          verificou: true,
+          pedidoRecebido: resultado.resultado === "criado",
+          erro: null,
+        })
+        .catch(() => {});
+    }
     return resultado;
   } catch (e) {
     await registrarErroIfood(pool, e, {
@@ -492,6 +608,16 @@ function aplicarStatusDoEvento(b: Banco, pedido: Pedido, evento: EventoNormaliza
   const codigo = evento.codigo;
   const agoraIso = new Date().toISOString();
   const final = ["entregue", "cancelado", "devolvido", "devolucao_pendente"].includes(pedido.status);
+  // Negociação/cancelamento podem acontecer DEPOIS da entrega (handshake
+  // pós-entrega): entregue não bloqueia o registro, só os encerrados sem
+  // retorno bloqueiam.
+  const semRetorno = ["cancelado", "devolvido", "devolucao_pendente"].includes(pedido.status);
+  if (CODIGOS_INFORMATIVOS.has(codigo)) {
+    if (pedido.ultimoEventoIfood?.codigo !== codigo) {
+      pedido.ultimoEventoIfood = { codigo, em: evento.createdAt ?? agoraIso };
+    }
+    return;
+  }
   switch (codigo) {
     case "CONFIRMED":
     case "PREPARATION_STARTED":
@@ -503,9 +629,28 @@ function aplicarStatusDoEvento(b: Banco, pedido: Pedido, evento: EventoNormaliza
       if (pedido.status === "aguardando_confirmacao" || pedido.status === "confirmado")
         pedido.status = "pronto";
       break;
+    case "DISPATCHED":
+      // Despacho feito fora do RotaCerta (Gestor/PDV): sai da fila de
+      // despacho para não ser despachado de novo, sem inventar motoboy
+      // nem valor de rota. Eco do nosso próprio despacho: já despachado.
+      if (["aguardando_confirmacao", "confirmado", "pronto"].includes(pedido.status)) {
+        pedido.status = "despachado";
+        pedido.despachadoEm = pedido.despachadoEm ?? evento.createdAt ?? agoraIso;
+      }
+      break;
+    case "CONCLUDED":
+    case "DELIVERED":
+      // Terminal: encerra o pedido interno (ver dom.concluirPedidoIfood
+      // para faturamento e não-regressão). Era o evento ignorado que
+      // mantinha pedido concluído ativo na aplicação.
+      dom.concluirPedidoIfood(b, pedido.id, evento.createdAt ?? agoraIso);
+      break;
+    case "DELIVERY_RETURNED_TO_ORIGIN":
+      dom.registrarDevolucaoIfood(b, pedido.id);
+      break;
     case "CANCELLATION_REQUESTED":
       // Solicitação aceita para processamento — ainda NÃO é cancelamento.
-      if (!final && pedido.cancelamentoIfood?.status !== "confirmado") {
+      if (!semRetorno && pedido.cancelamentoIfood?.status !== "confirmado") {
         pedido.cancelamentoIfood = {
           ...pedido.cancelamentoIfood,
           status: "solicitado",
@@ -516,7 +661,7 @@ function aplicarStatusDoEvento(b: Banco, pedido: Pedido, evento: EventoNormaliza
       }
       break;
     case "CANCELLATION_REQUEST_FAILED":
-      if (!final) {
+      if (!semRetorno) {
         pedido.cancelamentoIfood = {
           ...pedido.cancelamentoIfood,
           status: "recusado",
@@ -531,7 +676,7 @@ function aplicarStatusDoEvento(b: Banco, pedido: Pedido, evento: EventoNormaliza
     case "HANDSHAKE_DISPUTE":
       // Negociação iniciada pelo cliente: a loja responde no iFood/Gestor
       // dentro do prazo; sem resposta vale a ação automática do iFood.
-      if (!final) {
+      if (!semRetorno) {
         pedido.cancelamentoIfood = {
           ...pedido.cancelamentoIfood,
           status: "aguardando_cliente",
@@ -547,7 +692,7 @@ function aplicarStatusDoEvento(b: Banco, pedido: Pedido, evento: EventoNormaliza
       break;
     case "HANDSHAKE_SETTLEMENT": {
       const st = (evento.statusNegociacao ?? "").toUpperCase();
-      if (!final && (st === "REJECTED" || st === "EXPIRED")) {
+      if (!semRetorno && (st === "REJECTED" || st === "EXPIRED")) {
         pedido.cancelamentoIfood = {
           ...pedido.cancelamentoIfood,
           status: "recusado",
@@ -557,7 +702,7 @@ function aplicarStatusDoEvento(b: Banco, pedido: Pedido, evento: EventoNormaliza
               ? "A negociação de cancelamento expirou sem resposta e o pedido continua válido."
               : "A negociação de cancelamento foi recusada e o pedido continua válido.",
         };
-      } else if (!final && st) {
+      } else if (!semRetorno && st) {
         pedido.cancelamentoIfood = {
           ...pedido.cancelamentoIfood,
           status: "solicitado",
@@ -575,8 +720,8 @@ function aplicarStatusDoEvento(b: Banco, pedido: Pedido, evento: EventoNormaliza
         atualizadoEm: agoraIso,
         mensagem: "Cancelamento confirmado pelo iFood.",
       };
-      if (final) break;
-      if (pedido.status === "despachado") {
+      if (final) break; // entregue/cancelado/devolução: sem regressão
+      if (pedido.status === "despachado" && pedido.motoboyId) {
         // Regra existente: devolução pendente + decisão de pagamento da rota.
         dom.cancelarPedido(b, pedido.id, "iFood");
       } else {
@@ -637,9 +782,9 @@ export function criarSincronizadorIfood(
     const falhas = anterior + 1;
     let espera = Math.min(15 * 60_000, intervaloMs * 2 ** Math.min(falhas, 5));
     if (e instanceof ErroIfood && e.status === 429) {
-      espera = Math.max(espera, 60_000, e.retryAfterMs ?? 0);
+      espera = Math.max(espera, 60_000, Math.min(e.retryAfterMs ?? 0, 3600_000));
     } else if (e instanceof ErroIfood && e.retryAfterMs) {
-      espera = Math.max(espera, e.retryAfterMs);
+      espera = Math.max(espera, Math.min(e.retryAfterMs, 3600_000));
     }
     tentativas.set(chave, { falhas, proximaEm: agoraMs + espera });
     return falhas;
@@ -650,31 +795,55 @@ export function criarSincronizadorIfood(
     token: string,
     lojaForcada: LojaAlvo | undefined,
     resumo: ResumoCicloPolling,
-  ): Promise<{ falhas: number; primeiroErro: unknown }> {
+  ): Promise<{ falhas: number; primeiroErro: unknown; lojasComPedidoNovo: Set<string> }> {
     const ordenados = [...eventos].sort((a, b) =>
       String(a.createdAt ?? "").localeCompare(String(b.createdAt ?? "")),
     );
     const ackIds: string[] = [];
+    const lojasComPedidoNovo = new Set<string>();
     let falhas = 0;
     let primeiroErro: unknown = null;
+    // Eventos do MESMO pedido em ordem (PLACED antes de CONFIRMED);
+    // pedidos diferentes em paralelo (concorrência 4): a busca de
+    // detalhes no iFood de um não espera o outro, e a trava da loja
+    // continua serializando a gravação — consistência intacta.
+    const grupos = new Map<string, EventoIfood[]>();
     for (const evento of ordenados) {
-      resumo.eventos += 1;
-      try {
-        const r = await processarEventoIfood(pool, evento, {
-          origem: "polling",
-          token,
-          lojaForcada,
-        });
-        if (r.resultado === "ignorado") resumo.ignorados += 1;
-        else resumo.processados += 1;
-        ackIds.push(evento.id); // só confirma leitura do que persistiu/ignorou
-      } catch (e) {
-        falhas += 1;
-        resumo.falhas += 1;
-        primeiroErro ??= e;
-        // Sem ack: o evento volta no próximo polling.
-      }
+      const chave = evento.orderId || evento.id;
+      const grupo = grupos.get(chave) ?? [];
+      grupo.push(evento);
+      grupos.set(chave, grupo);
     }
+    const fila = [...grupos.values()];
+    const trabalhador = async (): Promise<void> => {
+      for (;;) {
+        const grupo = fila.shift();
+        if (!grupo) return;
+        for (const evento of grupo) {
+          resumo.eventos += 1;
+          try {
+            const r = await processarEventoIfood(pool, evento, {
+              origem: "polling",
+              token,
+              lojaForcada,
+              coalescerSincronizacao: true,
+            });
+            if (r.resultado === "ignorado") resumo.ignorados += 1;
+            else resumo.processados += 1;
+            if (r.resultado === "criado" && r.lojaId) lojasComPedidoNovo.add(r.lojaId);
+            ackIds.push(evento.id); // só confirma leitura do que persistiu/ignorou
+          } catch (e) {
+            falhas += 1;
+            resumo.falhas += 1;
+            primeiroErro ??= e;
+            // Sem ack: o evento volta no próximo polling.
+          }
+        }
+      }
+    };
+    await Promise.all(
+      Array.from({ length: Math.min(4, fila.length) }, () => trabalhador()),
+    );
     if (ackIds.length) {
       try {
         await confirmarLeituraEventos(ackIds, token);
@@ -690,7 +859,7 @@ export function criarSincronizadorIfood(
         primeiroErro ??= e;
       }
     }
-    return { falhas, primeiroErro };
+    return { falhas, primeiroErro, lojasComPedidoNovo };
   }
 
   async function executarCiclo(
@@ -734,6 +903,7 @@ export function criarSincronizadorIfood(
           await db
             .registrarSincronizacaoIfood(pool, loja.id, {
               verificou: true,
+              pedidoRecebido: lote.lojasComPedidoNovo.has(loja.id),
               erro: lote.falhas ? undefined : null,
             })
             .catch(() => {});
@@ -755,6 +925,7 @@ export function criarSincronizadorIfood(
           const token = await obterToken();
           let falhasLote = 0;
           let primeiroErro: unknown = null;
+          const lojasComPedidoNovo = new Set<string>();
           for (let i = 0; i < centralizadas.length; i += 100) {
             const grupo = centralizadas.slice(i, i + 100);
             const eventos = await buscarEventos(
@@ -764,15 +935,19 @@ export function criarSincronizadorIfood(
             const lote = await processarLote(eventos, token, undefined, resumo);
             falhasLote += lote.falhas;
             primeiroErro ??= lote.primeiroErro;
+            for (const id of lote.lojasComPedidoNovo) lojasComPedidoNovo.add(id);
           }
-          for (const loja of centralizadas) {
-            await db
-              .registrarSincronizacaoIfood(pool, loja.id, {
-                verificou: true,
-                erro: falhasLote ? undefined : null,
-              })
-              .catch(() => {});
-          }
+          await Promise.all(
+            centralizadas.map((loja) =>
+              db
+                .registrarSincronizacaoIfood(pool, loja.id, {
+                  verificou: true,
+                  pedidoRecebido: lojasComPedidoNovo.has(loja.id),
+                  erro: falhasLote ? undefined : null,
+                })
+                .catch(() => {}),
+            ),
+          );
           if (falhasLote) registrarFalha("centralizado", agoraMs, primeiroErro);
           else tentativas.delete("centralizado");
         } catch (e) {
