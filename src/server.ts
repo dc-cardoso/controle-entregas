@@ -34,10 +34,16 @@ import {
   esquecerTokenLoja,
   guardarAccessTokenLoja,
   marcarProntoDaLoja,
+  motivosCancelamentoDaLoja,
+  solicitarCancelamentoDaLoja,
   tokenDaLoja,
 } from "./ifood/conexao.js";
 import { pedidoSimulado } from "./ifood/simulador.js";
-import { criarSincronizadorIfood, processarEventoIfood } from "./ifood/ingestao.js";
+import {
+  criarSincronizadorIfood,
+  processarEventoIfood,
+  type SincronizadorIfood,
+} from "./ifood/ingestao.js";
 import {
   mensagemSimplesErroIfood,
   registrarErroIfood,
@@ -266,9 +272,13 @@ function urlPublica(req: IncomingMessage): string {
 
 export interface OpcoesServidor {
   pool: db.PoolMinimo;
+  sincronizadorIfood?: SincronizadorIfood;
 }
 
-export function criarServidor({ pool }: OpcoesServidor) {
+export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
+  // Mesmo sincronizador do polling automático (botão "Atualizar pedidos"
+  // compartilha trava, intervalo oficial e backoff com o ciclo de 30s).
+  const sincronizador = sincronizadorIfood ?? criarSincronizadorIfood(pool);
   const limiteGeral = new Limitador(300, 60_000); // 300 req/min por IP
   const limiteLogin = new Limitador(20, 15 * 60_000);
   const limiteCadastro = new Limitador(5, 60 * 60_000);
@@ -276,6 +286,7 @@ export function criarServidor({ pool }: OpcoesServidor) {
   // limite por loja contra abuso/erro em loop.
   const limiteIfoodIniciar = new Limitador(10, 60 * 60_000);
   const limiteIfoodConcluir = new Limitador(20, 60 * 60_000);
+  const limiteAtualizarPedidos = new Limitador(12, 60_000); // por loja/min
 
   const servidor = createServer(async (req, res) => {
     const url = new URL(req.url ?? "/", "http://localhost");
@@ -1041,6 +1052,46 @@ export function criarServidor({ pool }: OpcoesServidor) {
           });
         }
       }
+      // Botão "Atualizar pedidos": verificação imediata no iFood, além do
+      // ciclo automático de 30s. Respeita intervalo oficial/backoff no
+      // sincronizador e não duplica (mesmo caminho idempotente).
+      if (metodo === "POST" && caminho === "/api/ifood/atualizar-pedidos") {
+        if (!ehLoja) return responder(res, 403, { erro: "Sem acesso" });
+        if (!limiteAtualizarPedidos.permitir(lojaId))
+          return responder(res, 429, {
+            erro: "Muitas atualizações seguidas. Aguarde alguns segundos — os pedidos também chegam sozinhos a cada ~30s.",
+          });
+        if (!ifoodLigado())
+          return responder(res, 400, {
+            erro: "Integração iFood desligada no servidor; não há pedidos para consultar.",
+          });
+        const resumo = await sincronizador.atualizarManual(lojaId);
+        const sincronizacao = await db.statusSincronizacaoIfood(pool, lojaId);
+        await db.auditar(pool, lojaId, usuario.id, "ifood.atualizar_pedidos_manual", {
+          pulado: resumo.pulado === true,
+          eventos: resumo.eventos,
+          processados: resumo.processados,
+          falhas: resumo.falhas,
+        });
+        const mensagem = resumo.pulado
+          ? resumo.aguardarMs
+            ? `Acabamos de consultar o iFood. Aguarde ${Math.ceil(resumo.aguardarMs / 1000)}s para consultar de novo (limite do iFood).`
+            : "Já existe uma consulta em andamento; a tela atualiza em instantes."
+          : resumo.falhas > 0 && resumo.lojasConsultadas === 0
+            ? "A consulta ao iFood está em espera após uma falha recente; nova tentativa automática em instantes. Veja Configurações → Diagnóstico."
+            : resumo.falhas > 0
+              ? "Consultei o iFood, mas parte da consulta falhou. Veja Configurações → Diagnóstico da integração."
+              : resumo.processados > 0
+                ? `Pedidos atualizados: ${resumo.processados} novidade(s) do iFood.`
+                : "Pedidos atualizados: nenhuma novidade no iFood agora.";
+        return responder(res, 200, {
+          ok: resumo.falhas === 0,
+          resumo,
+          sincronizacao,
+          atualizadoEm: agora(),
+          mensagem,
+        });
+      }
       // ---- autorização iFood distribuída (cada loja autoriza a sua) ----
       // Fluxo oficial: gerar userCode -> dono autoriza no Portal do
       // Parceiro e recebe um authorizationCode -> cola aqui -> servidor
@@ -1592,7 +1643,10 @@ export function criarServidor({ pool }: OpcoesServidor) {
       }
       if (metodo === "POST" && caminho === "/api/pedidos/simulado") {
         if (!ehLoja) return responder(res, 403, { erro: "Sem acesso" });
-        if (process.env.SEED_DEMO !== "1" && process.env.PERMITIR_SIMULADOR !== "1") {
+        // Simulador é só desenvolvimento/demonstração: em produção
+        // hospedada fica desligado mesmo se a variável estiver ligada
+        // (a aplicação já lê os pedidos reais do iFood).
+        if (PRODUCAO || (process.env.SEED_DEMO !== "1" && process.env.PERMITIR_SIMULADOR !== "1")) {
           return responder(res, 403, { erro: "Simulador desligado neste ambiente" });
         }
         const pedido = await naLoja((b) => pedidoParaLoja(dom.criarPedido(b, pedidoSimulado())));
@@ -1653,13 +1707,169 @@ export function criarServidor({ pool }: OpcoesServidor) {
             pedido: await naLoja((b) => pedidoParaLoja(dom.editarAntesDoDespacho(b, id, mudancas, usuario.nome))),
           });
         }
+        if (acao === "motivos-cancelamento" && ehLoja) {
+          const alvo = await naLoja(
+            (b) => b.pedidos.find((p) => p.id === id) ?? null,
+            false,
+          );
+          if (!alvo) return responder(res, 404, { erro: "Pedido não encontrado" });
+          if (!alvo.ifoodOrderId)
+            return responder(res, 200, { ifood: false, motivos: [] });
+          if (["entregue", "cancelado", "devolvido", "devolucao_pendente"].includes(alvo.status))
+            return responder(res, 409, {
+              erro: "Este pedido já foi encerrado e não pode mais ser cancelado.",
+            });
+          try {
+            const motivos = await motivosCancelamentoDaLoja(pool, lojaId, alvo.ifoodOrderId);
+            return responder(res, 200, {
+              ifood: true,
+              motivos,
+              mensagem: motivos.length
+                ? "Escolha o motivo do cancelamento. O iFood ainda precisa confirmar."
+                : "O iFood não oferece cancelamento para este pedido agora (pode ter passado do prazo ou já estar em andamento). Trate pelo Gestor se precisar.",
+            });
+          } catch (e) {
+            await registrarErroIfood(pool, e, {
+              lojaId, contexto: { pedidoCodigo: alvo.codigo },
+            });
+            return responder(res, 502, { erro: mensagemSimplesErroIfood(e) });
+          }
+        }
         if (acao === "cancelar" && ehLoja) {
+          const alvo = await naLoja(
+            (b) => b.pedidos.find((p) => p.id === id) ?? null,
+            false,
+          );
+          if (!alvo) return responder(res, 404, { erro: "Pedido não encontrado" });
+          if (!alvo.ifoodOrderId) {
+            // Pedido manual/local: cancela aqui mesmo, como antes.
+            const pedido = await naLoja(async (b, tx) => {
+              const p = dom.cancelarPedido(b, id, usuario.nome);
+              await db.auditar(tx, lojaId, usuario.id, "pedido.cancelado", { codigo: p.codigo, status: p.status });
+              return pedidoParaLoja(p);
+            });
+            return responder(res, 200, {
+              pedido,
+              cancelamento: { status: "confirmado", mensagem: "Pedido cancelado." },
+            });
+          }
+          // Pedido do iFood: cancelar SÓ pela API oficial, com motivo
+          // válido para este pedido. Antes o botão cancelava só local —
+          // o iFood nunca era avisado e o pedido continuava válido lá.
+          if (["entregue", "cancelado", "devolvido", "devolucao_pendente"].includes(alvo.status))
+            return responder(res, 409, {
+              erro: "Este pedido já foi encerrado e não pode mais ser cancelado.",
+            });
+          if (["solicitado", "aguardando_cliente"].includes(alvo.cancelamentoIfood?.status ?? ""))
+            return responder(res, 409, {
+              erro: "Já existe um cancelamento em andamento para este pedido no iFood. Aguarde o resultado — a tela atualiza sozinha.",
+            });
+          const codigoMotivo = textoValido(corpo.motivoCodigo, "motivo do cancelamento", {
+            max: 32,
+          });
+          let motivos;
+          try {
+            motivos = await motivosCancelamentoDaLoja(pool, lojaId, alvo.ifoodOrderId);
+          } catch (e) {
+            await registrarErroIfood(pool, e, {
+              lojaId, contexto: { pedidoCodigo: alvo.codigo },
+            });
+            return responder(res, 502, { erro: mensagemSimplesErroIfood(e) });
+          }
+          const motivo = motivos.find((m) => m.codigo === codigoMotivo);
+          if (!motivo) {
+            await registrarErroManualIfood(pool, {
+              lojaId, operacao: "solicitar_cancelamento",
+              endpoint: "/order/v1.0/orders/{id}/requestCancellation",
+              metodo: "POST", statusHttp: 400,
+              codigoErro: motivos.length ? "motivo_invalido" : "sem_motivos_disponiveis",
+              mensagemSimples: motivos.length
+                ? "Motivo de cancelamento não está entre os válidos para este pedido."
+                : "O iFood não oferece cancelamento para este pedido agora.",
+              contexto: { pedidoCodigo: alvo.codigo },
+            });
+            return responder(res, 409, {
+              erro: motivos.length
+                ? "Esse motivo não vale para este pedido agora. Abra o cancelamento de novo e escolha um dos motivos da lista."
+                : "O iFood não oferece cancelamento para este pedido agora (pode ter passado do prazo ou já estar em andamento). Trate pelo Gestor se precisar.",
+            });
+          }
+          let statusHttp: number;
+          try {
+            ({ statusHttp } = await solicitarCancelamentoDaLoja(
+              pool, lojaId, alvo.ifoodOrderId, motivo.codigo,
+            ));
+          } catch (e) {
+            await registrarErroIfood(pool, e, {
+              lojaId, contexto: { pedidoCodigo: alvo.codigo, motivoCodigo: motivo.codigo },
+            });
+            await db.auditar(pool, lojaId, usuario.id, "pedido.cancelamento_ifood_falha", {
+              codigo: alvo.codigo, motivoCodigo: motivo.codigo,
+            }).catch(() => {});
+            const recusado = e instanceof ErroIfood && e.status !== undefined && e.status < 500;
+            return responder(res, recusado ? 400 : 502, {
+              erro: mensagemSimplesErroIfood(e),
+            });
+          }
+          if (statusHttp === 204) {
+            // Documentado: nenhuma política de cancelamento para o pedido.
+            await registrarErroManualIfood(pool, {
+              lojaId, operacao: "solicitar_cancelamento",
+              endpoint: "/order/v1.0/orders/{id}/requestCancellation",
+              metodo: "POST", statusHttp: 204,
+              codigoErro: "sem_politica_cancelamento",
+              mensagemSimples: "O iFood respondeu que não há política de cancelamento para este pedido (204).",
+              contexto: { pedidoCodigo: alvo.codigo, motivoCodigo: motivo.codigo },
+            });
+            const pedido = await naLoja(async (b, tx) => {
+              const p = b.pedidos.find((x) => x.id === id)!;
+              p.cancelamentoIfood = {
+                status: "recusado",
+                codigoMotivo: motivo.codigo,
+                motivo: motivo.descricao,
+                solicitadoEm: agora(),
+                solicitadoPor: usuario.nome,
+                atualizadoEm: agora(),
+                mensagem: "O iFood não permite cancelar este pedido pela API agora. Trate pelo Gestor se precisar.",
+              };
+              await db.auditar(tx, lojaId, usuario.id, "pedido.cancelamento_ifood_recusado", {
+                codigo: p.codigo, motivoCodigo: motivo.codigo, statusHttp,
+              });
+              return pedidoParaLoja(p);
+            });
+            return responder(res, 409, {
+              erro: "O iFood não permite cancelar este pedido pela API agora. Trate pelo Gestor se precisar.",
+              pedido,
+            });
+          }
+          // 202 = solicitação aceita, ainda NÃO cancelado. O status local
+          // só muda quando o evento CANCELLED chegar (polling/webhook);
+          // se vier CANCELLATION_REQUEST_FAILED, a tela mostra a recusa.
           const pedido = await naLoja(async (b, tx) => {
-            const p = dom.cancelarPedido(b, id, usuario.nome);
-            await db.auditar(tx, lojaId, usuario.id, "pedido.cancelado", { codigo: p.codigo, status: p.status });
+            const p = b.pedidos.find((x) => x.id === id)!;
+            p.cancelamentoIfood = {
+              status: "solicitado",
+              codigoMotivo: motivo.codigo,
+              motivo: motivo.descricao,
+              solicitadoEm: agora(),
+              solicitadoPor: usuario.nome,
+              atualizadoEm: agora(),
+              mensagem:
+                "Cancelamento solicitado ao iFood. Aguardando a confirmação — o pedido só cancela quando o iFood confirmar.",
+            };
+            await db.auditar(tx, lojaId, usuario.id, "pedido.cancelamento_ifood_solicitado", {
+              codigo: p.codigo, motivoCodigo: motivo.codigo, status: p.status,
+            });
             return pedidoParaLoja(p);
           });
-          return responder(res, 200, { pedido });
+          return responder(res, 202, {
+            pedido,
+            cancelamento: {
+              status: "solicitado",
+              mensagem:
+                "Solicitação de cancelamento enviada ao iFood. Aguarde a confirmação — a tela atualiza sozinha quando o iFood responder.",
+            },
+          });
         }
         if (acao === "decidir-pagamento-cancelamento") {
           if (!ehAdmin)
@@ -1921,7 +2131,7 @@ async function principal(): Promise<void> {
   // API nunca impede a subida nem derruba o servidor (backoff interno).
   const sincronizadorIfood = criarSincronizadorIfood(pool);
   const pollingIfood = sincronizadorIfood.iniciar();
-  criarServidor({ pool }).listen(porta, () => {
+  criarServidor({ pool, sincronizadorIfood }).listen(porta, () => {
     console.log(`RotaCerta em http://localhost:${porta} (painel /painel, motoboy /motoboy, plataforma /plataforma)`);
     console.log(
       `Integração iFood: ${ifoodLigado() ? "LIGADA" : "desligada (modo manual/simulador)"}` +

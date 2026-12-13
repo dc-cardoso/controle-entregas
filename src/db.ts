@@ -358,6 +358,15 @@ CREATE INDEX IF NOT EXISTS idx_ifood_erros_loja
   ON ifood_erros_integracao(loja_id, atualizado_em);
 `,
   },
+  {
+    // Cancelamento iFood: estado da solicitação (solicitado/recusado/
+    // negociação com o cliente/confirmado) por pedido. O pedido só muda
+    // de status quando o evento CANCELLED chega.
+    versao: 7,
+    sql: `
+ALTER TABLE pedidos ADD COLUMN IF NOT EXISTS cancelamento_ifood JSONB;
+`,
+  },
 ];
 
 export async function migrar(pool: Consultavel): Promise<void> {
@@ -498,6 +507,7 @@ export async function carregarLoja(tx: Consultavel, lojaId: string): Promise<Ban
         ? decifrar(p.codigo_devolucao_cifrado)
         : undefined,
       pagamentoRotaCancelada: json(p.pagamento_rota_cancelada) as Banco["pedidos"][number]["pagamentoRotaCancelada"],
+      cancelamentoIfood: json(p.cancelamento_ifood) as Banco["pedidos"][number]["cancelamentoIfood"],
       localizacaoErrada: json(p.localizacao_errada) as Banco["pedidos"][number]["localizacaoErrada"],
     })),
     tabelas: tabelas.rows.map((t) => ({
@@ -587,9 +597,10 @@ export async function salvarLoja(tx: Consultavel, b: Banco): Promise<void> {
         bebida_sugerida, observacao_cliente, observacao_loja, observacao_loja_autor, observacao_loja_em,
         status, motoboy_id, ordem_entrega, valor_rota, tabela_versao, criado_em, despachado_em,
         entregue_em, codigo_cliente_cifrado, distancia_confirmacao_m, tentativas_codigo,
-        valor_recebido, codigo_devolucao_cifrado, pagamento_rota_cancelada, localizacao_errada)
+        valor_recebido, codigo_devolucao_cifrado, pagamento_rota_cancelada, localizacao_errada,
+        cancelamento_ifood)
        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,
-               $24,$25,$26,$27,$28,$29,$30,$31,$32,$33,$34,$35)`,
+               $24,$25,$26,$27,$28,$29,$30,$31,$32,$33,$34,$35,$36)`,
       [
         p.id, lojaId, p.codigo, cifrar(p.localizador), p.ifoodOrderId ?? null, p.cliente,
         p.itensResumo, p.endereco, p.bairro, p.lat, p.lng, p.pagamento, p.trocoPara ?? null,
@@ -602,6 +613,7 @@ export async function salvarLoja(tx: Consultavel, b: Banco): Promise<void> {
         p.codigoDevolucao ? cifrar(p.codigoDevolucao) : null,
         p.pagamentoRotaCancelada ? JSON.stringify(p.pagamentoRotaCancelada) : null,
         p.localizacaoErrada ? JSON.stringify(p.localizacaoErrada) : null,
+        p.cancelamentoIfood ? JSON.stringify(p.cancelamentoIfood) : null,
       ],
     );
   }

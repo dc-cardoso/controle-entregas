@@ -49,6 +49,8 @@ export type OperacaoIfood =
   | "ready_to_pickup"
   | "dispatch"
   | "verify_delivery_code"
+  | "motivos_cancelamento"
+  | "solicitar_cancelamento"
   | "webhook"
   | "processar_evento";
 
@@ -365,7 +367,18 @@ async function chamar(
   tokenDaLoja: string | undefined,
   headersExtras: Record<string, string> | undefined,
   operacao: OperacaoIfood,
-) {
+): Promise<unknown> {
+  return (await chamarComStatus(caminho, metodo, corpo, tokenDaLoja, headersExtras, operacao)).dados;
+}
+
+async function chamarComStatus(
+  caminho: string,
+  metodo: "GET" | "POST",
+  corpo: unknown,
+  tokenDaLoja: string | undefined,
+  headersExtras: Record<string, string> | undefined,
+  operacao: OperacaoIfood,
+): Promise<{ statusHttp: number; dados: unknown }> {
   const token = tokenDaLoja ?? (await obterToken());
   let resp: Response;
   try {
@@ -394,7 +407,10 @@ async function chamar(
       operacao, endpoint: caminho, metodo, ...detalhe,
     });
   }
-  return resp.status === 202 || resp.status === 204 ? null : resp.json();
+  return {
+    statusHttp: resp.status,
+    dados: resp.status === 202 || resp.status === 204 ? null : await resp.json().catch(() => null),
+  };
 }
 
 export interface EventoIfood {
@@ -511,6 +527,82 @@ export const despacharIfood = (orderId: string, tokenDaLoja?: string) =>
 // O código do cliente digitado no app do motoboy fica como prova interna.
 export const confirmarEntregaIfood = (orderId: string, localizador: string, tokenDaLoja?: string) =>
   chamar(`/order/v1.0/orders/${encodeURIComponent(orderId)}/verifyDeliveryCode`, "POST", { code: localizador }, tokenDaLoja, undefined, "verify_delivery_code");
+
+// ------------------------------------------------------- cancelamento
+// Fluxo oficial (Order cancellation): GET cancellationReasons devolve os
+// motivos VÁLIDOS PARA AQUELE pedido (nunca hardcodar a lista como fonte —
+// ela muda por momento do pedido); POST requestCancellation {reason}
+// responde 202 = solicitação aceita, NÃO cancelado. O resultado vem por
+// evento: CANCELLED (aceito) ou CANCELLATION_REQUEST_FAILED (recusado).
+// 204 no requestCancellation = nenhuma política de cancelamento encontrada
+// para o pedido. Fontes em docs/ifood-sandbox.md.
+export interface MotivoCancelamentoIfood {
+  codigo: string;
+  descricao: string;
+}
+
+// Tradução clara dos códigos oficiais conhecidos; a lista e os códigos vêm
+// sempre da API — isto só melhora o texto mostrado ao lojista.
+const DESCRICAO_MOTIVO_CANCELAMENTO: Record<string, string> = {
+  "501": "Problema no sistema",
+  "502": "Pedido em duplicidade",
+  "503": "Item indisponível",
+  "504": "Loja sem motoboy disponível",
+  "505": "Cardápio desatualizado",
+  "506": "Pedido fora da área de entrega",
+  "507": "Cliente fraudulento / trote",
+  "508": "Fora do horário de delivery",
+  "509": "Dificuldades internas da loja",
+  "511": "Área de risco",
+  "512": "Loja abrirá mais tarde",
+};
+
+export async function motivosCancelamentoIfood(
+  orderId: string,
+  tokenDaLoja?: string,
+): Promise<MotivoCancelamentoIfood[]> {
+  const dados = await chamar(
+    `/order/v1.0/orders/${encodeURIComponent(orderId)}/cancellationReasons`,
+    "GET", undefined, tokenDaLoja, undefined, "motivos_cancelamento",
+  );
+  const lista = Array.isArray(dados)
+    ? dados
+    : Array.isArray((dados as { reasons?: unknown })?.reasons)
+      ? (dados as { reasons: unknown[] }).reasons
+      : [];
+  const motivos: MotivoCancelamentoIfood[] = [];
+  for (const item of lista) {
+    if (!item || typeof item !== "object") continue;
+    const m = item as Record<string, unknown>;
+    const codigoBruto = m.code ?? m.cancelCodeId ?? m.cancellationCode;
+    const codigo = typeof codigoBruto === "string" || typeof codigoBruto === "number"
+      ? String(codigoBruto).trim() : "";
+    if (!codigo) continue;
+    const descricaoApi = [m.description, m.reason, m.name].find(
+      (v) => typeof v === "string" && v.trim(),
+    ) as string | undefined;
+    motivos.push({
+      codigo,
+      descricao: DESCRICAO_MOTIVO_CANCELAMENTO[codigo] ??
+        sanitizarTextoErroIfood(descricaoApi, 120) ??
+        `Motivo ${codigo}`,
+    });
+  }
+  return motivos;
+}
+
+export async function solicitarCancelamentoIfood(
+  orderId: string,
+  codigoMotivo: string,
+  tokenDaLoja?: string,
+): Promise<{ statusHttp: number }> {
+  const r = await chamarComStatus(
+    `/order/v1.0/orders/${encodeURIComponent(orderId)}/requestCancellation`,
+    "POST", { reason: codigoMotivo }, tokenDaLoja, undefined,
+    "solicitar_cancelamento",
+  );
+  return { statusHttp: r.statusHttp };
+}
 
 export interface LojaAutorizadaIfood {
   id: string;

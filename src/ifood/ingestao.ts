@@ -46,6 +46,9 @@ const CODIGOS_CURTOS: Record<string, string> = {
   CON: "CONCLUDED",
   CAN: "CANCELLED",
   CAR: "CANCELLATION_REQUESTED",
+  CARF: "CANCELLATION_REQUEST_FAILED",
+  HSD: "HANDSHAKE_DISPUTE",
+  HSS: "HANDSHAKE_SETTLEMENT",
   OPA: "ORDER_PATCHED",
   DAR: "DELIVERY_ADDRESS_CHANGE_REQUESTED",
 };
@@ -58,6 +61,10 @@ const CODIGOS_RELEVANTES = new Set([
   "SEPARATION_ENDED",
   "READY_TO_PICKUP",
   "CANCELLED",
+  "CANCELLATION_REQUESTED",
+  "CANCELLATION_REQUEST_FAILED",
+  "HANDSHAKE_DISPUTE",
+  "HANDSHAKE_SETTLEMENT",
   "ORDER_PATCHED",
   "DELIVERY_ADDRESS_CHANGE_REQUESTED",
 ]);
@@ -68,6 +75,11 @@ export interface EventoNormalizado {
   orderId: string;
   merchantId: string | null;
   createdAt: string | null;
+  // Só campos seguros de cancelamento/negociação (nunca a mensagem do
+  // cliente nem evidências do handshake).
+  motivoCancelamento?: string;
+  statusNegociacao?: string;
+  prazoRespostaEm?: string;
 }
 
 const texto = (v: unknown): string => (typeof v === "string" ? v.trim() : "");
@@ -90,12 +102,20 @@ export function normalizarEventoIfood(bruto: unknown): EventoNormalizado | null 
   if (!codigo) return null;
   const merchantId =
     texto(e.merchantId) || texto(metadata.merchantId) || texto(objeto(e.merchant).id) || null;
+  const disputa = objeto(metadata.dispute ?? e.dispute);
+  const acordo = objeto(metadata.settlement ?? e.settlement);
+  const prazoBruto = texto(disputa.expiresAt) || texto(metadata.expiresAt);
   return {
     id: texto(e.id) || `${codigo}:${orderId}`,
     codigo,
     orderId,
     merchantId,
     createdAt: texto(e.createdAt) || null,
+    motivoCancelamento:
+      texto(metadata.reason) || texto(e.reason) || texto(acordo.reason) || undefined,
+    statusNegociacao: texto(acordo.status) || texto(metadata.status) || undefined,
+    prazoRespostaEm: Number.isFinite(Date.parse(prazoBruto))
+      ? new Date(prazoBruto).toISOString() : undefined,
   };
 }
 
@@ -382,6 +402,7 @@ export async function processarEventoIfood(
         if (!detalhes) return { resultado: "ignorado" as const, lojaId: loja!.id };
         const { dados } = mapearDetalhesPedidoIfood(detalhes, evento, b.loja);
         const pedido = dom.criarPedido(b, dados);
+        aplicarStatusDoEvento(b, pedido, evento);
         await db.auditar(tx, loja!.id, null, "ifood.pedido_recebido", {
           origem: opcoes.origem,
           code: evento.codigo,
@@ -427,8 +448,10 @@ export async function processarEventoIfood(
         mudou = antes !== depois;
       }
       const statusAntes = existente.status;
-      aplicarStatusDoEvento(b, existente, evento.codigo);
+      const cancelamentoAntes = JSON.stringify(existente.cancelamentoIfood ?? null);
+      aplicarStatusDoEvento(b, existente, evento);
       if (existente.status !== statusAntes) mudou = true;
+      if (JSON.stringify(existente.cancelamentoIfood ?? null) !== cancelamentoAntes) mudou = true;
       if (mudou) {
         await db.auditar(tx, loja!.id, null, "ifood.pedido_atualizado", {
           origem: opcoes.origem,
@@ -465,7 +488,10 @@ export async function processarEventoIfood(
   }
 }
 
-function aplicarStatusDoEvento(b: Banco, pedido: Pedido, codigo: string): void {
+function aplicarStatusDoEvento(b: Banco, pedido: Pedido, evento: EventoNormalizado): void {
+  const codigo = evento.codigo;
+  const agoraIso = new Date().toISOString();
+  const final = ["entregue", "cancelado", "devolvido", "devolucao_pendente"].includes(pedido.status);
   switch (codigo) {
     case "CONFIRMED":
     case "PREPARATION_STARTED":
@@ -477,9 +503,79 @@ function aplicarStatusDoEvento(b: Banco, pedido: Pedido, codigo: string): void {
       if (pedido.status === "aguardando_confirmacao" || pedido.status === "confirmado")
         pedido.status = "pronto";
       break;
+    case "CANCELLATION_REQUESTED":
+      // Solicitação aceita para processamento — ainda NÃO é cancelamento.
+      if (!final && pedido.cancelamentoIfood?.status !== "confirmado") {
+        pedido.cancelamentoIfood = {
+          ...pedido.cancelamentoIfood,
+          status: "solicitado",
+          atualizadoEm: agoraIso,
+          mensagem:
+            "Cancelamento solicitado ao iFood. Aguardando a confirmação — o pedido só cancela quando o iFood confirmar.",
+        };
+      }
+      break;
+    case "CANCELLATION_REQUEST_FAILED":
+      if (!final) {
+        pedido.cancelamentoIfood = {
+          ...pedido.cancelamentoIfood,
+          status: "recusado",
+          atualizadoEm: agoraIso,
+          mensagem:
+            "O iFood recusou o cancelamento deste pedido." +
+            (evento.motivoCancelamento ? ` Motivo informado: ${evento.motivoCancelamento}.` : "") +
+            " O pedido continua válido; você pode tentar outro motivo ou tratar pelo Gestor.",
+        };
+      }
+      break;
+    case "HANDSHAKE_DISPUTE":
+      // Negociação iniciada pelo cliente: a loja responde no iFood/Gestor
+      // dentro do prazo; sem resposta vale a ação automática do iFood.
+      if (!final) {
+        pedido.cancelamentoIfood = {
+          ...pedido.cancelamentoIfood,
+          status: "aguardando_cliente",
+          atualizadoEm: agoraIso,
+          prazoRespostaEm: evento.prazoRespostaEm,
+          mensagem:
+            "O cliente abriu uma negociação de cancelamento no iFood. Responda pelo Gestor/Portal do Parceiro" +
+            (evento.prazoRespostaEm
+              ? ` até ${new Date(evento.prazoRespostaEm).toLocaleString("pt-BR")}.`
+              : " dentro do prazo mostrado no iFood."),
+        };
+      }
+      break;
+    case "HANDSHAKE_SETTLEMENT": {
+      const st = (evento.statusNegociacao ?? "").toUpperCase();
+      if (!final && (st === "REJECTED" || st === "EXPIRED")) {
+        pedido.cancelamentoIfood = {
+          ...pedido.cancelamentoIfood,
+          status: "recusado",
+          atualizadoEm: agoraIso,
+          mensagem:
+            st === "EXPIRED"
+              ? "A negociação de cancelamento expirou sem resposta e o pedido continua válido."
+              : "A negociação de cancelamento foi recusada e o pedido continua válido.",
+        };
+      } else if (!final && st) {
+        pedido.cancelamentoIfood = {
+          ...pedido.cancelamentoIfood,
+          status: "solicitado",
+          atualizadoEm: agoraIso,
+          mensagem:
+            "Negociação de cancelamento resolvida no iFood. Aguardando o evento de cancelamento para concluir.",
+        };
+      }
+      break;
+    }
     case "CANCELLED":
-      if (["entregue", "cancelado", "devolvido", "devolucao_pendente"].includes(pedido.status))
-        break;
+      pedido.cancelamentoIfood = {
+        ...pedido.cancelamentoIfood,
+        status: "confirmado",
+        atualizadoEm: agoraIso,
+        mensagem: "Cancelamento confirmado pelo iFood.",
+      };
+      if (final) break;
       if (pedido.status === "despachado") {
         // Regra existente: devolução pendente + decisão de pagamento da rota.
         dom.cancelarPedido(b, pedido.id, "iFood");
@@ -505,14 +601,24 @@ export interface ResumoCicloPolling {
 }
 
 export interface SincronizadorIfood {
-  executarCiclo(agoraMs?: number, opcoes?: { forcar?: boolean }): Promise<ResumoCicloPolling>;
+  executarCiclo(
+    agoraMs?: number,
+    opcoes?: { forcar?: boolean; lojaId?: string },
+  ): Promise<ResumoCicloPolling>;
+  // Botão "Atualizar pedidos": verificação imediata da loja, respeitando
+  // o intervalo oficial de 30s entre consultas e o backoff de falhas.
+  atualizarManual(lojaId: string, agoraMs?: number): Promise<ResumoCicloPolling & { aguardarMs?: number }>;
   iniciar(): boolean;
   parar(): void;
 }
 
 export function criarSincronizadorIfood(
   pool: db.PoolMinimo,
-  opcoes: { intervaloMs?: number; log?: (mensagem: string) => void } = {},
+  opcoes: {
+    intervaloMs?: number;
+    log?: (mensagem: string) => void;
+    agora?: () => number; // relógio injetável (testes do botão manual)
+  } = {},
 ): SincronizadorIfood {
   // Nunca mais rápido que o mínimo oficial, mesmo se configurarem menor.
   const intervaloMs = Math.max(INTERVALO_POLLING_MS, opcoes.intervaloMs ?? INTERVALO_POLLING_MS);
@@ -521,6 +627,7 @@ export function criarSincronizadorIfood(
   let timer: ReturnType<typeof setTimeout> | null = null;
   let rodando = false;
   let parado = false;
+  let ultimaConsultaEm = 0; // última consulta ao iFood (auto ou manual)
 
   const devido = (chave: string, agoraMs: number, forcar: boolean): boolean =>
     forcar || (tentativas.get(chave)?.proximaEm ?? 0) <= agoraMs;
@@ -587,8 +694,8 @@ export function criarSincronizadorIfood(
   }
 
   async function executarCiclo(
-    agoraMs = Date.now(),
-    { forcar = false }: { forcar?: boolean } = {},
+    agoraMs = opcoes.agora?.() ?? Date.now(),
+    { forcar = false, lojaId }: { forcar?: boolean; lojaId?: string } = {},
   ): Promise<ResumoCicloPolling> {
     const resumo: ResumoCicloPolling = {
       ligado: ifoodLigado(),
@@ -602,7 +709,8 @@ export function criarSincronizadorIfood(
     if (!resumo.ligado || rodando) return { ...resumo, pulado: true };
     rodando = true;
     try {
-      const lojas = await db.listarLojasPollingIfood(pool);
+      const todas = await db.listarLojasPollingIfood(pool);
+      const lojas = lojaId ? todas.filter((l) => l.id === lojaId) : todas;
       const distribuidas = lojas.filter((l) => l.distribuidoConectado);
       const centralizadas = lojas.filter((l) => !l.temConexaoDistribuida && l.merchantId);
 
@@ -694,6 +802,7 @@ export function criarSincronizadorIfood(
         }
       }
 
+      if (resumo.lojasConsultadas > 0) ultimaConsultaEm = agoraMs;
       if (resumo.eventos > 0 || resumo.falhas > 0) {
         log(
           `[iFood] polling: ${resumo.eventos} evento(s), ${resumo.processados} processado(s), ` +
@@ -716,8 +825,39 @@ export function criarSincronizadorIfood(
     timer.unref?.();
   }
 
+  async function atualizarManual(
+    lojaId: string,
+    agoraMs = opcoes.agora?.() ?? Date.now(),
+  ): Promise<ResumoCicloPolling & { aguardarMs?: number }> {
+    if (!ifoodLigado()) {
+      return {
+        ligado: false, lojasConsultadas: 0, eventos: 0, processados: 0,
+        ignorados: 0, falhas: 0, confirmadosLeitura: 0, pulado: true,
+      };
+    }
+    if (rodando) {
+      return {
+        ligado: true, lojasConsultadas: 0, eventos: 0, processados: 0,
+        ignorados: 0, falhas: 0, confirmadosLeitura: 0, pulado: true, aguardarMs: 0,
+      };
+    }
+    // Intervalo oficial: nunca consultar mais rápido que 30s, mesmo no
+    // botão manual — a última consulta (automática ou manual) conta.
+    const desdeUltima = agoraMs - ultimaConsultaEm;
+    if (ultimaConsultaEm && desdeUltima < intervaloMs) {
+      return {
+        ligado: true, lojasConsultadas: 0, eventos: 0, processados: 0,
+        ignorados: 0, falhas: 0, confirmadosLeitura: 0, pulado: true,
+        aguardarMs: intervaloMs - desdeUltima,
+      };
+    }
+    // Sem forcar: backoff de falha/429 da loja continua respeitado.
+    return executarCiclo(agoraMs, { lojaId });
+  }
+
   return {
     executarCiclo,
+    atualizarManual,
     iniciar() {
       if (!ifoodLigado() || timer) return false;
       parado = false;

@@ -122,7 +122,7 @@ test("multi-loja: loja B não vê nem força IDs da loja A", async () => {
   const pedidoA = estadoA.dados.pedidos[0];
   const motoboyA = estadoA.dados.motoboys[0];
   const forcar = await chamar(`/api/pedidos/${pedidoA.id}/cancelar`, { metodo: "POST", token: tokenB, corpo: {} });
-  assert.equal(forcar.status, 400); // não encontrado no estado da loja B
+  assert.equal(forcar.status, 404); // não encontrado no estado da loja B
   const forcarDiaria = await chamar(`/api/motoboys/${motoboyA.id}/diaria`, {
     metodo: "POST",
     token: tokenB,

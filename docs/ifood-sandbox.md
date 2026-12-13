@@ -81,6 +81,32 @@
      `RTP`: marca pronto. `CANCELLED`/`CAN`: cancela; se já despachado,
      vira devolução pendente com a decisão de pagamento da rota
      (integral/metade/nenhum) já existente.
+   - **Cancelamento de pedido do iFood** (botão Cancelar no card, inclusive
+     em Aguardando confirmação): o painel busca os motivos válidos daquele
+     pedido (`GET /order/v1.0/orders/{id}/cancellationReasons`), mostra em
+     linguagem clara e envia a escolha com o token certo da loja
+     (`POST .../requestCancellation` com `{reason: "<código>"}`). **202 =
+     solicitação aceita, não cancelado**: o card mostra "cancelamento
+     solicitado" e só o evento `CANCELLED` cancela de verdade (após o
+     despacho, devolução pendente + decisão de pagamento da rota, como
+     antes). `CANCELLATION_REQUEST_FAILED` marca recusado com o motivo e
+     permite tentar de novo; `HANDSHAKE_DISPUTE`/`HANDSHAKE_SETTLEMENT`
+     (negociação aberta pelo cliente) aparece como aguardando negociação,
+     com prazo — a resposta é dada no Gestor/Portal do Parceiro. Erro da
+     API (prazo excedido, já em andamento, sem política de cancelamento)
+     vira mensagem específica na tela e registro sanitizado no log de
+     diagnóstico, nunca erro genérico. Pedido manual/local continua
+     cancelando só no RotaCerta, como antes.
+   - **Botão "Atualizar pedidos"** (aba Pedidos): força uma verificação
+     imediata da loja no iFood, além do polling automático de 30s,
+     respeitando o intervalo oficial de 30s entre consultas e o backoff
+     de falhas/429 (clique dentro da janela só avisa quanto aguardar).
+     A tela mostra "Atualizando…/Atualizado às HH:MM" e o refresh
+     preserva seleção, rolagem, texto digitado e modal aberto.
+   - O **simulador de pedido de teste saiu da interface** e fica desligado
+     no hospedado (`PERMITIR_SIMULADOR=0` no `render.yaml`; em produção o
+     endpoint responde 403 mesmo se a variável for ligada). Só existe
+     para desenvolvimento local, sem botão no painel.
    - Loja desativada pela plataforma: evento só auditado e confirmado
      (ack), nenhum pedido criado. `merchantId` desconhecido: auditado e
      ignorado com segurança.

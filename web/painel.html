@@ -191,6 +191,16 @@
     color:var(--rota-escuro);white-space:nowrap}
   @media (prefers-color-scheme:dark){.status{color:#7fd8bb}}
   .status.aguardando_confirmacao{background:var(--sinal-fundo);color:var(--sinal-texto)}
+  .atualizacao-pedidos{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+  .atualizacao-pedidos .quando{color:var(--suave);font-size:13px;font-weight:650}
+  .aviso-cancelamento-ifood{border:1.5px dashed var(--sinal);background:var(--sinal-fundo);
+    color:var(--sinal-texto);border-radius:12px;padding:10px 12px;margin:10px 0;font-weight:700}
+  .aviso-cancelamento-ifood.recusado{border-color:var(--alerta);background:var(--alerta-fundo);color:var(--alerta)}
+  .motivos-cancelamento{display:grid;gap:8px;margin:12px 0;text-align:left}
+  .motivo-cancelamento{display:flex;align-items:center;gap:10px;border:1.5px solid var(--linha);
+    border-radius:12px;padding:11px 12px;cursor:pointer;background:var(--cartao)}
+  .motivo-cancelamento input{width:20px;height:20px;accent-color:var(--alerta);margin:0;flex:none}
+  .motivo-cancelamento:has(input:checked){border-color:var(--alerta);background:var(--alerta-fundo)}
   .status.pronto{background:var(--sinal-fundo);color:var(--sinal-texto)}
   .status.despachado{background:var(--maquininha-fundo);color:var(--maquininha)}
   .status.devolucao{background:var(--alerta);color:#fff}
@@ -519,7 +529,10 @@
     <h2>Fila de pedidos</h2>
     <p class="desc">Marque os pedidos prontos, escolha o motoboy e despache. A seleção fica guardada mesmo com a tela atualizando sozinha.</p>
     <div class="acoes-topo">
-      <button class="btn" onclick="pedidoSimulado()">+ Pedido de teste</button>
+      <span class="atualizacao-pedidos">
+        <button class="btn" id="btnAtualizarPedidos" onclick="atualizarPedidos()">Atualizar pedidos</button>
+        <span class="quando" id="atualizadoPedidosEm" role="status"></span>
+      </span>
       <button class="sec" onclick="document.getElementById('novoPedido').style.display='block'">+ Lançar manual</button>
     </div>
     <div id="novoPedido" style="display:none;margin-bottom:14px">
@@ -804,6 +817,16 @@
     <button class="primario" style="width:100%;padding:13px;font-size:16px;margin-top:12px" onclick="confirmarResetSenha()">Resetar senha</button>
     <p id="resetSenhaErro" style="color:var(--alerta);font-weight:600;min-height:1.2em"></p>
     <button class="sec" style="width:100%" onclick="fecharResetSenha()">Cancelar</button>
+  </div>
+</div>
+<div id="cancelarPedido" style="display:none;position:fixed;inset:0;background:rgba(14,27,24,.72);z-index:60;padding:20px;overflow:auto">
+  <div style="max-width:440px;margin:7vh auto;background:var(--cartao);padding:26px 24px;border-radius:20px;box-shadow:var(--sombra);border:1px solid var(--linha)">
+    <h2 style="margin:0 0 4px" id="cancelarPedidoTitulo">Cancelar pedido</h2>
+    <p class="muted" id="cancelarPedidoTexto">Escolha o motivo do cancelamento.</p>
+    <div class="motivos-cancelamento" id="motivosCancelamento" role="radiogroup" aria-label="Motivo do cancelamento"></div>
+    <p id="cancelarPedidoErro" style="color:var(--alerta);font-weight:650;min-height:1.2em" role="alert"></p>
+    <button class="perigo" id="btnConfirmarCancelamento" style="width:100%;padding:13px;font-size:16px" onclick="confirmarCancelamentoPedido()">Solicitar cancelamento</button>
+    <button class="sec" style="width:100%;margin-top:8px" onclick="fecharCancelamentoPedido()">Voltar</button>
   </div>
 </div>
 <div id="toast" role="status"></div>
@@ -1279,10 +1302,27 @@ function blocoDecisaoCancelamento(p){
     <button class="btn confirmar-decisao" onclick="decidirPagamentoCancelamento('${p.id}')">Confirmar decisão</button>
   </div>`;
 }
+function blocoCancelamentoIfood(p){
+  const c = p.cancelamentoIfood;
+  if(!c || c.status==='confirmado') return '';
+  const rotulo = {solicitado:'Cancelamento solicitado ao iFood — aguardando confirmação',
+    aguardando_cliente:'Negociação de cancelamento aberta pelo cliente no iFood',
+    recusado:'Cancelamento recusado pelo iFood'}[c.status] || 'Cancelamento no iFood';
+  return `<div class="aviso-cancelamento-ifood ${c.status==='recusado'?'recusado':''}" role="alert">
+    ${ICO.alerta} <b>${rotulo}.</b> ${esc(c.mensagem||'')}
+    ${c.motivo?`<br><span>Motivo: ${esc(c.motivo)}</span>`:''}
+  </div>`;
+}
+function botaoCancelarPedido(p, rotulo){
+  if(['solicitado','aguardando_cliente'].includes(p.cancelamentoIfood?.status))
+    return `<button class="perigo mini" disabled title="Cancelamento já em andamento no iFood">Cancelamento em andamento</button>`;
+  return `<button class="perigo mini" onclick="abrirCancelamentoPedido('${p.id}')">${rotulo}</button>`;
+}
 function render(){
   if(!estado) return;
   const campos = capturarCampos();
   const foco = capturarFoco();
+  const rolagem = window.scrollY || 0;
   // Seleção só sai se o pedido deixar a fila (despachado/cancelado por outro caminho).
   const naFila = new Set(estado.pedidos.filter(p=>['confirmado','pronto'].includes(p.status)).map(p=>p.id));
   [...selecionados].forEach(id=>{ if(!naFila.has(id)) selecionados.delete(id); });
@@ -1346,6 +1386,7 @@ function render(){
           : `<button class="btn" onclick="acaoPedido('${p.id}','gerar-codigo-devolucao')">Gerar código de devolução</button>`}</div>`:''}
       ${p.status==='devolvido'?`
         <div class="rodape"><span class="aviso-cancelado">${ICO.alerta} Cancelado e já devolvido na loja.</span></div>`:''}
+      ${blocoCancelamentoIfood(p)}
       ${blocoDecisaoCancelamento(p)}
       ${p.localizacaoErrada?.status==='pendente'?`
         <div class="obs"><b>Localização errada relatada pelo motoboy.</b> Aprovar a correção pode gerar ajuste no faturamento.</div>
@@ -1360,7 +1401,7 @@ function render(){
           <label class="check-bebida"><input type="checkbox" id="beb-${p.id}" ${p.temBebida?'checked':''}> bebida</label>
           <button class="sec mini" onclick="editarPedido('${p.id}')">Salvar</button>
           ${p.status==='confirmado'?`<button class="btn mini" onclick="acaoPedido('${p.id}','pronto')">Marcar pronto</button>`:''}
-          ${p.status!=='aguardando_confirmacao'?`<button class="perigo mini" onclick="if(confirm('Cancelar pedido ${esc(p.codigo)}?'))acaoPedido('${p.id}','cancelar')">Cancelar</button>`:''}
+          ${botaoCancelarPedido(p,'Cancelar')}
         </div>`
       : `<div class="obs"><b>Obs. da loja:</b> ${esc(p.observacaoLoja||'—')} <span class="muted">(travada após o despacho)</span></div>
         ${p.status==='despachado'?`<div class="rodape"><button class="perigo mini" onclick="if(confirm('Cancelar pedido ${esc(p.codigo)} já despachado? O motoboy será avisado para devolver e você decide depois o pagamento da rota (integral, metade ou nenhum).'))acaoPedido('${p.id}','cancelar')">Cancelar e pedir devolução</button></div>`:''}`}
@@ -1459,6 +1500,10 @@ function render(){
   atualizarContagemSelecao();
   restaurarCampos(campos);
   restaurarFoco(foco);
+  // Refresh (automático ou manual) não joga a tela para o topo nem fecha
+  // modal: modais vivem fora das listas reconstruídas e a rolagem volta.
+  if(Math.abs((window.scrollY || 0) - rolagem) > 2)
+    window.scrollTo({top:rolagem});
 }
 
 /* ===== Mapa de raios/regiões em SVG próprio (sem CDN, funciona offline) ===== */
@@ -1937,7 +1982,104 @@ async function copiarWebhook(){
 }
 async function recarregar(){ estado = await api('/api/estado'); render(); }
 async function alternarLoja(){ await api('/api/loja/aberta','POST',{aberta:!estado.loja.aberta}); recarregar(); }
-async function pedidoSimulado(){ await api('/api/pedidos/simulado','POST',{}); recarregar(); toast('Pedido de teste lançado na fila.'); }
+let atualizandoPedidos = false;
+async function atualizarPedidos(){
+  if(atualizandoPedidos) return;
+  atualizandoPedidos = true;
+  const btn = $('btnAtualizarPedidos'), quando = $('atualizadoPedidosEm');
+  if(btn){ btn.disabled = true; btn.textContent = 'Atualizando…'; }
+  if(quando) quando.textContent = 'Consultando o iFood…';
+  try{
+    const d = await api('/api/ifood/atualizar-pedidos','POST',{});
+    await recarregar();
+    const hora = new Date(d.atualizadoEm || Date.now())
+      .toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'});
+    if(quando) quando.textContent = 'Atualizado às ' + hora;
+    toast(d.mensagem || 'Pedidos atualizados.', d.ok === false);
+  }catch(e){
+    if(quando) quando.textContent = 'Não foi possível atualizar agora';
+    toast(e.message, true);
+  }finally{
+    atualizandoPedidos = false;
+    if(btn){ btn.disabled = false; btn.textContent = 'Atualizar pedidos'; }
+  }
+}
+let cancelamentoPedidoId = null;
+function fecharCancelamentoPedido(){
+  $('cancelarPedido').style.display = 'none';
+  $('motivosCancelamento').innerHTML = '';
+  $('cancelarPedidoErro').textContent = '';
+  cancelamentoPedidoId = null;
+}
+async function abrirCancelamentoPedido(id){
+  const p = (estado?.pedidos || []).find(x=>x.id===id);
+  if(!p) return;
+  cancelamentoPedidoId = id;
+  $('cancelarPedidoTitulo').textContent = 'Cancelar pedido #' + p.codigo;
+  $('cancelarPedidoErro').textContent = '';
+  const btn = $('btnConfirmarCancelamento');
+  btn.disabled = false;
+  if(!p.ifoodOrderId){
+    $('cancelarPedidoTexto').textContent = p.status==='despachado'
+      ? 'Pedido manual já despachado: o motoboy será avisado para devolver e você decide depois o pagamento da rota (integral, metade ou nenhum).'
+      : 'Este é um pedido manual/local. Confirmar cancela aqui no RotaCerta.';
+    $('motivosCancelamento').innerHTML = '';
+    btn.textContent = 'Confirmar cancelamento';
+    $('cancelarPedido').style.display = 'block';
+    return;
+  }
+  $('cancelarPedidoTexto').textContent = 'Buscando os motivos válidos no iFood…';
+  $('motivosCancelamento').innerHTML = '';
+  btn.disabled = true; btn.textContent = 'Carregando motivos…';
+  $('cancelarPedido').style.display = 'block';
+  try{
+    const d = await api(`/api/pedidos/${id}/motivos-cancelamento`,'POST',{});
+    if(cancelamentoPedidoId !== id) return; // modal fechado/trocado
+    const motivos = d.motivos || [];
+    $('cancelarPedidoTexto').textContent = motivos.length
+      ? (p.status==='despachado'
+        ? 'Pedido já despachado: escolha o motivo. O cancelamento só vale quando o iFood confirmar; aí o motoboy devolve e você decide o pagamento da rota.'
+        : 'Escolha o motivo. O cancelamento só vale quando o iFood confirmar — a tela mostra o resultado.')
+      : (d.mensagem || 'O iFood não oferece cancelamento para este pedido agora.');
+    $('motivosCancelamento').innerHTML = motivos.map((m,i)=>`
+      <label class="motivo-cancelamento">
+        <input type="radio" name="motivo-cancelamento" value="${esc(m.codigo)}" ${i===0?'checked':''}>
+        <span>${esc(m.descricao)}</span>
+      </label>`).join('');
+    btn.disabled = motivos.length===0;
+    btn.textContent = 'Solicitar cancelamento ao iFood';
+  }catch(e){
+    if(cancelamentoPedidoId !== id) return;
+    $('cancelarPedidoTexto').textContent = 'Não foi possível buscar os motivos de cancelamento.';
+    $('cancelarPedidoErro').textContent = e.message;
+    btn.disabled = true; btn.textContent = 'Solicitar cancelamento ao iFood';
+  }
+}
+async function confirmarCancelamentoPedido(){
+  const id = cancelamentoPedidoId;
+  if(!id) return;
+  const p = (estado?.pedidos || []).find(x=>x.id===id);
+  const marcada = document.querySelector('input[name="motivo-cancelamento"]:checked');
+  if(p?.ifoodOrderId && !marcada){
+    $('cancelarPedidoErro').textContent = 'Escolha um motivo para continuar.';
+    return;
+  }
+  const btn = $('btnConfirmarCancelamento');
+  btn.disabled = true; btn.textContent = 'Enviando…';
+  $('cancelarPedidoErro').textContent = '';
+  try{
+    const d = await api(`/api/pedidos/${id}/cancelar`,'POST',
+      p?.ifoodOrderId ? {motivoCodigo:marcada.value} : {});
+    fecharCancelamentoPedido();
+    await recarregar();
+    toast(d.cancelamento?.mensagem || 'Cancelamento registrado.');
+  }catch(e){
+    $('cancelarPedidoErro').textContent = e.message;
+    btn.disabled = false;
+    btn.textContent = p?.ifoodOrderId ? 'Solicitar cancelamento ao iFood' : 'Confirmar cancelamento';
+    recarregar().catch(()=>{});
+  }
+}
 async function lancarManual(){
   try{
     await api('/api/pedidos','POST',{codigo:$('npCodigo').value,cliente:$('npCliente').value,itensResumo:$('npItens').value,

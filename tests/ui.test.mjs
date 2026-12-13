@@ -64,6 +64,20 @@ function abrirPainel(html, chamadas) {
           }
         }
         if (caminho === "/api/despachar") corpo = { ifoodAvisado: false };
+        if (caminho === "/api/ifood/atualizar-pedidos")
+          corpo = { ok: true, atualizadoEm: "2026-12-12T21:38:00.000Z",
+            mensagem: "Pedidos atualizados: 1 evento(s) verificado(s) no iFood." };
+        if (/\/api\/pedidos\/[^/]+\/motivos-cancelamento$/.test(caminho))
+          corpo = { ifood: true, motivos: [
+            { codigo: "503", descricao: "Item indisponível" },
+            { codigo: "504", descricao: "Loja sem motoboy disponível" } ] };
+        if (/\/api\/pedidos\/[^/]+\/cancelar$/.test(caminho)) {
+          if (window.__erroCancelar)
+            return { ok: false, status: 400, headers: { get: () => null },
+              json: async () => ({ erro: "Este pedido passou do prazo permitido para cancelamento no iFood." }) };
+          corpo = { cancelamento: { status: "solicitado",
+            mensagem: "Cancelamento solicitado ao iFood. Aguardando a confirmação — a tela atualiza sozinha." } };
+        }
         if (caminho === "/api/loja/configuracoes") {
           const c = opts.body ? JSON.parse(opts.body) : {};
           corpo = { loja: { ...estadoFake().loja, nome: c.nome, ifoodMerchantId: c.ifoodMerchantId } };
@@ -960,6 +974,74 @@ ok(mainTs.includes("env(safe-area-inset-top"), "barra de troca de papel respeita
        && html.includes("trocarSenhaObrigatoria") && html.includes("/api/minha-senha"),
        rotulo + " motoboy: troca obrigatória no primeiro login presente");
   }
+}
+
+
+// Cancelamento iFood com motivo + botão Atualizar pedidos + sem pedido de teste
+for (const [rotulo, caminho] of [
+  ["web", join(raiz, "web", "painel.html")],
+  ["apk", join(apkWww, "painel.html")],
+]) {
+  const html = readFileSync(caminho, "utf8");
+  ok(!html.includes("Pedido de teste") && !html.includes("pedidoSimulado"),
+     rotulo + ": sem botão/função de pedido de teste");
+  ok(html.includes('id="btnAtualizarPedidos"') && html.includes("Atualizar pedidos")
+     && html.includes("/api/ifood/atualizar-pedidos"),
+     rotulo + ": botão Atualizar pedidos presente");
+  const chamadas = [];
+  const w = abrirPainel(html, chamadas);
+  const d = w.document;
+  await new Promise(r => setTimeout(r, 80));
+  const est = estadoFake();
+  est.pedidos[0].ifoodOrderId = "order-ui-1";
+  est.pedidos[0].cancelamentoIfood = { status: "recusado", motivo: "Item indisponível",
+    mensagem: "O iFood recusou o cancelamento. O pedido continua válido." };
+  w.__estadoPosDespacho = est;
+  await w.eval("recarregar()");
+  ok(d.getElementById("pedidos").textContent.includes("Cancelamento recusado pelo iFood"),
+     rotulo + ": banner de cancelamento recusado no card");
+  // Seleção + texto digitado + rolagem sobrevivem ao refresh manual
+  const caixa = d.querySelector('.selPedido[value="p2"]');
+  caixa.checked = true; caixa.dispatchEvent(new w.Event("change"));
+  d.getElementById("obs-p2").value = "sem cebola";
+  let rolouPara = null;
+  Object.defineProperty(w, "scrollY", { value: 420, configurable: true });
+  w.scrollTo = (op) => { rolouPara = op?.top; };
+  // Modal de cancelamento: motivos oficiais, escolha preservada no refresh
+  await w.eval("abrirCancelamentoPedido('p1')");
+  ok(d.getElementById("cancelarPedido").style.display === "block"
+     && d.getElementById("motivosCancelamento").textContent.includes("Item indisponível")
+     && d.getElementById("motivosCancelamento").textContent.includes("sem motoboy"),
+     rotulo + ": modal lista motivos oficiais em linguagem clara");
+  d.querySelector('input[name="motivo-cancelamento"][value="504"]').checked = true;
+  await w.eval("atualizarPedidos()");
+  ok(chamadas.some(c => c.caminho === "/api/ifood/atualizar-pedidos")
+     && /Atualizado às \d{2}:\d{2}/.test(d.getElementById("atualizadoPedidosEm").textContent)
+     && d.getElementById("btnAtualizarPedidos").textContent === "Atualizar pedidos",
+     rotulo + ": atualizar chama o servidor e mostra atualizado às HH:MM");
+  ok(d.querySelector('.selPedido[value="p2"]').checked,
+     rotulo + ": refresh preserva seleção");
+  ok(d.getElementById("obs-p2").value === "sem cebola",
+     rotulo + ": refresh preserva texto digitado");
+  ok(html.includes("window.scrollTo({top:rolagem})")
+     && (rolouPara === 420 || w.scrollY === 420),
+     rotulo + ": refresh preserva rolagem");
+  ok(d.getElementById("cancelarPedido").style.display === "block"
+     && d.querySelector('input[name="motivo-cancelamento"][value="504"]').checked,
+     rotulo + ": refresh preserva modal aberto e motivo escolhido");
+  await w.eval("confirmarCancelamentoPedido()");
+  const envio = chamadas.find(c => /\/cancelar$/.test(c.caminho));
+  ok(envio && envio.corpo.motivoCodigo === "504"
+     && d.getElementById("cancelarPedido").style.display === "none",
+     rotulo + ": confirmar envia o código do motivo e fecha o modal");
+  // Erro do iFood aparece específico dentro do modal, nunca genérico
+  w.__erroCancelar = true;
+  await w.eval("abrirCancelamentoPedido('p1')");
+  await w.eval("confirmarCancelamentoPedido()");
+  ok(d.getElementById("cancelarPedidoErro").textContent.includes("passou do prazo")
+     && d.getElementById("cancelarPedido").style.display === "block",
+     rotulo + ": erro específico do iFood dentro do modal");
+  w.close();
 }
 
 // Estrutura HTML íntegra: um único <style> e </head> antes do <body> (regressão /plataforma)

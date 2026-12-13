@@ -47,7 +47,8 @@ services:
         sync: false
       - key: IFOOD_WEBHOOK_SECRET
         sync: false
-      # Ambiente de teste: simulador ligado; seed demo DESLIGADO em produção
-      # (a primeira loja nasce pelo cadastro na tela do painel).
+      # Simulador de pedidos: só desenvolvimento local. Em produção
+      # hospedada fica desligado (a aplicação lê os pedidos do iFood) e o
+      # servidor também bloqueia o endpoint com NODE_ENV=production.
       - key: PERMITIR_SIMULADOR
-        value: "1"
+        value: "0"

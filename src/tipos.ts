@@ -69,6 +69,22 @@ export interface PagamentoRotaCancelada {
   lancamentoId?: string; // lançamento taxa_cancelada gerado pela decisão
 }
 
+// Solicitação de cancelamento de um pedido do iFood. O 202 do
+// /requestCancellation só aceita o pedido de cancelamento: o pedido só
+// cancela de verdade quando chega o evento CANCELLED. CARF recusa;
+// HANDSHAKE_DISPUTE é negociação iniciada pelo cliente (responder no
+// iFood/Gestor). Guardamos o estado para a tela nunca fingir que cancelou.
+export interface CancelamentoIfood {
+  status: "solicitado" | "aguardando_cliente" | "recusado" | "confirmado";
+  codigoMotivo?: string;
+  motivo?: string;
+  solicitadoEm?: string;
+  solicitadoPor?: string;
+  atualizadoEm: string;
+  mensagem?: string;
+  prazoRespostaEm?: string; // handshake: responder antes deste prazo
+}
+
 export interface Pedido {
   id: string;
   codigo: string; // código em destaque da comanda/nota (ex.: "1234")
@@ -103,6 +119,7 @@ export interface Pedido {
   valorRecebido?: number; // dinheiro/cartão recebido na entrega (caixa da rota)
   codigoDevolucao?: string; // gerado pela loja, só a loja vê
   pagamentoRotaCancelada?: PagamentoRotaCancelada; // só em cancelamento após despacho
+  cancelamentoIfood?: CancelamentoIfood; // solicitação/negociação no iFood
   localizacaoErrada?: {
     latCorreta: number;
     lngCorreta: number;

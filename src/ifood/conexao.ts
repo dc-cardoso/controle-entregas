@@ -15,7 +15,9 @@ import {
   detalhesPedido,
   ifoodLigado,
   marcarProntoIfood,
+  motivosCancelamentoIfood,
   obterToken,
+  solicitarCancelamentoIfood,
   renovarTokenLojaIfood,
   type EventoIfood,
 } from "./cliente.js";
@@ -157,3 +159,16 @@ export const confirmarEntregaDaLoja = async (
   orderId: string,
   localizador: string,
 ) => confirmarEntregaIfood(orderId, localizador, await tokenParaLoja(pool, lojaId));
+
+export const motivosCancelamentoDaLoja = async (
+  pool: db.PoolMinimo,
+  lojaId: string,
+  orderId: string,
+) => motivosCancelamentoIfood(orderId, await tokenParaLoja(pool, lojaId));
+
+export const solicitarCancelamentoDaLoja = async (
+  pool: db.PoolMinimo,
+  lojaId: string,
+  orderId: string,
+  codigoMotivo: string,
+) => solicitarCancelamentoIfood(orderId, codigoMotivo, await tokenParaLoja(pool, lojaId));

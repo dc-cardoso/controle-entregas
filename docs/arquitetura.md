@@ -68,11 +68,13 @@ bloqueia o uso até a troca (`trocarSenhaObrigatoria`).
 | `POST /api/motoboys` | admin | cadastrar motoboy (+ login dele) |
 | `POST /api/motoboys/:id/ativo` | loja | escala do dia (lança a diária 1x/dia) |
 | `POST /api/pedidos` | loja | lançamento manual de pedido confirmado |
-| `POST /api/pedidos/simulado` | loja | gera pedido fictício do simulador |
+| `POST /api/pedidos/simulado` | loja | simulador só p/ desenvolvimento local (403 em produção; sem botão no painel) |
+| `POST /api/ifood/atualizar-pedidos` | loja | botão Atualizar pedidos: polling imediato da loja (respeita 30s/backoff) |
 | `POST /api/despachar` | loja | despacha pedidos selecionados para um motoboy |
 | `POST /api/pedidos/:id/pronto` | loja | marca pronto |
 | `POST /api/pedidos/:id/editar` | loja | observação/bebida (só antes do despacho) |
-| `POST /api/pedidos/:id/cancelar` | loja | cancela (depois do despacho vira devolução) |
+| `POST /api/pedidos/:id/motivos-cancelamento` | loja | motivos oficiais válidos do pedido no iFood |
+| `POST /api/pedidos/:id/cancelar` | loja | manual: cancela local; iFood: solicita com motivo (202=solicitado, só CANCELLED cancela; depois do despacho vira devolução) |
 | `POST /api/pedidos/:id/gerar-codigo-devolucao` | loja | gera código de devolução (só a loja vê) |
 | `POST /api/pedidos/:id/decidir-pagamento-cancelamento` | administrador | decide integral/parcial/nenhum da rota cancelada; só então entra no extrato |
 | `POST /api/pedidos/:id/aprovar-localizacao` | loja | aprova/recusa localização corrigida (+ ajuste) |
