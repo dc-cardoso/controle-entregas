@@ -63,7 +63,7 @@ function abrirPainel(html, chamadas) {
             corpo.integracaoIfood.merchantId = window.__estadoMerchant;
           }
         }
-        if (caminho === "/api/despachar") corpo = { ifoodAvisado: false };
+        if (caminho === "/api/despachar") corpo = { ifoodAviso: "pendente", pedidos: [] };
         if (caminho === "/api/ifood/atualizar-pedidos")
           corpo = { ok: true, atualizadoEm: "2026-12-12T21:38:00.000Z",
             mensagem: "Pedidos atualizados: 1 evento(s) verificado(s) no iFood." };
@@ -465,12 +465,54 @@ for (const [rotulo, caminho] of [
   ok(postDiaria && postDiaria.corpo.diaria === 95.5, "salvar diária envia o valor novo para a API");
 
   // Abas: uma por vez, estado preservado ao alternar
+  if (rotulo === "web") {
+    // Leaflet simulado p/ o mapa de raios: registra círculos/centro
+    w.eval(`
+      window.__circulosRaios = []; window.__mapaRaiosMock = null;
+      const camadaFake = () => ({ addTo(){ return this; }, clearLayers(){ window.__circulosRaios = []; } });
+      const formaFake = (centro, opts) => { const f = { centro, opts, tooltip: null,
+        bindTooltip(t){ this.tooltip = t; return this; },
+        on(){ return this; }, addTo(){ window.__circulosRaios.push(this); return this; },
+        getBounds(){ return { pad(){ return this; } }; } }; return f; };
+      L = {
+        map(el){ const m = { el, centro: null, zoom: 0, bounds: null,
+          setView(c,z){ this.centro = {lat:c[0],lng:c[1]}; this.zoom = z; return this; },
+          fitBounds(b){ this.bounds = b; return this; },
+          getCenter(){ return this.centro; }, getZoom(){ return this.zoom; },
+          panTo(c){ this.centro = {lat:c.lat,lng:c.lng}; },
+          on(){ return this; }, invalidateSize(){} };
+          window.__mapaRaiosMock = m; return m; },
+        tileLayer(){ return { addTo(){ return this; } }; },
+        layerGroup: camadaFake,
+        circle: formaFake, circleMarker: formaFake,
+        marker(c, opts){ const mk = formaFake(c, opts);
+          mk.latlng = Array.isArray(c) ? {lat:c[0],lng:c[1]} : c;
+          mk.getLatLng = () => mk.latlng;
+          mk.setLatLng = (c2) => { mk.latlng = Array.isArray(c2) ? {lat:c2[0],lng:c2[1]} : c2; return mk; };
+          return mk; },
+        divIcon(o){ return o; },
+      };`);
+  }
   w.eval("trocarAba('mapa')");
+  await new Promise(r => setTimeout(r, 60));
   ok(d.querySelector('[data-aba="mapa"]').classList.contains("ativa") &&
      !d.querySelector('[data-aba="pedidos"]').classList.contains("ativa"), "aba Mapa e valores ativa, Pedidos oculta");
-  ok(d.querySelectorAll("#mapaSvg svg .anel").length === 2, "mapa SVG desenha os 2 anéis de raio");
-  ok(d.querySelectorAll("#mapaSvg svg .regiao-circulo").length === 1, "mapa SVG desenha a região nomeada");
-  ok(d.querySelector("#mapaSvg").textContent.includes("Águas Claras"), "região com nome e valor visíveis no mapa");
+  if (rotulo === "web") {
+    const circulos = w.eval("window.__circulosRaios");
+    ok(!!d.getElementById("mapaRaios") && circulos.filter(c => c.opts && c.opts.radius === 3000).length === 1 &&
+       circulos.filter(c => c.opts && c.opts.radius === 6000).length === 1,
+       "mapa de verdade desenha os círculos de raio (3 km e 6 km) em metros");
+    ok(circulos.some(c => Array.isArray(c.centro) && c.centro[0] === -15.8267 && c.centro[1] === -48.1139),
+       "raios partem da localização salva da loja");
+    ok(circulos.some(c => String(c.tooltip || "").includes("Águas Claras")),
+       "região nomeada com valor no mapa");
+    ok(html.includes("Configurações → Localização da loja"),
+       "sem localização salva, orienta configurar nas Configurações");
+  } else {
+    ok(d.querySelectorAll("#mapaSvg svg .anel").length === 2, "APK: mapa offline desenha os 2 anéis de raio");
+    ok(d.querySelectorAll("#mapaSvg svg .regiao-circulo").length === 1, "APK: mapa offline desenha a região nomeada");
+    ok(d.querySelector("#mapaSvg").textContent.includes("Águas Claras"), "APK: região com nome e valor visíveis no mapa");
+  }
   ok(d.querySelector('#editorTabela input[type="range"]').disabled, "loja aberta: editor de valores travado");
   ok(d.getElementById("faixaRaioNum-0").disabled && d.getElementById("regiaoRaioNum-0").disabled,
      "loja aberta: raios digitáveis também travados");
@@ -488,7 +530,12 @@ for (const [rotulo, caminho] of [
     return el;
   };
   const campoRaio = digitar("faixaRaioNum-0", "4.5");
-  ok(d.querySelector("#mapaSvg").textContent.includes("até 4.5 km"), "anel atualiza ao DIGITAR o raio");
+  if (rotulo === "web") {
+    ok(w.eval("window.__circulosRaios").some(c => c.opts && c.opts.radius === 4500),
+       "círculo atualiza ao DIGITAR o raio (4,5 km)");
+  } else {
+    ok(d.querySelector("#mapaSvg").textContent.includes("até 4.5 km"), "anel atualiza ao DIGITAR o raio");
+  }
   ok(d.getElementById("faixaRaioRange-0").value === "4.5", "slider sincroniza com o raio digitado");
   w.eval("render();");
   ok(d.activeElement.id === "faixaRaioNum-0" && d.activeElement.value === "4.5",
@@ -526,6 +573,9 @@ for (const [rotulo, caminho] of [
      "despacho sai com os 3 pedidos para o motoboy escolhido");
   ok(w.eval("selecionados.size") === 0 && w.eval("motoboyDespachoSel") === "",
      "seleção e motoboy limpos após despachar");
+  ok(d.getElementById("btnDespachar") && !d.getElementById("btnDespachar").disabled &&
+     d.getElementById("avisoDespacho").textContent.includes("avisando o iFood"),
+     "despacho rápido: botão liberado e aviso de iFood em segundo plano");
 
   // Rota cancelada: pagamento pendente de decisão da loja (não entra sozinho)
   const posCancel = estadoFake();
@@ -570,6 +620,9 @@ for (const caminho of [join(raiz, "web", "motoboy.html"), join(apkWww, "motoboy.
   ok(html.includes('id="manterConectado" checked') && html.includes("30 dias sem usar"),
      "motoboy: manter conectado marcado por padrão");
   ok(html.includes("Sair de todos os aparelhos"), "motoboy: botão sair de todos os aparelhos");
+  ok(html.includes("dados.pedidos = dados.pedidos.filter(p=>p.id!==id)") &&
+     html.includes("d.mensagem"),
+     "motoboy: entrega confirmada/já concluída sai da tela na mesma resposta");
   const navegacoes = []; // cada location.href = 1 tentativa de navegação no jsdom
   const vc = new VirtualConsole();
   vc.on("jsdomError", e => { if (/navigation/i.test(e.message)) navegacoes.push(e.message); });

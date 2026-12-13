@@ -58,8 +58,11 @@
    `dispatch`, `verifyDeliveryCode`) usam o token **daquela loja**; loja
    sem autorização distribuída segue no modo centralizado atual.
    Pronto/despacho avisam o iFood em melhor
-   esforço quando o pedido tem `ifoodOrderId` (falha fica na auditoria e
-   não desfaz a operação local).
+   esforço quando o pedido tem `ifoodOrderId`, **em segundo plano**: a
+   resposta ao painel sai assim que a operação local grava, sem esperar
+   a latência do iFood (era a lentidão percebida ao despachar; a tela
+   mostra "Despachando…" e depois "avisando o iFood…"). Falha fica na
+   auditoria/diagnóstico e não desfaz a operação local.
    A **ingestão de pedidos** está ligada (`src/ifood/ingestao.ts`): com as
    credenciais no servidor, o polling consulta eventos a cada **30s**
    (mínimo oficial, nunca mais rápido) para cada loja conectada
@@ -93,6 +96,21 @@
      pendente/devolvido, a conclusão só é registrada: **não regride** o
      status nem apaga a decisão de pagamento pendente. Repetição do
      evento é idempotente (sem duplicar pedido nem lançamento).
+     **Status dos detalhes manda:** se a consulta aos detalhes já mostra
+     o pedido concluído/cancelado (ex.: evento antigo `PLACED` com
+     `orderStatus: CONCLUDED`), ele nasce/fica encerrado e **não aparece
+     na fila de logística**. E a cada ciclo o polling **reconcilia** os
+     pedidos ainda ativos aqui (detalhes no máximo 1x a cada 2 min por
+     pedido): quem concluiu no Gestor sem o evento terminal chegar é
+     encerrado na sincronização e sai da fila — **independente do estágio
+     local** (aguardando, confirmado, pronto ou despachado/em rota) e das
+     duas telas ativas (painel de logística e tela do motoboy), inclusive
+     pedidos já presos nesse estado. Se o motoboy digitar o código de um
+     pedido que o iFood já concluiu, a recusa do iFood **não** conta como
+     código errado: o sistema confere os detalhes, reconcilia na hora,
+     remove da tela dele e avisa "já estava concluído no iFood". Código
+     correto aceito também remove o pedido da tela do motoboy na mesma
+     resposta, sem esperar refresh.
    - Demais eventos oficiais tratados/registrados: `DISPATCHED`/`DSP`
      feito fora do RotaCerta tira o pedido da fila de despacho (sem
      inventar motoboy/valor); `DELIVERY_RETURNED_TO_ORIGIN`/`DRDO` baixa

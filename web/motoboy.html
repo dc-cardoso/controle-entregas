@@ -748,10 +748,17 @@ async function confirmar(id){
   try{
     const gps = await gpsAtual();
     const rec = document.getElementById('rec-'+id);
-    await api(`/api/pedidos/${id}/confirmar-entrega`,'POST',{
+    const d = await api(`/api/pedidos/${id}/confirmar-entrega`,'POST',{
       codigoCliente:codigo, gps,
       valorRecebido: rec && rec.value ? Number(String(rec.value).replace(',', '.')) : undefined});
-    recarregar(); toast('Entrega confirmada. Boa rota!');
+    // Sai da tela IMEDIATAMENTE, na mesma resposta — sem esperar refresh.
+    if(dados && Array.isArray(dados.pedidos)){
+      dados.pedidos = dados.pedidos.filter(p=>p.id!==id);
+      if(pedidoAbertoId===id) pedidoAbertoId = null;
+      render();
+    }
+    toast(d.mensagem || 'Entrega confirmada. Boa rota!');
+    recarregar();
   }catch(e){
     // Código recusado/erro: mantém o pedido aberto e o foco no campo
     // para conferir com o cliente e tentar de novo, sem perder a tela.

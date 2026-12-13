@@ -8,7 +8,7 @@
     "dev": "tsx watch src/server.ts",
     "build": "tsc -p tsconfig.build.json",
     "start": "node dist/server.js",
-    "test": "tsx --test tests/fluxo.test.ts tests/seguranca.test.ts tests/sessoes.test.ts tests/plataforma.test.ts tests/ifood-distribuido.test.ts tests/ifood-ingestao.test.ts tests/ifood-cancelamento.test.ts tests/ifood-diagnostico.test.ts tests/senha-temporaria.test.ts tests/performance.test.ts tests/auditoria.test.ts tests/ifood-confirmacao-entrega.test.ts",
+    "test": "tsx --test tests/fluxo.test.ts tests/seguranca.test.ts tests/sessoes.test.ts tests/plataforma.test.ts tests/ifood-distribuido.test.ts tests/ifood-ingestao.test.ts tests/ifood-cancelamento.test.ts tests/ifood-diagnostico.test.ts tests/senha-temporaria.test.ts tests/performance.test.ts tests/auditoria.test.ts tests/ifood-confirmacao-entrega.test.ts tests/despacho-concluido.test.ts",
     "typecheck": "tsc --noEmit",
     "test:ui": "node tests/ui.test.mjs",
     "bench": "tsx scripts/bench-performance.ts"

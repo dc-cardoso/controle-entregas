@@ -982,6 +982,20 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
         }
       };
 
+      // Aviso ao iFood em segundo plano: o despacho local já está
+      // gravado e a resposta ao painel NÃO espera a latência do iFood
+      // (era a lentidão percebida ao despachar). Falha fica na
+      // auditoria/diagnóstico, sem desfazer a operação local.
+      const avisarIfoodEmSegundoPlano = (
+        acao: string,
+        chamada: () => Promise<unknown>,
+      ): void => {
+        if (!ifoodLigado()) return;
+        setImmediate(() => {
+          void avisarIfood(acao, chamada).catch(() => {});
+        });
+      };
+
       if (metodo === "POST" && caminho === "/api/logout") {
         await db.revogarSessaoPorToken(pool, tokenAtual, "logout");
         limparCookieSessao(res);
@@ -1927,21 +1941,23 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
               .filter((x): x is string => Boolean(x)),
           };
         });
-        // Dispatch oficial por pedido do iFood, com o token da loja.
-        // Pedidos independentes: avisa em paralelo (concorrência 5) em
-        // vez de somar a latência do iFood pedido a pedido.
-        let ifoodAvisado = orderIdsIfood.length > 0;
-        for (let i = 0; i < orderIdsIfood.length; i += 5) {
-          const resultados = await Promise.all(
-            orderIdsIfood
-              .slice(i, i + 5)
-              .map((orderId) =>
-                avisarIfood("dispatch", () => despacharDaLoja(pool, lojaId, orderId)),
-              ),
+        // Dispatch oficial por pedido do iFood, com o token da loja, em
+        // SEGUNDO PLANO: a resposta ao painel sai assim que o despacho
+        // local grava, sem somar a latência do iFood (clique repetido
+        // não duplica: o pedido já saiu do estado despachável).
+        for (const orderId of orderIdsIfood) {
+          avisarIfoodEmSegundoPlano("dispatch", () =>
+            despacharDaLoja(pool, lojaId, orderId),
           );
-          if (resultados.some((ok) => !ok)) ifoodAvisado = false;
         }
-        return responder(res, 200, { pedidos, ifoodAvisado });
+        return responder(res, 200, {
+          pedidos,
+          ifoodAviso: !orderIdsIfood.length
+            ? "sem_pedidos_ifood"
+            : ifoodLigado()
+              ? "pendente"
+              : "desligado",
+        });
       }
       const rotaPedido = caminho.match(/^\/api\/pedidos\/([^/]+)\/([a-z-]+)$/);
       if (metodo === "POST" && rotaPedido) {
@@ -1962,12 +1978,19 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
             const p = dom.marcarPronto(b, id);
             return { pedido: pedidoParaLoja(p), ifoodOrderId: p.ifoodOrderId };
           });
-          const ifoodAvisado = ifoodOrderId
-            ? await avisarIfood("ready_to_pickup", () =>
-                marcarProntoDaLoja(pool, lojaId, ifoodOrderId),
-              )
-            : false;
-          return responder(res, 200, { pedido, ifoodAvisado });
+          if (ifoodOrderId) {
+            avisarIfoodEmSegundoPlano("ready_to_pickup", () =>
+              marcarProntoDaLoja(pool, lojaId, ifoodOrderId),
+            );
+          }
+          return responder(res, 200, {
+            pedido,
+            ifoodAviso: !ifoodOrderId
+              ? "sem_pedidos_ifood"
+              : ifoodLigado()
+                ? "pendente"
+                : "desligado",
+          });
         }
         if (acao === "editar" && ehLoja) {
           const mudancas: { observacaoLoja?: string; temBebida?: boolean } = {};
@@ -2315,32 +2338,22 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
               try {
                 await confirmarEntregaDaLoja(pool, lojaId, preparo.ifoodOrderId, codigo);
               } catch (e) {
-                if (erroCodigoEntregaRecusado(e)) {
-                  const r = await registrarRecusa("ifood");
-                  await registrarErroIfood(pool, e, {
-                    lojaId, tentativa: r.tentativas,
-                    contexto: { origem: "confirmar_entrega", tentativas: r.tentativas },
-                  });
-                  return responder(res, 422, {
-                    erro: mensagemRecusa("ifood", r.bloqueadoAte),
-                    tentativasCodigo: r.tentativas,
-                    ...(r.bloqueadoAte ? { bloqueadoAte: r.bloqueadoAte } : {}),
-                  });
-                }
-                // Pedido já concluído por outro caminho (ex.: confirmação
-                // no Gestor/Portal ou timeout do iFood): reconcilia sem
-                // duplicar a taxa, em vez de travar o motoboy.
-                if (e instanceof ErroIfood && [404, 409, 412].includes(e.status ?? 0)) {
+                // Pedido JÁ CONCLUÍDO no iFood (concluído no Gestor, por
+                // timeout ou outro caminho): o iFood recusa o código —
+                // inclusive com 400 — mas isso NÃO é código errado.
+                // Confere os detalhes primeiro: se concluiu, reconcilia
+                // na hora, sai da tela do motoboy e não conta tentativa.
+                {
                   let jaConcluido = false;
                   try {
                     const detalhes = (await detalhesPedidoDaLoja(
                       pool, lojaId, preparo.ifoodOrderId,
                     )) as Record<string, unknown> | null;
                     const st = String(
-                      detalhes?.status ?? detalhes?.orderStatus ?? detalhes?.state ?? "",
+                      detalhes?.orderStatus ?? detalhes?.status ?? detalhes?.state ?? "",
                     ).toUpperCase();
-                    jaConcluido = st === "CONCLUDED" || st === "DELIVERED";
-                  } catch { /* mantém o erro original abaixo */ }
+                    jaConcluido = st === "CONCLUDED" || st === "DELIVERED" || st === "CON" || st === "DLV";
+                  } catch { /* sem detalhes, segue o tratamento do erro */ }
                   if (jaConcluido) {
                     const pedido = await naLoja(async (b, tx) => {
                       const p = dom.concluirPedidoIfood(b, id);
@@ -2355,8 +2368,24 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
                     await db.auditar(pool, lojaId, usuario.id, "ifood.verify_delivery_code", {
                       ok: true, reconciliado: true,
                     }).catch(() => {});
-                    return responder(res, 200, { pedido, ifoodAvisado: true, jaConcluidoNoIfood: true });
+                    return responder(res, 200, {
+                      pedido, ifoodAvisado: true, jaConcluidoNoIfood: true,
+                      removerDaTela: true,
+                      mensagem: "Este pedido já estava concluído no iFood. Ele foi removido da sua tela — boa rota!",
+                    });
                   }
+                }
+                if (erroCodigoEntregaRecusado(e)) {
+                  const r = await registrarRecusa("ifood");
+                  await registrarErroIfood(pool, e, {
+                    lojaId, tentativa: r.tentativas,
+                    contexto: { origem: "confirmar_entrega", tentativas: r.tentativas },
+                  });
+                  return responder(res, 422, {
+                    erro: mensagemRecusa("ifood", r.bloqueadoAte),
+                    tentativasCodigo: r.tentativas,
+                    ...(r.bloqueadoAte ? { bloqueadoAte: r.bloqueadoAte } : {}),
+                  });
                 }
                 // API fora/token/estado inválido: NÃO entrega, NÃO conta
                 // como código errado. Diagnóstico sanitizado + mensagem
@@ -2395,7 +2424,12 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
               });
               return pedidoParaMotoboy(p);
             });
-            return responder(res, 200, { pedido, ifoodAvisado: Boolean(preparo.ifoodOrderId) });
+            return responder(res, 200, {
+              pedido,
+              ifoodAvisado: Boolean(preparo.ifoodOrderId),
+              removerDaTela: true,
+              mensagem: "Entrega confirmada. Boa rota!",
+            });
           }
           if (acao === "confirmar-devolucao") {
             if (!limiteCodigoDevolucao.permitir(`${usuario.id}:${id}`))

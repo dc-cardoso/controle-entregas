@@ -377,19 +377,19 @@
   section.bloco[data-aba]{display:none}
   section.bloco[data-aba].ativa{display:block}
   .contagem-selecao{font-weight:800;color:var(--sinal)}
-  /* ---- mapa SVG de raios/regiões (offline) ---- */
-  #mapaSvg{background:var(--papel);border:1.5px solid var(--linha);border-radius:var(--raio);
-    overflow:hidden;touch-action:none}
-  #mapaSvg svg{display:block;width:100%;height:auto}
-  .anel{fill:none;stroke:var(--rota);stroke-width:.55;stroke-dasharray:2.2 1.6;opacity:.75}
-  .anel-rotulo{font-size:4.6px;font-weight:800;fill:var(--rota-escuro)}
-  @media (prefers-color-scheme:dark){.anel-rotulo{fill:#7fd8bb}}
-  .regiao-circulo{fill:rgba(242,169,0,.20);stroke:var(--sinal);stroke-width:.8;cursor:grab}
-  .regiao-circulo.sel{fill:rgba(242,169,0,.38);stroke-width:1.4}
-  .regiao-rotulo{font-size:4.8px;font-weight:850;fill:var(--sinal-texto);pointer-events:none}
-  .ponto-loja{fill:var(--tinta);stroke:#fff;stroke-width:.8}
-  .ponto-pedido{fill:var(--alerta);stroke:#fff;stroke-width:.6}
-  .ponto-motoboy{fill:var(--rota);stroke:#fff;stroke-width:.6}
+  /* ---- mapa de raios/regiões (Leaflet/OpenStreetMap) ---- */
+  #mapaRaios{height:380px}
+  @media(max-width:560px){#mapaRaios{height:320px}}
+  .rotulo-raio{background:rgba(255,255,255,.92);border:1.5px solid var(--rota);
+    color:var(--rota-escuro);font-weight:800;font-size:12px;border-radius:999px;
+    padding:2px 9px;box-shadow:0 2px 8px rgba(14,27,24,.25)}
+  .rotulo-raio::before{display:none}
+  .rotulo-regiao{background:rgba(255,248,225,.95);border:1.5px solid var(--sinal);
+    color:var(--sinal-texto);font-weight:850;font-size:12px;border-radius:999px;
+    padding:2px 9px;box-shadow:0 2px 8px rgba(14,27,24,.25)}
+  .rotulo-regiao::before{display:none}
+  .centro-regiao{background:var(--sinal);border:2.5px solid #fff;border-radius:50%;
+    box-shadow:0 2px 6px rgba(14,27,24,.4);cursor:grab}
   .mapa-legenda{display:flex;gap:14px;flex-wrap:wrap;font-size:12.5px;color:var(--suave);margin:9px 2px 0}
   .mapa-legenda span{display:inline-flex;align-items:center;gap:6px}
   .mapa-legenda i{width:11px;height:11px;border-radius:50%;display:inline-block}
@@ -570,7 +570,7 @@
       <span class="contagem-selecao" id="contagemSelecao">Nenhum selecionado</span>
       <label for="motoboyDespacho">Despachar para</label>
       <select id="motoboyDespacho" onchange="motoboyDespachoSel=this.value"></select>
-      <button onclick="despachar()">Despachar</button>
+      <button id="btnDespachar" onclick="despachar()">Despachar</button>
       <p id="avisoDespacho"></p>
     </div>
   </section>
@@ -621,14 +621,14 @@
 
   <section class="bloco" data-aba="mapa">
     <h2>Mapa e valores da rota</h2>
-    <p class="desc">Anéis de raio a partir da loja e regiões nomeadas, com o valor de cada um. Funciona sem internet. Para editar, feche a loja; cada salvamento cria uma nova versão e pedidos despachados mantêm o valor da época.</p>
+    <p class="desc">Mapa de verdade, centrado na localização da loja (Configurações → Localização da loja): os círculos de raio e as regiões partem desse ponto, com o valor de cada um. Para editar, feche a loja; cada salvamento cria uma nova versão e pedidos despachados mantêm o valor da época.</p>
     <div id="avisoTabela"></div>
-    <div id="mapaSvg" aria-label="Mapa de raios e regiões de valor"></div>
+    <div id="mapaRaios" class="mapa-seletor alto" role="application" aria-label="Mapa de raios e regiões de valor a partir da loja"></div>
     <div class="mapa-legenda">
       <span><i style="background:var(--tinta)"></i> loja</span>
       <span><i style="background:var(--alerta)"></i> pedido ativo</span>
       <span><i style="background:var(--rota)"></i> motoboy</span>
-      <span><i style="background:rgba(242,169,0,.55)"></i> região (arraste para mover, com a loja fechada)</span>
+      <span><i style="background:rgba(242,169,0,.55)"></i> região (arraste o centro para mover, com a loja fechada)</span>
     </div>
     <hr class="sep">
     <div id="tabela"></div>
@@ -883,7 +883,7 @@ let motoboyDespachoSel = '';
 // também fora do DOM para o refresh não trocar a escolha da loja.
 const decisaoCancelamentoSel = {};
 let abaAtual = 'pedidos';
-let rascunho = null, rascunhoVersao = 0, rascunhoSujo = false, regiaoSel = -1, escalaMapa = 10;
+let rascunho = null, rascunhoVersao = 0, rascunhoSujo = false, regiaoSel = -1;
 function trocarAba(nome){
   abaAtual = nome;
   document.querySelectorAll('[data-aba]').forEach(el=>el.classList.toggle('ativa', el.dataset.aba===nome));
@@ -893,6 +893,7 @@ function trocarAba(nome){
   });
   window.scrollTo({top:0});
   if(nome==='config') setTimeout(sincronizarEdicaoLocalizacao, 30);
+  if(nome==='mapa') setTimeout(()=>{ if(estado) desenharMapaRaios(); }, 30);
 }
 function alternarSelecao(id, marcado){
   if(marcado) selecionados.add(id); else selecionados.delete(id);
@@ -1507,8 +1508,8 @@ function render(){
     ? '<div class="aviso-loja-aberta">Loja aberta: o mapa é só consulta. Feche a loja (botão no topo) para editar raios, regiões e valores.</div>' : '';
   garantirRascunho();
   const editando = document.activeElement && document.activeElement.closest &&
-    document.activeElement.closest('#editorTabela, #mapaSvg');
-  if(!editando){ desenharMapaSvg(); renderEditorTabela(); }
+    document.activeElement.closest('#editorTabela, #mapaRaios');
+  if(!editando){ desenharMapaRaios(); renderEditorTabela(); }
   sincronizarEdicaoLocalizacao();
   renderConfiguracoes();
   atualizarContagemSelecao();
@@ -1527,76 +1528,101 @@ function garantirRascunho(){
     rascunhoVersao = estado.tabela.versao; rascunhoSujo = false;
   }
 }
-const KM_LAT = 111.32;
-function projKm(lat,lng){
-  return {x:(lng-estado.loja.lng)*KM_LAT*Math.cos(estado.loja.lat*Math.PI/180),
-          y:-(lat-estado.loja.lat)*KM_LAT};
-}
-function desprojKm(x,y){
-  return {lat: estado.loja.lat - y/KM_LAT,
-          lng: estado.loja.lng + x/(KM_LAT*Math.cos(estado.loja.lat*Math.PI/180))};
-}
-function desenharMapaSvg(){
+let mapaRaios = null, camadaRaios = null, centroMapaRaios = null;
+function desenharMapaRaios(){
   garantirRascunho();
-  const dist = (lat,lng)=>{ const p=projKm(lat,lng); return Math.hypot(p.x,p.y); };
-  let maxKm = 3;
-  rascunho.faixas.forEach(f=>{ maxKm=Math.max(maxKm,f.ateKm); });
-  rascunho.regioes.forEach(r=>{ maxKm=Math.max(maxKm, dist(r.lat,r.lng)+r.raioKm); });
-  estado.pedidos.filter(p=>['aguardando_confirmacao','confirmado','pronto','despachado'].includes(p.status))
-    .forEach(p=>{ maxKm=Math.max(maxKm, dist(p.lat,p.lng)); });
-  maxKm *= 1.12;
-  escalaMapa = 94/maxKm; // unidades do viewBox por km
-  const E = escalaMapa;
-  const aneis = [...rascunho.faixas].sort((a,b)=>b.ateKm-a.ateKm).map(f=>`
-    <circle class="anel" cx="0" cy="0" r="${(f.ateKm*E).toFixed(1)}"></circle>
-    <text class="anel-rotulo" x="1.5" y="${(-f.ateKm*E+4.6).toFixed(1)}">até ${f.ateKm} km · ${brl(f.valor)}</text>`).join('');
-  const regioes = rascunho.regioes.map((r,i)=>{
-    const p = projKm(r.lat,r.lng);
-    return `<g>
-      <circle class="regiao-circulo ${i===regiaoSel?'sel':''}" data-regiao="${i}"
-        cx="${p.x*E}" cy="${p.y*E}" r="${Math.max(r.raioKm*E,3)}">
-        <title>${esc(r.nome)} · ${brl(r.valor)}</title></circle>
-      <text class="regiao-rotulo" x="${p.x*E}" y="${p.y*E}" text-anchor="middle">${esc(r.nome)} · ${brl(r.valor)}</text>
-    </g>`;
-  }).join('');
-  const pedidos = estado.pedidos.filter(p=>['aguardando_confirmacao','confirmado','pronto','despachado'].includes(p.status)).map(p=>{
-    const q = projKm(p.lat,p.lng);
-    return `<circle class="ponto-pedido" cx="${q.x*E}" cy="${q.y*E}" r="2.1"><title>#${esc(p.codigo)} ${esc(p.cliente)}</title></circle>`;
-  }).join('');
-  const motoboys = estado.motoboys.filter(m=>m.localizacao).map(m=>{
-    const q = projKm(m.localizacao.lat,m.localizacao.lng);
-    return `<circle class="ponto-motoboy" cx="${q.x*E}" cy="${q.y*E}" r="2.1"><title>${esc(m.nome)}</title></circle>`;
-  }).join('');
-  $('mapaSvg').innerHTML =
-    `<svg viewBox="-100 -100 200 200" role="img" aria-label="Anéis de raio e regiões de valor a partir da loja">
-      ${aneis}${regioes}${pedidos}${motoboys}
-      <circle class="ponto-loja" cx="0" cy="0" r="3"></circle>
-      <text x="4.5" y="1.6" style="font-size:5px;font-weight:850;fill:var(--texto)">${esc(estado.loja.nome)}</text>
-    </svg>`;
-  // Arrastar região para mover (só com loja fechada).
-  $('mapaSvg').querySelectorAll('.regiao-circulo').forEach(circ=>{
-    circ.addEventListener('pointerdown', ev=>{
-      const i = Number(circ.dataset.regiao);
-      regiaoSel = i; renderEditorTabela();
-      $('mapaSvg').querySelectorAll('.regiao-circulo').forEach(c=>c.classList.toggle('sel', Number(c.dataset.regiao)===i));
+  const el = $('mapaRaios');
+  if(!el || !estado || !estado.loja) return;
+  const lat = estado.loja.lat, lng = estado.loja.lng;
+  const valida = Number.isFinite(lat) && Number.isFinite(lng)
+    && Math.abs(lat) <= 90 && Math.abs(lng) <= 180 && !(lat === 0 && lng === 0);
+  if(!valida){
+    mapaRaios = null; camadaRaios = null; centroMapaRaios = null;
+    el.innerHTML = '<p class="mapa-indisponivel"><b>Localização da loja ainda não configurada.</b><br>'
+      + 'Defina o ponto exato em <b>Configurações → Localização da loja</b> — '
+      + 'é dele que os raios de valor partem.</p>';
+    return;
+  }
+  if(typeof L === 'undefined'){
+    el.innerHTML = '<p class="mapa-indisponivel">Mapa indisponível agora '
+      + '(sem conexão com o OpenStreetMap). Os raios e valores continuam '
+      + 'editáveis na lista abaixo, a partir da localização salva da loja.</p>';
+    return;
+  }
+  if(abaAtual !== 'mapa' && !mapaRaios) return; // Leaflet precisa do mapa visível p/ medir
+  const maiorRaioKm = Math.max(3, ...rascunho.faixas.map(f=>f.ateKm||0));
+  if(!mapaRaios){
+    el.innerHTML = '';
+    mapaRaios = L.map(el, {scrollWheelZoom:true}).setView([lat,lng], 13);
+    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      maxZoom: 19,
+      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>',
+    }).addTo(mapaRaios);
+    camadaRaios = L.layerGroup().addTo(mapaRaios);
+    centroMapaRaios = {lat, lng};
+    mapaRaios.fitBounds(L.circle([lat,lng], {radius:maiorRaioKm*1000}).getBounds().pad(0.08));
+  } else if(!centroMapaRaios
+      || Math.abs(centroMapaRaios.lat-lat) > 1e-9
+      || Math.abs(centroMapaRaios.lng-lng) > 1e-9){
+    // Localização da loja mudou nas Configurações: raios acompanham.
+    centroMapaRaios = {lat, lng};
+    mapaRaios.fitBounds(L.circle([lat,lng], {radius:maiorRaioKm*1000}).getBounds().pad(0.08));
+  }
+  camadaRaios.clearLayers();
+  // Círculos de raio a partir do pin da loja (maior primeiro p/ o menor ficar clicável).
+  [...rascunho.faixas].sort((a,b)=>b.ateKm-a.ateKm).forEach(f=>{
+    L.circle([lat,lng], {radius:f.ateKm*1000, color:'#0b7a5c', weight:2,
+      dashArray:'7 6', fillColor:'#0b7a5c', fillOpacity:0.05})
+      .bindTooltip(`até ${f.ateKm} km · ${brl(f.valor)}`,
+        {permanent:true, direction:'top', className:'rotulo-raio', opacity:1})
+      .addTo(camadaRaios);
+  });
+  // Regiões nomeadas: círculo + centro arrastável (loja fechada).
+  rascunho.regioes.forEach((r,i)=>{
+    L.circle([r.lat,r.lng], {radius:r.raioKm*1000, color:'#f2a900',
+      weight:i===regiaoSel?3:2, fillColor:'#f2a900',
+      fillOpacity:i===regiaoSel?0.30:0.16})
+      .bindTooltip(`${esc(r.nome)} · ${brl(r.valor)}`,
+        {permanent:true, direction:'center', className:'rotulo-regiao', opacity:1})
+      .on('click', ()=>{ regiaoSel = i; desenharMapaRaios(); renderEditorTabela(); })
+      .addTo(camadaRaios);
+    const centro = L.marker([r.lat,r.lng], {
+      draggable: !estado.loja.aberta,
+      title: r.nome,
+      icon: L.divIcon({className:'', html:'<span class="centro-regiao" style="display:block;width:16px;height:16px"></span>',
+        iconSize:[16,16], iconAnchor:[8,8]}),
+    }).addTo(camadaRaios);
+    centro.on('click', ()=>{ regiaoSel = i; desenharMapaRaios(); renderEditorTabela(); });
+    centro.on('dragend', ()=>{
       if(estado.loja.aberta) return;
-      ev.preventDefault();
-      const svg = $('mapaSvg').querySelector('svg');
-      const mover = e2=>{
-        const r = svg.getBoundingClientRect();
-        const vx = ((e2.clientX-r.left)/r.width)*200-100;
-        const vy = ((e2.clientY-r.top)/r.height)*200-100;
-        const pos = desprojKm(vx/escalaMapa, vy/escalaMapa);
-        rascunho.regioes[i].lat = Math.round(pos.lat*1e6)/1e6;
-        rascunho.regioes[i].lng = Math.round(pos.lng*1e6)/1e6;
-        rascunhoSujo = true;
-        desenharMapaSvg();
-      };
-      const soltar = ()=>{ window.removeEventListener('pointermove',mover); window.removeEventListener('pointerup',soltar); };
-      window.addEventListener('pointermove',mover);
-      window.addEventListener('pointerup',soltar);
+      const pos = centro.getLatLng();
+      rascunho.regioes[i].lat = Math.round(pos.lat*1e6)/1e6;
+      rascunho.regioes[i].lng = Math.round(pos.lng*1e6)/1e6;
+      rascunhoSujo = true; regiaoSel = i;
+      desenharMapaRaios(); renderEditorTabela();
     });
   });
+  estado.pedidos
+    .filter(p=>['aguardando_confirmacao','confirmado','pronto','despachado'].includes(p.status))
+    .forEach(p=>{
+      L.circleMarker([p.lat,p.lng], {radius:7, color:'#fff', weight:2,
+        fillColor:'#c93a2a', fillOpacity:1})
+        .bindTooltip(`#${esc(p.codigo)} ${esc(p.cliente)}`)
+        .addTo(camadaRaios);
+    });
+  estado.motoboys.filter(m=>m.localizacao).forEach(m=>{
+    L.circleMarker([m.localizacao.lat,m.localizacao.lng], {radius:7,
+      color:'#fff', weight:2, fillColor:'#0b7a5c', fillOpacity:1})
+      .bindTooltip(esc(m.nome)).addTo(camadaRaios);
+  });
+  // Pin da loja por cima de tudo: é dele que os raios partem.
+  L.marker([lat,lng], {
+    title: estado.loja.nome, alt: 'Pin da loja',
+    icon: L.divIcon({className:'pin-loja-wrap', html:PIN_LOJA_SVG,
+      iconSize:[38,46], iconAnchor:[19,44]}),
+  }).bindTooltip(esc(estado.loja.nome), {direction:'top', offset:[0,-42]})
+    .addTo(camadaRaios);
+  setTimeout(()=>{ if(mapaRaios) mapaRaios.invalidateSize(); }, 40);
 }
 function renderEditorTabela(){
   garantirRascunho();
@@ -1677,7 +1703,7 @@ function editarFaixa(i,campo,valor,origem){
   const numero = parseNumero(valor);
   if(!numeroEditorValido(campo, numero, origem)) return;
   rascunho.faixas[i][campo] = numero; rascunhoSujo = true;
-  desenharMapaSvg(); sincronizarEditorTabela();
+  desenharMapaRaios(); sincronizarEditorTabela();
 }
 function editarRegiao(i,campo,valor,origem){
   if(campo!=='nome'){
@@ -1688,29 +1714,29 @@ function editarRegiao(i,campo,valor,origem){
     rascunho.regioes[i][campo] = valor;
   }
   rascunhoSujo = true; regiaoSel = i;
-  desenharMapaSvg(); sincronizarEditorTabela();
+  desenharMapaRaios(); sincronizarEditorTabela();
 }
 function adicionarFaixa(){
   if(estado.loja.aberta) return toast('Feche a loja para editar a tabela.',true);
   garantirRascunho();
   const maior = Math.max(0,...rascunho.faixas.map(f=>f.ateKm));
   rascunho.faixas.push({ateKm:maior+3, valor:10}); rascunhoSujo = true;
-  desenharMapaSvg(); renderEditorTabela();
+  desenharMapaRaios(); renderEditorTabela();
 }
 function removerFaixa(i){
   rascunho.faixas.splice(i,1); rascunhoSujo = true;
-  desenharMapaSvg(); renderEditorTabela();
+  desenharMapaRaios(); renderEditorTabela();
 }
 function adicionarRegiao(){
   if(estado.loja.aberta) return toast('Feche a loja para editar a tabela.',true);
   garantirRascunho();
   rascunho.regioes.push({nome:'Nova região', lat:estado.loja.lat+0.02, lng:estado.loja.lng+0.02, raioKm:2, valor:12});
   regiaoSel = rascunho.regioes.length-1; rascunhoSujo = true;
-  desenharMapaSvg(); renderEditorTabela();
+  desenharMapaRaios(); renderEditorTabela();
 }
 function removerRegiao(i){
   rascunho.regioes.splice(i,1); regiaoSel = -1; rascunhoSujo = true;
-  desenharMapaSvg(); renderEditorTabela();
+  desenharMapaRaios(); renderEditorTabela();
 }
 
 function renderConfiguracoes(){
@@ -2185,15 +2211,39 @@ async function decidirPagamentoCancelamento(id){
   }catch(e){ toast(e.message,true); }
 }
 async function aprovarLoc(id,aprovar){ await api(`/api/pedidos/${id}/aprovar-localizacao`,'POST',{aprovar}); recarregar(); }
+let despachandoAgora = false;
 async function despachar(){
+  if(despachandoAgora) return; // clique repetido não duplica despacho
   const ids = [...selecionados];
   if(!ids.length){ toast('Marque pelo menos um pedido para despachar.',true); return; }
+  despachandoAgora = true;
+  const btn = $('btnDespachar');
+  const textoOriginal = btn ? btn.textContent : '';
+  if(btn){ btn.disabled = true; btn.textContent = 'Despachando…'; }
+  $('avisoDespacho').textContent = 'Despachando…';
   try{
     const d = await api('/api/despachar','POST',{pedidoIds:ids,motoboyId:motoboyDespachoSel || $('motoboyDespacho').value});
-    $('avisoDespacho').textContent = d.ifoodAvisado ? 'Despachado — iFood avisado de que saiu para entrega.' : 'Despachado no sistema (iFood desligado no protótipo — com o sandbox, o aviso é automático).';
-    selecionados.clear(); motoboyDespachoSel = ''; atualizarContagemSelecao();
-    recarregar(); toast(ids.length===1?'Pedido despachado.':ids.length+' pedidos despachados.');
-  }catch(e){ toast(e.message,true); }
+    // Aplica a resposta na tela na hora (sem esperar novo refresh) e o
+    // aviso ao iFood segue em segundo plano no servidor.
+    if(estado && Array.isArray(d.pedidos)){
+      const porId = new Map(d.pedidos.map(p=>[p.id,p]));
+      estado.pedidos = estado.pedidos.map(p=>porId.get(p.id) || p);
+    }
+    $('avisoDespacho').textContent = d.ifoodAviso==='pendente'
+      ? 'Despachado — avisando o iFood de que saiu para entrega…'
+      : d.ifoodAviso==='desligado'
+        ? 'Despachado no sistema (integração iFood desligada neste ambiente).'
+        : 'Despachado.';
+    selecionados.clear(); atualizarContagemSelecao();
+    render(); motoboyDespachoSel = '';
+    toast(ids.length===1?'Pedido despachado.':ids.length+' pedidos despachados.');
+  }catch(e){
+    $('avisoDespacho').textContent = '';
+    toast(e.message,true);
+  }finally{
+    despachandoAgora = false;
+    if(btn){ btn.disabled = false; btn.textContent = textoOriginal || 'Despachar'; }
+  }
 }
 async function ativar(id,ativo){ await api(`/api/motoboys/${id}/ativo`,'POST',{ativo}); recarregar(); }
 async function salvarDiaria(id){

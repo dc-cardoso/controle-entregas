@@ -341,12 +341,41 @@ export function mapearDetalhesPedidoIfood(
       trocoPara,
       valorPedido: Math.round(Math.max(0, valorPedido) * 100) / 100,
       observacaoCliente: observacoes.join(" ").slice(0, 2000),
-      status: statusInicialDoEvento(evento.codigo),
+      // O mais avançado entre evento e detalhes: pedido que já chega
+      // concluído nasce encerrado, fora da fila de logística.
+      status: statusInicialDoEvento(
+        (() => {
+          const dosDetalhes = codigoStatusDosDetalhes(detalhesBrutos);
+          return dosDetalhes &&
+            (ORDEM_STATUS[dosDetalhes] ?? -1) > (ORDEM_STATUS[evento.codigo] ?? -1)
+            ? dosDetalhes
+            : evento.codigo;
+        })(),
+      ),
       criadoEm,
       itensIfood: extrairItensIfood(detalhesBrutos),
     },
   };
 }
+
+// Status atual do pedido segundo os DETALHES (orderStatus/status/state).
+// Essencial: um pedido pode chegar já concluído (evento antigo PLACED,
+// detalhes CONCLUDED) ou concluir no Gestor sem o evento terminal chegar
+// aqui — nesse caso quem manda é o status consultado, e o pedido nunca
+// entra (nem fica) na fila de logística.
+export function codigoStatusDosDetalhes(detalhesBrutos: unknown): string | null {
+  const d = objeto(detalhesBrutos);
+  const bruto = (texto(d.orderStatus) || texto(d.status) || texto(d.state))
+    .toUpperCase().slice(0, 64);
+  if (!bruto) return null;
+  return CODIGOS_CURTOS[bruto] ?? bruto;
+}
+const CODIGOS_TERMINAIS = new Set(["CONCLUDED", "DELIVERED", "CANCELLED"]);
+const ORDEM_STATUS: Record<string, number> = {
+  PLACED: 0, CONFIRMED: 1, PREPARATION_STARTED: 1, SEPARATION_STARTED: 1,
+  READY_TO_PICKUP: 2, SEPARATION_ENDED: 2, DISPATCHED: 3,
+  CONCLUDED: 4, DELIVERED: 4, CANCELLED: 4, DELIVERY_RETURNED_TO_ORIGIN: 4,
+};
 
 function statusInicialDoEvento(codigo: string): Pedido["status"] {
   switch (codigo) {
@@ -503,6 +532,7 @@ export async function processarEventoIfood(
         const { dados } = mapearDetalhesPedidoIfood(detalhes, evento, b.loja);
         const pedido = dom.criarPedido(b, dados);
         aplicarStatusDoEvento(b, pedido, evento);
+        aplicarStatusDosDetalhes(b, pedido, detalhes, evento);
         await db.auditar(tx, loja!.id, null, "ifood.pedido_recebido", {
           origem: opcoes.origem,
           code: evento.codigo,
@@ -561,6 +591,7 @@ export async function processarEventoIfood(
       const ultimoEventoAntes = JSON.stringify(existente.ultimoEventoIfood ?? null);
       const lancamentosAntes = b.lancamentos.length;
       aplicarStatusDoEvento(b, existente, evento);
+      if (detalhes) aplicarStatusDosDetalhes(b, existente, detalhes, evento);
       if (existente.status !== statusAntes) mudou = true;
       if (JSON.stringify(existente.cancelamentoIfood ?? null) !== cancelamentoAntes) mudou = true;
       if (JSON.stringify(existente.conclusaoIfood ?? null) !== conclusaoAntes) mudou = true;
@@ -602,6 +633,22 @@ export async function processarEventoIfood(
       .catch(() => {});
     throw e;
   }
+}
+
+// Se os detalhes dizem que o pedido já concluiu/cancelou/foi despachado
+// fora daqui, aplica esse estado mesmo que o evento seja anterior
+// (PLACED/CONFIRMED antigos com detalhes CONCLUDED, por exemplo).
+function aplicarStatusDosDetalhes(
+  b: Banco,
+  pedido: Pedido,
+  detalhes: unknown,
+  evento: EventoNormalizado,
+): void {
+  const codigo = codigoStatusDosDetalhes(detalhes);
+  if (!codigo || codigo === evento.codigo) return;
+  if (!CODIGOS_TERMINAIS.has(codigo) && codigo !== "DISPATCHED" &&
+      codigo !== "DELIVERY_RETURNED_TO_ORIGIN") return;
+  aplicarStatusDoEvento(b, pedido, { ...evento, codigo });
 }
 
 function aplicarStatusDoEvento(b: Banco, pedido: Pedido, evento: EventoNormalizado): void {
@@ -742,6 +789,7 @@ export interface ResumoCicloPolling {
   ignorados: number;
   falhas: number;
   confirmadosLeitura: number;
+  reconciliados?: number; // ativos encerrados pela consulta aos detalhes
   pulado?: boolean;
 }
 
@@ -862,6 +910,55 @@ export function criarSincronizadorIfood(
     return { falhas, primeiroErro, lojasComPedidoNovo };
   }
 
+  // Reconciliação: pedido ativo aqui pode já ter concluído/cancelado no
+  // iFood sem o evento terminal chegar (concluído no Gestor, evento
+  // confirmado por outro sistema). Consulta os detalhes dos ativos mais
+  // antigos (no máximo 1x a cada 2 min por pedido) e encerra quem já
+  // terminou — ele sai da fila de logística na sincronização.
+  const ultimaReconciliacao = new Map<string, number>();
+  async function reconciliarAtivos(
+    loja: LojaAlvo,
+    token: string,
+    agoraMs: number,
+    resumo: ResumoCicloPolling,
+  ): Promise<void> {
+    let ativos: { id: string; ifoodOrderId: string; status: string }[] = [];
+    try {
+      ativos = await db.listarPedidosIfoodAtivos(pool, loja.id, 10);
+    } catch {
+      return; // reconciliação nunca derruba o ciclo de eventos
+    }
+    const devidos = ativos.filter(
+      (a) => agoraMs - (ultimaReconciliacao.get(a.ifoodOrderId) ?? 0) >= 120_000,
+    );
+    for (let i = 0; i < devidos.length; i += 4) {
+      await Promise.all(devidos.slice(i, i + 4).map(async (ativo) => {
+        ultimaReconciliacao.set(ativo.ifoodOrderId, agoraMs);
+        try {
+          const detalhes = await detalhesPedido(ativo.ifoodOrderId, token);
+          const codigo = codigoStatusDosDetalhes(detalhes);
+          if (!codigo || !CODIGOS_TERMINAIS.has(codigo)) return;
+          const r = await processarEventoIfood(pool, {
+            id: `reconciliacao:${ativo.ifoodOrderId}:${codigo}`,
+            code: codigo,
+            orderId: ativo.ifoodOrderId,
+            merchantId: loja.merchantId ?? undefined,
+            createdAt: new Date(agoraMs).toISOString(),
+          }, { origem: "polling", token, lojaForcada: loja, coalescerSincronizacao: true });
+          if (r.resultado === "atualizado") {
+            resumo.reconciliados = (resumo.reconciliados ?? 0) + 1;
+            ultimaReconciliacao.delete(ativo.ifoodOrderId);
+          }
+        } catch (e) {
+          await registrarErroIfood(pool, e, {
+            lojaId: loja.id, contexto: { reconciliacao: true },
+          }).catch(() => {});
+        }
+      }));
+    }
+    if (ultimaReconciliacao.size > 1000) ultimaReconciliacao.clear();
+  }
+
   async function executarCiclo(
     agoraMs = opcoes.agora?.() ?? Date.now(),
     { forcar = false, lojaId }: { forcar?: boolean; lojaId?: string } = {},
@@ -900,6 +997,10 @@ export function criarSincronizadorIfood(
             { id: loja.id, ativa: loja.ativa, merchantId: loja.merchantId },
             resumo,
           );
+          await reconciliarAtivos(
+            { id: loja.id, ativa: loja.ativa, merchantId: loja.merchantId },
+            token, agoraMs, resumo,
+          );
           await db
             .registrarSincronizacaoIfood(pool, loja.id, {
               verificou: true,
@@ -936,6 +1037,12 @@ export function criarSincronizadorIfood(
             falhasLote += lote.falhas;
             primeiroErro ??= lote.primeiroErro;
             for (const id of lote.lojasComPedidoNovo) lojasComPedidoNovo.add(id);
+          }
+          for (const loja of centralizadas) {
+            await reconciliarAtivos(
+              { id: loja.id, ativa: loja.ativa, merchantId: loja.merchantId },
+              token, agoraMs, resumo,
+            );
           }
           await Promise.all(
             centralizadas.map((loja) =>

@@ -148,6 +148,8 @@ function mockIfood() {
       return Response.json({ accessToken: "access-bench", expiresIn: 21600 });
     if (url.includes("events:polling")) return Response.json({ events: eventosPolling });
     if (url.includes("acknowledgment")) return new Response(null, { status: 202 });
+    if (url.includes("/dispatch") || url.includes("/readyToPickup"))
+      return new Response(null, { status: 202 });
     const m = url.match(/\/order\/v1\.0\/orders\/([^/]+)$/);
     if (m) {
       const orderId = decodeURIComponent(m[1]);
@@ -288,6 +290,18 @@ await medir("POST /api/chat (mutação pequena)", 3, () =>
   chamar("/api/chat", "POST", tokenAdmin, { motoboyId: "moto-1", texto: "bench" }),
 );
 await medir("GET /api/saude", 5, () => chamar("/api/saude"));
+
+// Despacho: 3 pedidos do iFood por clique (resposta percebida no painel)
+let loteDespacho = 0;
+await medir("POST /api/despachar (3 pedidos iFood)", 3, async () => {
+  const ids = [0, 1, 2].map((i) => `ped-hoje-${loteDespacho * 3 + i}`);
+  loteDespacho += 1;
+  const r = await chamar("/api/despachar", "POST", tokenAdmin, {
+    pedidoIds: ids, motoboyId: "moto-1",
+  });
+  if (r.status !== 200) throw new Error(`despacho ${r.status}: ${JSON.stringify(r.dados)}`);
+  return r;
+});
 
 // iFood: ciclo com 5 pedidos novos (PLACED) e ciclo repetido (duplicados)
 eventosPolling = Array.from({ length: 5 }, (_, i) => ({

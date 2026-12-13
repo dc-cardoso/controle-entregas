@@ -1252,6 +1252,30 @@ export async function listarLojasPollingIfood(
   }));
 }
 
+// Pedidos do iFood ainda ativos numa loja (reconciliação: se o evento
+// terminal se perdeu — ex.: concluído no Gestor — a consulta aos detalhes
+// encerra o pedido e ele sai da fila de logística).
+export async function listarPedidosIfoodAtivos(
+  pool: Consultavel,
+  lojaId: string,
+  limite = 10,
+): Promise<{ id: string; ifoodOrderId: string; status: string }[]> {
+  // Despachado entra sempre (concluído preso na tela do motoboy destrava
+  // na próxima sincronização); os demais, ativos há mais de 2 min —
+  // recém-chegados ainda estão no fluxo normal de eventos.
+  const corte = new Date(Date.now() - 120_000).toISOString();
+  const { rows } = await pool.query(
+    `SELECT id, ifood_order_id, status FROM pedidos
+      WHERE loja_id = $1 AND ifood_order_id IS NOT NULL
+        AND status IN ('aguardando_confirmacao','confirmado','pronto','despachado')
+        AND (status = 'despachado' OR criado_em < $3)
+      ORDER BY criado_em ASC
+      LIMIT $2`,
+    [lojaId, limite, corte],
+  );
+  return rows.map((r) => ({ id: r.id, ifoodOrderId: r.ifood_order_id, status: r.status }));
+}
+
 // Loja dona de um pedido já ingerido (webhook sem merchantId, por exemplo).
 export async function buscarLojaPorPedidoIfood(
   pool: Consultavel,
