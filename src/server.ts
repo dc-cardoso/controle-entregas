@@ -20,6 +20,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import * as dom from "./dominio.js";
 import * as db from "./db.js";
+import * as mb from "./motoboys.js";
 import {
   ErroIfood,
   erroCodigoEntregaRecusado,
@@ -53,6 +54,11 @@ import type { Banco, Usuario } from "./tipos.js";
 import { agora, mascararCpf, novoId } from "./util.js";
 import {
   ErroValidacao,
+  cifrar,
+  cpfValido,
+  decifrar,
+  gerarCodigoMotoboy,
+  hashSensivel,
   HASH_DUMMY,
   Limitador,
   assinaturaValida,
@@ -393,6 +399,14 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
   const limiteConfirmacaoSenha = new Limitador(20, 15 * 60_000);
   // Código de devolução tem 4 dígitos: limitar tentativas por pedido.
   const limiteCodigoDevolucao = new Limitador(10, 15 * 60_000);
+  const limiteConvite = new Limitador(30, 60 * 60_000); // convites/previas por loja
+  const limiteCadastroMotoboy = new Limitador(10, 60 * 60_000);
+  let ultimoProcessoDesvinculo = 0;
+  const processarDesvinculosSeDevido = async () => {
+    if (Date.now() - ultimoProcessoDesvinculo < 5 * 60_000) return;
+    ultimoProcessoDesvinculo = Date.now();
+    await mb.processarDesvinculosAutomaticos(pool).catch(() => undefined);
+  };
 
   const servidor = createServer(async (req, res) => {
     const url = new URL(req.url ?? "/", "http://localhost");
@@ -410,8 +424,11 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
 
     try {
       // ---- arquivos web ----
-      if (metodo === "GET" && (caminho === "/" || caminho === "/painel" || caminho === "/despachante")) {
+      if (metodo === "GET" && (caminho === "/" || caminho === "/painel")) {
         return servirHtml(req, res, "painel.html");
+      }
+      if (metodo === "GET" && caminho === "/despachante") {
+        return responder(res, 404, { erro: "Página não encontrada" });
       }
       if (metodo === "GET" && caminho === "/plataforma") {
         return servirHtml(req, res, "plataforma.html");
@@ -549,6 +566,65 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
         });
       }
 
+
+      // ---- cadastro único do motoboy (conta global, sem loja) ----
+      // Identificação completa obrigatória (D3 alterada) com finalidade e
+      // consentimento registrados. Sem cadastro assistido pela loja (D6):
+      // a loja só convida pelo código identificador.
+      if (metodo === "POST" && caminho === "/api/motoboy/cadastro") {
+        if (!limiteCadastroMotoboy.permitir(ip))
+          return responder(res, 429, { erro: "Muitas tentativas de cadastro. Tente em instantes." });
+        const corpo = await lerCorpo(req);
+        if (corpo.aceiteTermos !== true) {
+          throw new ErroValidacao(
+            "É preciso aceitar os termos e a finalidade do cadastro para continuar",
+          );
+        }
+        const senhaErro = senhaAceitavel(corpo.senha);
+        if (senhaErro) throw new ErroValidacao(senhaErro);
+        const dados = mb.validarIdentificacao(corpo);
+        const [jaConta, jaUsuario, jaPlat, jaCpf] = await Promise.all([
+          mb.buscarContaPorTelefone(pool, dados.telefone),
+          db.buscarUsuarioPorLogin(pool, dados.telefone),
+          db.buscarAdminPlataformaPorLogin(pool, dados.telefone),
+          pool.query("SELECT id FROM contas_motoboy WHERE cpf_hash = $1",
+            [hashSensivel(dados.cpf, "cpf")]),
+        ]);
+        if (jaConta || jaUsuario || jaPlat) {
+          return responder(res, 409, {
+            erro: "Este telefone já tem conta no RotaCerta. Faça login com ele.",
+          });
+        }
+        if (jaCpf.rows.length) {
+          return responder(res, 409, {
+            erro: "Este CPF já tem conta no RotaCerta. Faça login ou fale com o suporte.",
+          });
+        }
+        const conta = await mb.criarConta(pool, dados, await hashSenhaAsync(String(corpo.senha)));
+        const token = novoTokenSessao();
+        const sessao = await db.criarSessaoContaMotoboy(pool, token, conta.id, {
+          manterConectado: corpo.manterConectado !== false,
+          aparelhoId:
+            typeof corpo.aparelhoId === "string" ? corpo.aparelhoId.slice(0, 128) : undefined,
+          aparelhoNome: "Aplicativo do motoboy",
+        });
+        definirCookieSessao(req, res, token, corpo.manterConectado !== false);
+        return responder(res, 201, {
+          token,
+          expiraEm: sessao.expiraEm,
+          usuario: {
+            id: conta.id, nome: conta.nome, login: conta.telefone,
+            perfil: "motoboy", contaMotoboyId: conta.id, ativo: true,
+            senhaTemporaria: false,
+          },
+          conta: mb.contaCompleta(conta),
+          codigoIdentificador: decifrar(conta.codigo_cifrado),
+          aviso:
+            "Conta criada. Informe seu código identificador à loja onde você " +
+            "vai trabalhar: ela envia o convite e você aceita aqui no aplicativo.",
+        });
+      }
+
       // ---- login ----
       if (metodo === "POST" && caminho === "/api/login") {
         if (!limiteLogin.permitir(ip)) return responder(res, 429, { erro: "Muitas tentativas de login" });
@@ -557,9 +633,13 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
         const senha = typeof corpo.senha === "string" ? corpo.senha : "";
         // Consultas independentes em paralelo (banco remoto: cada ida é um
         // RTT) e scrypt assíncrono (não trava as outras requisições).
-        const [bloqueado, u] = await Promise.all([
+        const telefoneLogin = login.replace(/\D/g, "");
+        const [bloqueado, u, contaMotoboy] = await Promise.all([
           db.loginBloqueado(pool, login, ip),
           db.buscarUsuarioPorLogin(pool, login),
+          telefoneLogin.length >= 10
+            ? mb.buscarContaPorTelefone(pool, telefoneLogin)
+            : Promise.resolve(null),
         ]);
         if (bloqueado) {
           return responder(res, 429, {
@@ -568,10 +648,64 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
         }
         // Verifica mesmo sem usuário (tempo constante) e não revela se existe
         // nem se a conta está desativada.
+        // Motoboy: login é a conta global (telefone). Loja: administrador.
+        // Usuário antigo de despachante/motoboy em `usuarios` não entra mais.
+        if (contaMotoboy && !(u && u.perfil === "administrador")) {
+          const okConta =
+            (await verificarSenhaAsync(senha, contaMotoboy.senha_hash)) &&
+            contaMotoboy.ativo !== false;
+          if (!okConta) {
+            await Promise.all([
+              db.registrarFalhaLogin(pool, login, ip),
+              db.auditar(pool, null, null, "login.falha", {}),
+            ]);
+            return responder(res, 401, { erro: "Login ou senha incorretos" });
+          }
+          const manterConectadoConta = corpo.manterConectado !== false;
+          const tokenConta = novoTokenSessao();
+          const [sessaoConta] = await Promise.all([
+            db.criarSessaoContaMotoboy(pool, tokenConta, contaMotoboy.id, {
+              manterConectado: manterConectadoConta,
+              aparelhoId:
+                typeof corpo.aparelhoId === "string" ? corpo.aparelhoId.slice(0, 128) : undefined,
+              aparelhoNome:
+                typeof corpo.aparelhoNome === "string"
+                  ? corpo.aparelhoNome.slice(0, 80) : "Aplicativo do motoboy",
+            }),
+            db.limparFalhasLogin(pool, login, ip),
+          ]);
+          await db.auditar(pool, contaMotoboy.loja_ativa_id, contaMotoboy.id, "login.sucesso", {
+            perfil: "motoboy", manterConectado: manterConectadoConta,
+          });
+          definirCookieSessao(req, res, tokenConta, manterConectadoConta);
+          return responder(res, 200, {
+            token: tokenConta,
+            expiraEm: sessaoConta.expiraEm,
+            sessao: {
+              manterConectado: manterConectadoConta,
+              expiraEm: sessaoConta.expiraEm,
+              expiraAposInatividade: manterConectadoConta ? "30 dias" : "12 horas",
+            },
+            usuario: {
+              id: contaMotoboy.id, nome: contaMotoboy.nome,
+              login: contaMotoboy.telefone, perfil: "motoboy",
+              contaMotoboyId: contaMotoboy.id,
+              lojaId: contaMotoboy.loja_ativa_id ?? undefined,
+              ativo: true, senhaTemporaria: contaMotoboy.senha_temporaria === true,
+            },
+            trocarSenhaObrigatoria: contaMotoboy.senha_temporaria === true,
+          });
+        }
         const ok =
           (await verificarSenhaAsync(senha, u?.senhaHash ?? HASH_DUMMY)) &&
-          Boolean(u) && u!.ativo !== false;
+          Boolean(u) && u!.ativo !== false && u!.perfil === "administrador";
         if (!ok || !u) {
+          if (u && u.perfil === "despachante" &&
+              (await verificarSenhaAsync(senha, u.senhaHash))) {
+            return responder(res, 403, {
+              erro: "Este acesso foi encerrado: o perfil de despachante não existe mais. Use o aplicativo da loja com o login do administrador.",
+            });
+          }
           await Promise.all([
             db.registrarFalhaLogin(pool, login, ip),
             db.auditar(pool, u?.lojaId ?? null, null, "login.falha", {}),
@@ -912,6 +1046,134 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
           if (!resultado) return responder(res, 404, { erro: "Administrador não encontrado nesta loja" });
           return responder(res, 200, { ok: true, ...resultado });
         }
+
+        // ---- base de motoboys (plataforma) ----
+        // Listar/pesquisar por nome, telefone ou CPF; ficha com lojas e
+        // histórico resumido (sem valores das lojas); identificação
+        // completa só com senha + motivo, sempre auditada.
+        if (metodo === "GET" && caminho === "/api/plataforma/motoboys") {
+          const busca = url.searchParams.get("busca") ?? "";
+          const motoboys = await mb.listarMotoboysPlataforma(pool, busca);
+          return responder(res, 200, { motoboys, total: motoboys.length });
+        }
+        const rotaMotoboyPlat = caminho.match(
+          /^\/api\/plataforma\/motoboys\/([^/]+)(?:\/(dados-sensiveis|redefinir-senha|desativar|reativar|telefone|anonimizar))?$/,
+        );
+        if (rotaMotoboyPlat && (metodo === "GET" || metodo === "POST")) {
+          const [, contaId, acaoPlat] = rotaMotoboyPlat;
+          if (metodo === "GET" && !acaoPlat) {
+            const ficha = await mb.fichaMotoboyPlataforma(pool, contaId);
+            if (!ficha) return responder(res, 404, { erro: "Motoboy não encontrado" });
+            return responder(res, 200, ficha);
+          }
+          if (metodo === "POST" && acaoPlat) {
+            const conta = await mb.buscarContaPorId(pool, contaId);
+            if (!conta) return responder(res, 404, { erro: "Motoboy não encontrado" });
+            if (acaoPlat === "dados-sensiveis") {
+              const motivo = textoValido(corpo.motivo, "motivo da visualização", { max: 300 });
+              await confirmarSenhaPlataforma();
+              await db.auditar(pool, null, adminPlat.id,
+                "plataforma.motoboy_dados_sensiveis_visualizados",
+                { contaId, motivo });
+              return responder(res, 200, { motoboy: mb.contaCompleta(conta) });
+            }
+            if (acaoPlat === "redefinir-senha") {
+              // Recuperação via suporte (D7): temporária mostrada uma vez,
+              // troca obrigatória, sessões derrubadas, auditoria.
+              await confirmarSenhaPlataforma();
+              const senhaTemporaria = gerarSenhaTemporaria();
+              await pool.query(
+                "UPDATE contas_motoboy SET senha_hash = $2, senha_temporaria = true, atualizado_em = $3 WHERE id = $1",
+                [contaId, await hashSenhaAsync(senhaTemporaria), agora()],
+              );
+              const revogadas = await db.revogarSessoesDoUsuario(pool, contaId, {
+                motivo: "senha_redefinida_suporte",
+              });
+              await db.auditar(pool, null, adminPlat.id, "plataforma.motoboy_senha_redefinida", {
+                contaId, revogadas,
+              });
+              return responder(res, 200, {
+                ok: true, senhaTemporaria, revogadas,
+                aviso: "Anote e repasse a senha temporária: ela só aparece agora e o motoboy troca no próximo login.",
+              });
+            }
+            if (acaoPlat === "desativar" || acaoPlat === "reativar") {
+              if (acaoPlat === "desativar") await confirmarSenhaPlataforma();
+              const ativar = acaoPlat === "reativar";
+              await pool.query(
+                `UPDATE contas_motoboy SET ativo = $2, desativado_em = $3,
+                   desativado_por = $4, atualizado_em = $5 WHERE id = $1`,
+                [contaId, ativar, ativar ? null : agora(),
+                 ativar ? null : adminPlat.nome, agora()],
+              );
+              const revogadas = ativar ? 0
+                : await db.revogarSessoesDoUsuario(pool, contaId, {
+                    motivo: "conta_desativada_plataforma",
+                  });
+              await db.auditar(pool, null, adminPlat.id,
+                ativar ? "plataforma.motoboy_reativado" : "plataforma.motoboy_desativado",
+                { contaId, revogadas });
+              return responder(res, 200, { ok: true, ativo: ativar, revogadas });
+            }
+            if (acaoPlat === "telefone") {
+              // Troca de número pelo suporte: mantém conta, vínculos e código.
+              await confirmarSenhaPlataforma();
+              const telefone = mb.validarTelefone(corpo.telefone);
+              const [jaConta, jaUsuario] = await Promise.all([
+                mb.buscarContaPorTelefone(pool, telefone),
+                db.buscarUsuarioPorLogin(pool, telefone),
+              ]);
+              if ((jaConta && jaConta.id !== contaId) || jaUsuario) {
+                return responder(res, 409, { erro: "Já existe conta com este telefone" });
+              }
+              await pool.query(
+                "UPDATE contas_motoboy SET telefone = $2, atualizado_em = $3 WHERE id = $1",
+                [contaId, telefone, agora()],
+              );
+              await db.auditar(pool, null, adminPlat.id, "plataforma.motoboy_telefone_alterado", {
+                contaId,
+              });
+              return responder(res, 200, { ok: true, telefone });
+            }
+            if (acaoPlat === "anonimizar") {
+              // Exclusão pedida pelo titular: anonimiza a conta e bloqueia o
+              // login, mantendo vínculos/lançamentos pseudonimizados pelo
+              // prazo de retenção financeira das lojas.
+              if (corpo.confirmar !== true)
+                throw new ErroValidacao("Confirme a anonimização para continuar");
+              await confirmarSenhaPlataforma();
+              const codigo = gerarCodigoMotoboy();
+              await db.emTransacao(pool, async (tx) => {
+                await tx.query(
+                  `UPDATE contas_motoboy SET nome = '(removido)', telefone = $2,
+                     email = NULL, cpf_cifrado = '', cpf_hash = NULL,
+                     data_nascimento_cifrada = '', endereco_cifrado = '',
+                     cnh_cifrada = '', placa = '', codigo_hash = $3,
+                     codigo_cifrado = $4, loja_ativa_id = NULL, ativo = false,
+                     desativado_em = $5, desativado_por = $6, atualizado_em = $5
+                   WHERE id = $1`,
+                  [contaId, `removido-${contaId}`, hashSensivel(codigo, "codigo"),
+                   cifrar(codigo), agora(), adminPlat.nome],
+                );
+                await tx.query(
+                  `UPDATE motoboys SET status_vinculo = 'desligado', desativado = true,
+                     ativo_hoje = false, status = 'offline', localizacao = NULL,
+                     desligado_em = $2, desligado_por = 'plataforma',
+                     desligamento_motivo = 'Conta anonimizada a pedido do titular'
+                   WHERE conta_id = $1 AND status_vinculo IN ('pendente','ativo','suspenso')`,
+                  [contaId, agora()],
+                );
+                await db.auditar(tx, null, adminPlat.id, "plataforma.motoboy_anonimizado", {
+                  contaId,
+                });
+              });
+              const revogadas = await db.revogarSessoesDoUsuario(pool, contaId, {
+                motivo: "conta_anonimizada",
+              });
+              return responder(res, 200, { ok: true, revogadas });
+            }
+          }
+        }
         return responder(res, 404, { erro: "Rota não encontrada" });
       }
 
@@ -939,17 +1201,72 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
       // de qualquer uso — só trocar a senha e sair são permitidos.
       if (
         usuario.senhaTemporaria === true &&
-        !(metodo === "POST" && ["/api/minha-senha", "/api/logout", "/api/logout/todos"].includes(caminho))
+        !(metodo === "POST" && ["/api/minha-senha", "/api/logout", "/api/logout/todos",
+          "/api/motoboy/minha-senha", "/api/motoboy/logout", "/api/motoboy/logout/todos",
+          "/api/loja/minha-senha", "/api/loja/logout", "/api/loja/logout/todos"].includes(caminho))
       ) {
         return responder(res, 403, {
           erro: "Troque a senha temporária para continuar.",
           trocarSenhaObrigatoria: true,
         });
       }
-      const ehLoja = usuario.perfil !== "motoboy";
-      const ehAdmin = usuario.perfil === "administrador";
+      const ehLoja = usuario.perfil === "administrador";
+      const ehAdmin = ehLoja;
       const corpo = metodo === "POST" ? await lerCorpo(req) : {};
+      // Fronteira logica de APIs: /api/loja/* so loja, /api/motoboy/* so
+      // motoboy, /api/plataforma/* ja tratado acima. Rotas antigas seguem
+      // como apelidos (APK instalado nao quebra).
+      if (caminho.startsWith("/api/loja/") && !ehLoja)
+        return responder(res, 403, { erro: "Sem acesso" });
+      if (caminho.startsWith("/api/motoboy/") && usuario.perfil !== "motoboy")
+        return responder(res, 403, { erro: "Só motoboy" });
+      let rota = caminho;
+      const aliasExato: Record<string, string> = {
+        "/api/loja/estado": "/api/estado",
+        "/api/loja/usuarios": "/api/usuarios",
+        "/api/loja/pedidos": "/api/pedidos",
+        "/api/loja/despachar": "/api/despachar",
+        "/api/loja/tabela": "/api/tabela",
+        "/api/loja/chat": "/api/chat",
+        "/api/loja/chat/marcar-lido": "/api/chat/marcar-lido",
+        "/api/loja/financeiro/solicitar": "/api/financeiro/solicitar",
+        "/api/motoboy/operacao": "/api/meu",
+        "/api/motoboy/reordenar": "/api/meu/reordenar",
+        "/api/motoboy/localizacao": "/api/meu/localizacao",
+        "/api/motoboy/chat": "/api/chat",
+        "/api/motoboy/chat/marcar-lido": "/api/chat/marcar-lido",
+        "/api/motoboy/minha-senha": "/api/minha-senha",
+        "/api/motoboy/logout": "/api/logout",
+        "/api/motoboy/logout/todos": "/api/logout/todos",
+        "/api/loja/logout": "/api/logout",
+        "/api/loja/logout/todos": "/api/logout/todos",
+        "/api/loja/minha-senha": "/api/minha-senha",
+      };
+      if (aliasExato[rota]) rota = aliasExato[rota];
+      rota = rota
+        .replace(/^\/api\/loja\/usuarios\//, "/api/usuarios/")
+        .replace(/^\/api\/loja\/pedidos\//, "/api/pedidos/")
+        .replace(/^\/api\/loja\/motoboys\//, "/api/motoboys/")
+        .replace(/^\/api\/loja\/saldos-a-devolver\//, "/api/saldos-a-devolver/")
+        .replace(/^\/api\/motoboy\/pedidos\//, "/api/pedidos/")
+        .replace(/^\/api\/motoboy\/financeiro\//, "/api/financeiro/");
       const lojaId = usuario.lojaId;
+      const contaMotoboyId = sessao.contaMotoboyId;
+      // Motoboy sem loja ativa: conta/convites/faturamento funcionam;
+      // operacao (pedidos) pede para escolher a loja primeiro.
+      if (
+        usuario.perfil === "motoboy" && !lojaId &&
+        !rota.startsWith("/api/motoboy/") &&
+        !["/api/meu", "/api/logout", "/api/logout/todos", "/api/minha-senha",
+          "/api/chat", "/api/chat/marcar-lido"].includes(rota) &&
+        !/^\/api\/financeiro\/[^/]+\/resolver$/.test(rota)
+      ) {
+        return responder(res, 409, {
+          erro: "Escolha em qual loja você vai trabalhar agora (Minhas lojas).",
+          semLojaAtiva: true,
+        });
+      }
+      await processarDesvinculosSeDevido();
       const naLoja = <T,>(fn: (b: Banco, tx: db.Consultavel) => Promise<T> | T, gravar = true) =>
         db.comLoja(pool, lojaId, fn, { gravar });
 
@@ -989,7 +1306,7 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
         });
       };
 
-      if (metodo === "POST" && caminho === "/api/logout") {
+      if (metodo === "POST" && rota === "/api/logout") {
         await db.revogarSessaoPorToken(pool, tokenAtual, "logout");
         limparCookieSessao(res);
         return responder(res, 200, { ok: true });
@@ -997,16 +1314,16 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
 
       // Sair de todos os aparelhos: revoga TODAS as sessões do usuário,
       // inclusive esta (celular perdido/roubado, troca de aparelho etc.).
-      if (metodo === "POST" && caminho === "/api/logout/todos") {
+      if (metodo === "POST" && rota === "/api/logout/todos") {
         const revogadas = await db.revogarSessoesDoUsuario(pool, usuario.id, {
           motivo: "logout_todos_aparelhos",
         });
-        await db.auditar(pool, lojaId, usuario.id, "sessao.logout_todos", { revogadas });
+        await db.auditar(pool, lojaId || null, usuario.id, "sessao.logout_todos", { revogadas });
         limparCookieSessao(res);
         return responder(res, 200, { ok: true, revogadas });
       }
 
-      if (metodo === "POST" && caminho === "/api/minha-senha") {
+      if (metodo === "POST" && rota === "/api/minha-senha") {
         const senhaErro = senhaAceitavel(corpo.novaSenha);
         if (senhaErro) throw new ErroValidacao(senhaErro);
         if (!limiteConfirmacaoSenha.permitir(`usuario:${usuario.id}`))
@@ -1022,12 +1339,20 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
           );
         // Hash calculado ANTES de entrar na transação/trava da loja.
         const novaSenhaHash = await hashSenhaAsync(String(corpo.novaSenha));
-        await naLoja(async (b, tx) => {
-          const eu = b.usuarios.find((x) => x.id === usuario.id)!;
-          eu.senhaHash = novaSenhaHash;
-          eu.senhaTemporaria = false;
-          await db.auditar(tx, lojaId, usuario.id, "usuario.senha_alterada", {});
-        });
+        if (contaMotoboyId) {
+          await pool.query(
+            "UPDATE contas_motoboy SET senha_hash = $2, senha_temporaria = false, atualizado_em = $3 WHERE id = $1",
+            [contaMotoboyId, novaSenhaHash, agora()],
+          );
+          await db.auditar(pool, lojaId || null, usuario.id, "motoboy.senha_alterada", {});
+        } else {
+          await naLoja(async (b, tx) => {
+            const eu = b.usuarios.find((x) => x.id === usuario.id)!;
+            eu.senhaHash = novaSenhaHash;
+            eu.senhaTemporaria = false;
+            await db.auditar(tx, lojaId, usuario.id, "usuario.senha_alterada", {});
+          });
+        }
         // Trocar a senha derruba as outras sessões na hora e gira o token
         // desta sem janela de graça (o antigo morre imediatamente), sem
         // obrigar quem acabou de provar a senha a relogar.
@@ -1050,7 +1375,7 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
       }
 
       // ---- estado geral (painel) ----
-      if (metodo === "GET" && caminho === "/api/estado") {
+      if (metodo === "GET" && rota === "/api/estado") {
         if (!ehLoja) return responder(res, 403, { erro: "Sem acesso" });
         const enxuto = req.headers["x-rotacerta-estado"] === "2";
         // Consultas independentes em paralelo (antes: 3 idas sequenciais
@@ -1060,10 +1385,7 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
             db.statusConexaoIfoodLoja(pool, lojaId),
             db.statusSincronizacaoIfood(pool, lojaId),
             // Diagnóstico técnico (erros recentes sanitizados) só para o
-            // administrador; despachante vê só o status simples.
-            ehAdmin
-              ? db.listarErrosIntegracaoIfood(pool, lojaId, 20).catch(() => [])
-              : Promise.resolve([]),
+            db.listarErrosIntegracaoIfood(pool, lojaId, 20).catch(() => []),
           ]);
         const estado = await naLoja(async (b, tx) => {
           for (const p of dom.verificarPrazosDevolucao(b)) {
@@ -1071,10 +1393,7 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
               codigo: p.codigo, motoboyId: p.motoboyId,
             });
           }
-          // Despachante: só o necessário para controlar pedidos e
-          // motoboys. Sem tabela de valores, faturamento, configurações
-          // da loja/integração iFood nem usuários (imposto aqui, no
-          // servidor — não é só esconder botão na tela).
+          // Perfil unico da loja (administrador): estado completo.
           const pedidosAtivos = (enxuto
             ? b.pedidos.filter(
                 (p) =>
@@ -1085,8 +1404,7 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
             : b.pedidos
           ).map(pedidoParaLoja);
           const mensagens = enxuto ? ultimosPorMotoboy(b.mensagens, 100) : b.mensagens;
-          // Não lidas do chat (bolinha vermelha): mensagens do motoboy
-          // ainda não abertas pela loja/despachante, por conversa.
+          // Não lidas do chat (bolinha vermelha), por conversa.
           const chatNaoLidasPorMotoboy: Record<string, number> = {};
           for (const m of b.mensagens) {
             if (m.de === "motoboy" && !m.lidaPelaLojaEm) {
@@ -1095,27 +1413,6 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
             }
           }
           const chatNaoLidas = Object.values(chatNaoLidasPorMotoboy).reduce((a, v) => a + v, 0);
-          if (!ehAdmin) {
-            return {
-              eu: usuarioPublico(usuario),
-              loja: { id: b.loja.id, nome: b.loja.nome, aberta: b.loja.aberta, lat: b.loja.lat, lng: b.loja.lng },
-              motoboys: b.motoboys.map((m) => {
-                const { diaria: _d, diariaAlteradaEm: _da, diariaAlteradaPor: _dp, ...pub } = motoboyPublico(m);
-                return pub;
-              }),
-              pedidos: pedidosAtivos.map((p) => {
-                const { valorRota: _v, pagamentoRotaCancelada: _pr, ...pub } = p as Record<string, unknown>;
-                return pub;
-              }),
-              mensagens,
-              chatNaoLidas,
-              chatNaoLidasPorMotoboy,
-              // Despachante pode receber valores (nome dele aparece como
-              // quem confirmou); decisão de desconto continua só da loja.
-              saldosADevolver: b.saldosADevolver ?? [],
-              ifoodLigado: ifoodLigado(),
-            };
-          }
           // Agregados do histórico inteiro (só no v2): a tela mostra os
           // mesmos saldos/caixa de sempre sem baixar todas as linhas.
           const resumo = enxuto
@@ -1144,7 +1441,21 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
           return {
             eu: usuarioPublico(usuario),
             loja: { ...b.loja, turnos: dom.turnosDaLoja(b) },
-            motoboys: b.motoboys.map(motoboyPublico),
+            motoboys: b.motoboys.map((m) => ({
+              ...motoboyPublico(m),
+              presenca:
+                m.statusVinculo === "pendente" ? "convite_pendente"
+                : m.statusVinculo === "suspenso" ? "suspenso"
+                : m.statusVinculo !== "ativo" ? "desligado"
+                : m.lojaAtiva ? "nesta_loja"
+                : "indisponivel_agora",
+              diasParaDesvinculo:
+                m.statusVinculo === "ativo" && m.ultimaAtividadeEm
+                  ? Math.max(0, Math.ceil(
+                      (Date.parse(m.ultimaAtividadeEm) + 15 * 24 * 3600_000 - Date.now()) /
+                        (24 * 3600_000)))
+                  : undefined,
+            })),
             pedidos: pedidosAtivos,
             tabela: b.tabelas[b.tabelas.length - 1],
             lancamentos: enxuto ? ultimosPorMotoboy(b.lancamentos, 30) : b.lancamentos,
@@ -1176,7 +1487,7 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
       }
 
       // ---- loja aberta/fechada, tabela, usuários da loja ----
-      if (metodo === "POST" && caminho === "/api/loja/aberta") {
+      if (metodo === "POST" && rota === "/api/loja/aberta") {
         if (!ehAdmin) return responder(res, 403, { erro: "Só administrador" });
         const loja = await naLoja(async (b, tx) => {
           b.loja.aberta = corpo.aberta === true;
@@ -1185,7 +1496,7 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
         });
         return responder(res, 200, { loja });
       }
-      if (metodo === "POST" && caminho === "/api/loja/localizacao") {
+      if (metodo === "POST" && rota === "/api/loja/localizacao") {
         if (!ehAdmin) return responder(res, 403, { erro: "Só administrador" });
         const lat = numeroValido(corpo.lat, "latitude da loja", { min: -90, max: 90 });
         const lng = numeroValido(corpo.lng, "longitude da loja", { min: -180, max: 180 });
@@ -1198,8 +1509,8 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
         return responder(res, 200, { loja });
       }
       // Turnos de trabalho (manhã/tarde/noite) e diária por turno:
-      // só administrador configura; despachante nem recebe os valores.
-      if (metodo === "POST" && caminho === "/api/loja/turnos") {
+      // só o administrador da loja configura.
+      if (metodo === "POST" && rota === "/api/loja/turnos") {
         if (!ehAdmin) return responder(res, 403, { erro: "Só administrador" });
         const turnos = await naLoja(async (b, tx) => {
           const t = dom.atualizarTurnosLoja(b, corpo.turnos);
@@ -1211,7 +1522,7 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
         return responder(res, 200, { turnos });
       }
       // ---- configurações da loja e integração iFood (administrador) ----
-      if (metodo === "POST" && caminho === "/api/loja/configuracoes") {
+      if (metodo === "POST" && rota === "/api/loja/configuracoes") {
         if (!ehAdmin) return responder(res, 403, { erro: "Só administrador" });
         let nome: string | undefined;
         let merchantId: string | undefined;
@@ -1246,7 +1557,7 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
         });
         return responder(res, 200, { loja });
       }
-      if (metodo === "POST" && caminho === "/api/ifood/testar-conexao") {
+      if (metodo === "POST" && rota === "/api/ifood/testar-conexao") {
         if (!ehAdmin) return responder(res, 403, { erro: "Só administrador" });
         const resultado = await testarConexaoIfood();
         if (!resultado.ok && resultado.diagnostico) {
@@ -1283,7 +1594,7 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
       // Loja já conectada (Distribuído): verificar a sincronização com o
       // token DELA — sem o teste centralizado que só gera erro confuso.
       // Confirma token válido + merchantId entre as lojas autorizadas.
-      if (metodo === "POST" && caminho === "/api/ifood/verificar-sincronizacao") {
+      if (metodo === "POST" && rota === "/api/ifood/verificar-sincronizacao") {
         if (!ehAdmin) return responder(res, 403, { erro: "Só administrador" });
         const conexao = await db.statusConexaoIfoodLoja(pool, lojaId);
         if (!conexao.conectado && !conexao.precisaReconectar)
@@ -1335,7 +1646,7 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
       // Botão "Atualizar pedidos": verificação imediata no iFood, além do
       // ciclo automático de 30s. Respeita intervalo oficial/backoff no
       // sincronizador e não duplica (mesmo caminho idempotente).
-      if (metodo === "POST" && caminho === "/api/ifood/atualizar-pedidos") {
+      if (metodo === "POST" && rota === "/api/ifood/atualizar-pedidos") {
         if (!ehAdmin) return responder(res, 403, { erro: "Só administrador" });
         if (!limiteAtualizarPedidos.permitir(lojaId))
           return responder(res, 429, {
@@ -1377,7 +1688,7 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
       // Parceiro e recebe um authorizationCode -> cola aqui -> servidor
       // troca por access+refresh token da loja (refresh cifrado no banco).
       // Verifier e tokens nunca aparecem em resposta, log ou auditoria.
-      if (metodo === "POST" && caminho === "/api/ifood/conectar/iniciar") {
+      if (metodo === "POST" && rota === "/api/ifood/conectar/iniciar") {
         if (!ehAdmin) return responder(res, 403, { erro: "Só administrador" });
         if (!limiteIfoodIniciar.permitir(lojaId))
           return responder(res, 429, { erro: "Muitas tentativas de conexão. Aguarde um pouco." });
@@ -1421,7 +1732,7 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
             `${Math.max(1, Math.round(vinculo.expiresIn / 60))} minutos.`,
         });
       }
-      if (metodo === "POST" && caminho === "/api/ifood/conectar/concluir") {
+      if (metodo === "POST" && rota === "/api/ifood/conectar/concluir") {
         if (!ehAdmin) return responder(res, 403, { erro: "Só administrador" });
         if (!limiteIfoodConcluir.permitir(lojaId))
           return responder(res, 429, { erro: "Muitas tentativas. Aguarde um pouco." });
@@ -1511,7 +1822,7 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
                 : "Loja conectada ao iFood. Não consegui confirmar o merchantId agora; ele pode ser preenchido no campo acima.",
         });
       }
-      if (metodo === "POST" && caminho === "/api/ifood/conectar/escolher-loja") {
+      if (metodo === "POST" && rota === "/api/ifood/conectar/escolher-loja") {
         if (!ehAdmin) return responder(res, 403, { erro: "Só administrador" });
         if (!limiteIfoodConcluir.permitir(lojaId))
           return responder(res, 429, { erro: "Muitas tentativas. Aguarde um pouco." });
@@ -1553,7 +1864,7 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
           mensagem: "MerchantId vinculado. Esta loja do RotaCerta agora representa a loja escolhida no iFood.",
         });
       }
-      if (metodo === "POST" && caminho === "/api/ifood/desconectar") {
+      if (metodo === "POST" && rota === "/api/ifood/desconectar") {
         if (!ehAdmin) return responder(res, 403, { erro: "Só administrador" });
         const existia = await db.apagarConexaoIfood(pool, lojaId);
         esquecerTokenLoja(lojaId);
@@ -1566,7 +1877,7 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
             : "Esta loja já não estava conectada ao iFood.",
         });
       }
-      if (metodo === "POST" && caminho === "/api/tabela") {
+      if (metodo === "POST" && rota === "/api/tabela") {
         if (!ehAdmin) return responder(res, 403, { erro: "Só administrador" });
         if (
           !Array.isArray(corpo.faixas) || corpo.faixas.length > 20 ||
@@ -1581,12 +1892,17 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
         });
         return responder(res, 200, { tabela });
       }
-      if (metodo === "POST" && caminho === "/api/usuarios") {
+      if (metodo === "POST" && rota === "/api/usuarios") {
         if (!ehAdmin) return responder(res, 403, { erro: "Só administrador" });
         // Senha temporária digitada por quem cadastra (campo no formulário);
         // troca obrigatória no 1º login.
         const senhaTemporaria = senhaTemporariaDigitada(corpo.senhaTemporaria);
-        const perfil = opcaoValida(corpo.perfil, "perfil", ["administrador", "despachante"] as const);
+        if (corpo.perfil !== undefined && corpo.perfil !== "administrador") {
+          return responder(res, 400, {
+            erro: "Só existe o perfil de administrador da loja (o despachante foi eliminado).",
+          });
+        }
+        const perfil = "administrador" as const;
         const login = textoValido(corpo.login, "login", { max: 160 }).toLowerCase();
         const [jaUsuario, jaAdminPlat] = await Promise.all([
           db.buscarUsuarioPorLogin(pool, login),
@@ -1628,7 +1944,7 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
           throw new ErroHttp(401, "Confirme sua senha para continuar");
         }
       };
-      if (metodo === "GET" && caminho === "/api/usuarios") {
+      if (metodo === "GET" && rota === "/api/usuarios") {
         if (!ehAdmin) return responder(res, 403, { erro: "Só administrador" });
         const [usuarios, sessoes] = await Promise.all([
           naLoja((b) => b.usuarios.map(usuarioPublico), false),
@@ -1644,7 +1960,7 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
           sessoes,
         });
       }
-      const rotaUsuarioAdmin = caminho.match(
+      const rotaUsuarioAdmin = rota.match(
         /^\/api\/usuarios\/([^/]+)\/(desativar|reativar|redefinir-senha|sessoes\/encerrar)$/,
       );
       if (metodo === "POST" && rotaUsuarioAdmin) {
@@ -1741,140 +2057,255 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
         if (alvoId === usuario.id && acao === "sessoes/encerrar") limparCookieSessao(res);
         return responder(res, 200, { ok: true, ...resultado });
       }
-      const rotaMotoboyAdmin = caminho.match(
-        /^\/api\/motoboys\/([^/]+)\/(desativar|reativar|redefinir-senha|sessoes\/encerrar)$/,
+      // ---- vínculo do motoboy com esta loja (loja não cadastra nem
+      // reseta senha dele: a conta é global) ----
+      const rotaMotoboyAdmin = rota.match(
+        /^\/api\/motoboys\/([^/]+)\/(desativar|reativar|suspender|desligar|renovar|cancelar-convite|identificacao|redefinir-senha|sessoes\/encerrar)$/,
       );
       if (metodo === "POST" && rotaMotoboyAdmin) {
         if (!ehAdmin) return responder(res, 403, { erro: "Só administrador" });
         const [, motoboyId, acao] = rotaMotoboyAdmin;
-        if (acao === "desativar") await confirmarSenhaAdmin();
+        if (acao === "redefinir-senha" || acao === "sessoes/encerrar") {
+          return responder(res, 403, {
+            erro: "A loja não redefine a senha nem encerra as sessões do motoboy: a conta é única dele. Recuperação de senha é pelo suporte da plataforma.",
+          });
+        }
+        if (acao === "identificacao") {
+          // Identificação completa só para loja vinculada, com senha +
+          // motivo e auditoria (D3 alterada). Padrão é mascarado.
+          const motivo = textoValido(corpo.motivo, "motivo da visualização", { max: 300 });
+          await confirmarSenhaAdmin();
+          const vinculo = (
+            await pool.query(
+              `SELECT conta_id, status_vinculo FROM motoboys
+                WHERE id = $1 AND loja_id = $2`,
+              [motoboyId, lojaId],
+            )
+          ).rows[0];
+          if (!vinculo?.conta_id || !["ativo", "suspenso"].includes(vinculo.status_vinculo)) {
+            return responder(res, 404, { erro: "Motoboy não vinculado a esta loja" });
+          }
+          const conta = await mb.buscarContaPorId(pool, vinculo.conta_id);
+          if (!conta) return responder(res, 404, { erro: "Motoboy não encontrado" });
+          await db.auditar(pool, lojaId, usuario.id,
+            "loja.motoboy_identificacao_visualizada", { motoboyId, motivo });
+          const completa = mb.contaCompleta(conta);
+          const { codigoIdentificador: _c, ...identificacao } = completa;
+          return responder(res, 200, { identificacao });
+        }
+        if (acao === "desativar" || acao === "desligar") await confirmarSenhaAdmin();
         const resultado = await naLoja(async (b, tx) => {
           const m = b.motoboys.find((x) => x.id === motoboyId);
           if (!m) throw new dom.ErroDominio("Motoboy não encontrado");
-          const alvo = b.usuarios.find((x) => x.motoboyId === motoboyId);
-          if (acao === "redefinir-senha") {
-            if (!alvo) throw new dom.ErroDominio("Este motoboy não tem conta de acesso para redefinir");
-            const senhaTemporaria = senhaTemporariaDigitada(corpo.senhaTemporaria);
-            alvo.senhaHash = await hashSenhaAsync(senhaTemporaria);
-            alvo.senhaTemporaria = true;
-            const revogadas = await db.revogarSessoesDoUsuario(tx, alvo.id, {
-              motivo: "senha_redefinida_admin",
-            });
-            await db.auditar(tx, lojaId, usuario.id, "motoboy.senha_redefinida", {
-              motoboyId,
-              revogadas,
-            });
-            return {
-              motoboy: motoboyPublico(m),
-              login: alvo.login,
-              revogadas,
-              aviso: "Senha resetada para a temporária digitada; as sessões caíram e o motoboy troca no próximo login.",
-            };
-          }
-          if (acao === "desativar") {
-            m.desativado = true;
-            m.desativadoEm = agora();
-            m.desativadoPor = usuario.nome;
+          if (acao === "cancelar-convite") {
+            if (m.statusVinculo !== "pendente")
+              throw new dom.ErroDominio("Não há convite pendente para este motoboy");
+            m.statusVinculo = "recusado";
+            m.respondidoEm = agora();
             m.ativoHoje = false;
             m.status = "offline";
-            if (alvo) {
-              alvo.ativo = false;
-              alvo.desativadoEm = m.desativadoEm;
-              alvo.desativadoPor = usuario.nome;
-            }
-            const revogadas = alvo
-              ? await db.revogarSessoesDoUsuario(tx, alvo.id, {
-                  motivo: "motoboy_desativado",
-                })
-              : 0;
-            await db.auditar(tx, lojaId, usuario.id, "motoboy.desativado", {
-              motoboyId,
-              revogadas,
-            });
-            return { motoboy: motoboyPublico(m), revogadas };
+            await db.auditar(tx, lojaId, usuario.id, "vinculo.convite_cancelado", { motoboyId });
+            return { motoboy: motoboyPublico(m) };
+          }
+          if (acao === "renovar") {
+            // Renovação antes do desvinculo de 15 dias (D4).
+            if (m.statusVinculo !== "ativo")
+              throw new dom.ErroDominio("Só vínculo ativo pode ser renovado");
+            m.ultimaAtividadeEm = agora();
+            m.aviso15DiasEm = undefined;
+            await db.auditar(tx, lojaId, usuario.id, "vinculo.renovado", { motoboyId });
+            return { motoboy: motoboyPublico(m) };
+          }
+          if (acao === "suspender") {
+            if (m.statusVinculo !== "ativo")
+              throw new dom.ErroDominio("Só vínculo ativo pode ser suspenso");
+            if (b.pedidos.some((p) => p.motoboyId === motoboyId &&
+                ["despachado", "devolucao_pendente"].includes(p.status)))
+              throw new dom.ErroDominio("Conclua o pedido em rota/devolução antes de suspender");
+            m.statusVinculo = "suspenso";
+            m.ativoHoje = false;
+            m.status = "offline";
+            m.localizacao = undefined;
+            await db.auditar(tx, lojaId, usuario.id, "vinculo.suspenso", { motoboyId });
+            return { motoboy: motoboyPublico(m) };
           }
           if (acao === "reativar") {
-            m.desativado = false;
-            m.desativadoEm = undefined;
-            m.desativadoPor = undefined;
-            m.ativoHoje = false;
-            m.status = "offline";
-            if (alvo) {
-              alvo.ativo = true;
-              alvo.desativadoEm = undefined;
-              alvo.desativadoPor = undefined;
+            if (m.statusVinculo === "desligado" || m.statusVinculo === "recusado") {
+              throw new dom.ErroDominio(
+                "Para ele voltar, convide de novo pelo código identificador dele (o histórico é reaproveitado no aceite).",
+              );
             }
-            await db.auditar(tx, lojaId, usuario.id, "motoboy.reativado", { motoboyId });
-            return { motoboy: motoboyPublico(m), revogadas: 0 };
+            if (m.statusVinculo !== "suspenso")
+              throw new dom.ErroDominio("Vínculo não está suspenso");
+            m.statusVinculo = "ativo";
+            m.desativado = false;
+            m.ultimaAtividadeEm = agora();
+            await db.auditar(tx, lojaId, usuario.id, "vinculo.reativado", { motoboyId });
+            return { motoboy: motoboyPublico(m) };
           }
-          const revogadas = alvo
-            ? await db.revogarSessoesDoUsuario(tx, alvo.id, {
-                motivo: "encerrada_pelo_administrador",
-              })
-            : 0;
-          await db.auditar(tx, lojaId, usuario.id, "sessao.encerradas_admin", {
-            motoboyId,
-            revogadas,
+          // desligar (desativar = nome antigo da mesma ação)
+          if (b.pedidos.some((p) => p.motoboyId === motoboyId &&
+              ["despachado", "devolucao_pendente"].includes(p.status)))
+            throw new dom.ErroDominio(
+              "Há pedido em rota/devolução com ele: conclua, devolva ou retorne o pedido à fila antes de desligar",
+            );
+          const saldo = dom.saldoMotoboy(b, motoboyId);
+          const aDevolver = dom.totalADevolverMotoboy(b, motoboyId);
+          m.statusVinculo = "desligado";
+          m.desativado = true;
+          m.desativadoEm = agora();
+          m.desativadoPor = usuario.nome;
+          m.desligadoEm = m.desativadoEm;
+          m.desligadoPor = "loja";
+          m.desligamentoMotivo =
+            textoValido(corpo.motivo, "motivo", { max: 300, obrigatorio: false }) || undefined;
+          m.ativoHoje = false;
+          m.status = "offline";
+          m.localizacao = undefined;
+          if (m.contaId) {
+            await tx.query(
+              `UPDATE contas_motoboy SET loja_ativa_id = NULL, loja_ativa_desde = NULL,
+                 atualizado_em = $3 WHERE id = $1 AND loja_ativa_id = $2`,
+              [m.contaId, lojaId, agora()],
+            );
+          }
+          await db.auditar(tx, lojaId, usuario.id, "vinculo.desligado_loja", {
+            motoboyId, saldo, aDevolver,
           });
-          return { motoboy: motoboyPublico(m), revogadas };
+          return {
+            motoboy: motoboyPublico(m), saldo, aDevolver,
+            aviso: "Vínculo desligado. Extrato, saldo e chat de acerto continuam acessíveis até a pendência zerar.",
+          };
         });
         return responder(res, 200, { ok: true, ...resultado });
       }
 
-      // ---- motoboys ----
-      if (metodo === "POST" && caminho === "/api/motoboys") {
+      // ---- convite pelo código identificador ----
+      if (metodo === "POST" && rota === "/api/motoboys/convidar/previa") {
         if (!ehAdmin) return responder(res, 403, { erro: "Só administrador" });
-        // Senha temporária digitada por quem cadastra (campo "Senha
-        // temporária" no formulário); o motoboy troca pela dele no 1º login.
-        const senhaTemporaria = senhaTemporariaDigitada(corpo.senhaTemporaria);
-        const telefone = textoValido(corpo.telefone, "telefone (login do motoboy)", { max: 20 }).replace(/\D/g, "");
-        if (telefone.length < 10 || telefone.length > 13) {
-          throw new ErroValidacao("Telefone inválido: digite o telefone do motoboy com DDD (é o login dele no app)");
+        if (!limiteConvite.permitir(lojaId))
+          return responder(res, 429, { erro: "Muitos convites seguidos. Aguarde um pouco." });
+        const conta = await mb.buscarContaPorCodigo(pool, corpo.codigo);
+        // Erro genérico: código inexistente e conta desativada iguais.
+        if (!conta || conta.ativo === false) {
+          await db.auditar(pool, lojaId, usuario.id, "vinculo.convite_codigo_invalido", {});
+          return responder(res, 404, { erro: "Código não encontrado. Confira o código com o motoboy." });
         }
-        const cpf = String(corpo.cpf ?? "").replace(/\D/g, "");
-        if (cpf && cpf.length !== 11) throw new ErroValidacao("CPF inválido: confira o campo CPF (11 dígitos) ou deixe em branco");
-        const [jaTelefone, jaPlatTelefone] = await Promise.all([
-          db.buscarUsuarioPorLogin(pool, telefone),
-          db.buscarAdminPlataformaPorLogin(pool, telefone),
-        ]);
-        if (jaTelefone || jaPlatTelefone) {
-          return responder(res, 409, { erro: "Já existe conta com este telefone" });
-        }
-        const senhaHash = await hashSenhaAsync(senhaTemporaria);
-        const motoboy = await naLoja(async (b, tx) => {
-          const m: Banco["motoboys"][number] = {
-            id: novoId(),
-            nome: textoValido(corpo.nome, "nome do motoboy", { max: 120 }),
-            telefone,
-            placa: textoValido(corpo.placa, "placa", { max: 10, obrigatorio: false }).toUpperCase(),
-            cpf,
-            ativoHoje: false,
-            status: "offline",
-            ordemFila: b.motoboys.length + 1,
-            diaria: numeroValido(corpo.diaria ?? 80, "diária", { min: 0, max: 100_000 }),
-          };
-          b.motoboys.push(m);
-          b.usuarios.push({
-            id: novoId(),
-            lojaId,
-            nome: m.nome,
-            login: telefone,
-            senhaHash,
-            perfil: "motoboy",
-            motoboyId: m.id,
-            ativo: true,
-            senhaTemporaria: true,
-          });
-          await db.auditar(tx, lojaId, usuario.id, "motoboy.criado", { motoboyId: m.id });
-          return motoboyPublico(m);
-        });
-        return responder(res, 201, {
-          motoboy,
-          login: telefone,
-          aviso: "Motoboy cadastrado com a senha temporária digitada; ele troca no primeiro login.",
+        const partes = conta.nome.split(/\s+/);
+        const previaNome = `${partes[0]} ${partes.length > 1 ? partes[partes.length - 1][0] + "." : ""}`.trim();
+        const placaMascarada = conta.placa
+          ? `${conta.placa.slice(0, 3)}•${conta.placa.slice(4)}` : "";
+        return responder(res, 200, {
+          previa: { nome: previaNome, placa: placaMascarada },
+          aviso: "Confira com o motoboy se é ele mesmo antes de enviar o convite.",
         });
       }
-      const rotaAtivo = caminho.match(/^\/api\/motoboys\/([^/]+)\/ativo$/);
+      if (metodo === "POST" && rota === "/api/motoboys/convidar") {
+        if (!ehAdmin) return responder(res, 403, { erro: "Só administrador" });
+        if (!limiteConvite.permitir(lojaId))
+          return responder(res, 429, { erro: "Muitos convites seguidos. Aguarde um pouco." });
+        const diaria = numeroValido(corpo.diaria ?? 80, "diária proposta", { min: 0, max: 100_000 });
+        const conta = await mb.buscarContaPorCodigo(pool, corpo.codigo);
+        if (!conta || conta.ativo === false) {
+          await db.auditar(pool, lojaId, usuario.id, "vinculo.convite_codigo_invalido", {});
+          return responder(res, 404, { erro: "Código não encontrado. Confira o código com o motoboy." });
+        }
+        const resultado = await db.emTransacao(pool, async (tx) => {
+          await tx.query("SELECT id FROM lojas WHERE id = $1 FOR UPDATE", [lojaId]);
+          const existente = (
+            await tx.query(
+              "SELECT * FROM motoboys WHERE loja_id = $1 AND conta_id = $2",
+              [lojaId, conta.id],
+            )
+          ).rows[0];
+          if (existente?.bloqueado_pelo_motoboy) {
+            throw new dom.ErroDominio("Este motoboy não aceita convites desta loja.");
+          }
+          if (existente && ["ativo", "suspenso"].includes(existente.status_vinculo)) {
+            throw new dom.ErroDominio("Este motoboy já está vinculado a esta loja.");
+          }
+          if (existente?.status_vinculo === "pendente" &&
+              existente.convite_expira_em > agora()) {
+            throw new dom.ErroDominio("Já há um convite pendente para este motoboy.");
+          }
+          if (existente?.status_vinculo === "recusado" && existente.respondido_em &&
+              Date.parse(existente.respondido_em) > Date.now() - 30 * 24 * 3600_000) {
+            throw new dom.ErroDominio(
+              "Ele recusou um convite recente desta loja. Aguarde 30 dias para convidar de novo.",
+            );
+          }
+          const pendentesLoja = Number((
+            await tx.query(
+              `SELECT COUNT(*) AS total FROM motoboys
+                WHERE loja_id = $1 AND status_vinculo = 'pendente'
+                  AND convite_expira_em > $2`,
+              [lojaId, agora()],
+            )
+          ).rows[0].total);
+          if (pendentesLoja >= 20)
+            throw new dom.ErroDominio("Muitos convites pendentes nesta loja. Cancele os antigos primeiro.");
+          const pendentesConta = Number((
+            await tx.query(
+              `SELECT COUNT(*) AS total FROM motoboys
+                WHERE conta_id = $1 AND status_vinculo = 'pendente'
+                  AND convite_expira_em > $2`,
+              [conta.id, agora()],
+            )
+          ).rows[0].total);
+          if (pendentesConta >= 10)
+            throw new dom.ErroDominio("Este motoboy já tem muitos convites pendentes. Tente depois.");
+          const expira = new Date(Date.now() + 7 * 24 * 3600_000).toISOString();
+          let vinculoId: string;
+          if (existente) {
+            vinculoId = existente.id;
+            await tx.query(
+              `UPDATE motoboys SET status_vinculo = 'pendente', desativado = false,
+                 ativo_hoje = false, status = 'offline', diaria = $2,
+                 diaria_alterada_em = $3, diaria_alterada_por = $4,
+                 convidado_por = $4, convidado_em = $3, convite_expira_em = $5,
+                 respondido_em = NULL, desligado_em = NULL, desligado_por = NULL,
+                 desligamento_motivo = NULL
+               WHERE id = $1`,
+              [vinculoId, diaria, agora(), usuario.nome, expira],
+            );
+          } else {
+            vinculoId = novoId();
+            const ordem = Number((
+              await tx.query(
+                "SELECT COALESCE(MAX(ordem_fila), 0) AS maximo FROM motoboys WHERE loja_id = $1",
+                [lojaId],
+              )
+            ).rows[0].maximo) + 1;
+            await tx.query(
+              `INSERT INTO motoboys (id, loja_id, nome, telefone, placa, cpf_cifrado,
+                 ativo_hoje, status, ordem_fila, diaria, diaria_alterada_em,
+                 diaria_alterada_por, conta_id, status_vinculo, convidado_por,
+                 convidado_em, convite_expira_em)
+               VALUES ($1,$2,$3,$4,$5,$6,false,'offline',$7,$8,$9,$10,$11,'pendente',$10,$9,$12)`,
+              [
+                vinculoId, lojaId, conta.nome, conta.telefone, conta.placa,
+                conta.cpf_cifrado, ordem, diaria, agora(), usuario.nome,
+                conta.id, expira,
+              ],
+            );
+          }
+          await db.auditar(tx, lojaId, usuario.id, "vinculo.convite_enviado", {
+            vinculoId, diaria,
+          });
+          return { vinculoId, expiraEm: expira };
+        });
+        return responder(res, 201, {
+          ok: true, ...resultado,
+          aviso: "Convite enviado. O motoboy aceita no aplicativo dele; o convite vale por 7 dias.",
+        });
+      }
+      if (metodo === "POST" && rota === "/api/motoboys") {
+        return responder(res, 400, {
+          erro: "A loja não cadastra mais o motoboy: ele cria a conta única no aplicativo e informa o código identificador; a loja convida pelo código.",
+        });
+      }
+      
+      const rotaAtivo = rota.match(/^\/api\/motoboys\/([^/]+)\/ativo$/);
       if (metodo === "POST" && rotaAtivo) {
         if (!ehLoja) return responder(res, 403, { erro: "Sem acesso" });
         const motoboy = await naLoja(async (b, tx) => {
@@ -1884,7 +2315,7 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
         });
         return responder(res, 200, { motoboy });
       }
-      const rotaDiaria = caminho.match(/^\/api\/motoboys\/([^/]+)\/diaria$/);
+      const rotaDiaria = rota.match(/^\/api\/motoboys\/([^/]+)\/diaria$/);
       if (metodo === "POST" && rotaDiaria) {
         if (!ehAdmin) return responder(res, 403, { erro: "Só administrador" });
         const motoboy = await naLoja(async (b, tx) => {
@@ -1942,12 +2373,12 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
                 textoValido(c.codigoClienteEsperado, "código do cliente", { max: 32 }),
               ),
       });
-      if (metodo === "POST" && caminho === "/api/pedidos") {
+      if (metodo === "POST" && rota === "/api/pedidos") {
         if (!ehLoja) return responder(res, 403, { erro: "Sem acesso" });
         const pedido = await naLoja((b) => pedidoParaLoja(dom.criarPedido(b, validarNovoPedido(corpo))));
         return responder(res, 201, { pedido });
       }
-      if (metodo === "POST" && caminho === "/api/despachar") {
+      if (metodo === "POST" && rota === "/api/despachar") {
         if (!ehLoja) return responder(res, 403, { erro: "Sem acesso" });
         const pedidoIds = listaIdsValida(corpo.pedidoIds, "pedidos");
         const motoboyId = textoValido(corpo.motoboyId, "motoboy", { max: 64 });
@@ -1982,11 +2413,11 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
               : "desligado",
         });
       }
-      const rotaSaldo = caminho.match(/^\/api\/saldos-a-devolver\/([^/]+)\/confirmar$/);
+      const rotaSaldo = rota.match(/^\/api\/saldos-a-devolver\/([^/]+)\/confirmar$/);
       if (metodo === "POST" && rotaSaldo) {
-        // Loja e despachante confirmam o recebimento (o nome de quem
-        // confirmou aparece para o motoboy); motoboy não confirma o próprio.
-        if (!ehLoja) return responder(res, 403, { erro: "Só a loja/despachante confirma o recebimento de valores" });
+        // A loja confirma o recebimento (o nome de quem confirmou aparece
+        // para o motoboy); motoboy não confirma o próprio.
+        if (!ehLoja) return responder(res, 403, { erro: "Só a loja confirma o recebimento de valores" });
         const saldo = await naLoja(async (b, tx) => {
           const confirmado = dom.confirmarRecebimentoValor(b, rotaSaldo[1], usuario.nome);
           await db.auditar(tx, lojaId, usuario.id, "valor.recebimento_confirmado", {
@@ -1998,13 +2429,13 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
         });
         return responder(res, 200, { saldo });
       }
-      const rotaPedido = caminho.match(/^\/api\/pedidos\/([^/]+)\/([a-z-]+)$/);
+      const rotaPedido = rota.match(/^\/api\/pedidos\/([^/]+)\/([a-z-]+)$/);
       if (metodo === "POST" && rotaPedido) {
         const [, id, acao] = rotaPedido;
         // Cancelamento não existe no RotaCerta (logística): a loja cancela
         // direto no painel do iFood. Decisão de pagamento da rota
         // cancelada e encerramento manual são só do administrador;
-        // despachar/retornar/código de devolução também são do despachante.
+        // despachar/retornar/código de devolução são da loja.
         if (
           ["decidir-pagamento-cancelamento", "encerrar-preso", "aprovar-localizacao", "nao-devolvido"].includes(acao) &&
           !ehAdmin
@@ -2085,8 +2516,8 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
           });
         }
         if (acao === "nao-devolvido") {
-          // Pedido não devolvido: decisão financeira só da loja
-          // (despachante não). Cancela o prazo automático de 24h.
+          // Pedido não devolvido: decisão financeira só da loja.
+          // Cancela o prazo automático de 24h.
           if (!ehAdmin)
             return responder(res, 403, { erro: "Só a loja decide o desconto de pedido não devolvido" });
           const opcao = opcaoValida(corpo.opcao, "opção", ["nenhum", "parcial", "total"] as const);
@@ -2370,10 +2801,339 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
         return responder(res, 403, { erro: "Ação não permitida para este perfil" });
       }
 
+      // ---- conta global do motoboy ----
+      if (usuario.perfil === "motoboy" && contaMotoboyId) {
+        const contaAtual = async () => {
+          const conta = await mb.buscarContaPorId(pool, contaMotoboyId);
+          if (!conta) throw new ErroHttp(404, "Conta não encontrada");
+          return conta;
+        };
+        const resumoConta = async () => {
+          const conta = await contaAtual();
+          const vinculos = await mb.vinculosDaConta(pool, contaMotoboyId);
+          const agoraIso = agora();
+          return {
+            conta: mb.contaCompleta(conta),
+            codigoIdentificador: decifrar(conta.codigo_cifrado),
+            finalidadeCadastro: mb.FINALIDADE_CADASTRO,
+            lojaAtivaId: conta.loja_ativa_id ?? undefined,
+            vinculos: vinculos.filter((v) => ["ativo", "suspenso"].includes(v.statusVinculo)),
+            convites: vinculos.filter(
+              (v) => v.statusVinculo === "pendente" &&
+                (!v.conviteExpiraEm || v.conviteExpiraEm > agoraIso),
+            ),
+            lojasTrabalhadas: vinculos
+              .filter((v) => v.statusVinculo === "desligado")
+              .map((v) => ({ ...v, saldoFinal: mb.classificarSaldoFinal(v.saldo) })),
+          };
+        };
+        if (metodo === "GET" && rota === "/api/motoboy/conta") {
+          return responder(res, 200, await resumoConta());
+        }
+        if (metodo === "GET" && rota === "/api/motoboy/conta/exportar") {
+          const resumo = await resumoConta();
+          const extratos = [];
+          for (const v of [...resumo.vinculos, ...resumo.lojasTrabalhadas]) {
+            extratos.push(await mb.extratoVinculo(pool, contaMotoboyId, v.vinculoId));
+          }
+          await db.auditar(pool, null, contaMotoboyId, "motoboy.dados_exportados", {});
+          return responder(res, 200, { exportadoEm: agora(), ...resumo, extratos });
+        }
+        if (metodo === "POST" && rota === "/api/motoboy/conta/completar-identificacao") {
+          // Conta migrada do modelo antigo completa a identificação (D3).
+          const conta = await contaAtual();
+          const dados = mb.validarIdentificacao({ ...corpo, telefone: conta.telefone });
+          const jaCpf = await pool.query(
+            "SELECT id FROM contas_motoboy WHERE cpf_hash = $1 AND id <> $2",
+            [hashSensivel(dados.cpf, "cpf"), contaMotoboyId],
+          );
+          if (jaCpf.rows.length)
+            return responder(res, 409, { erro: "Este CPF já tem conta no RotaCerta. Fale com o suporte." });
+          await pool.query(
+            `UPDATE contas_motoboy SET nome = $2, email = $3, cpf_cifrado = $4,
+               cpf_hash = $5, data_nascimento_cifrada = $6, endereco_cifrado = $7,
+               cnh_cifrada = $8, placa = $9, identificacao_pendente = false,
+               termos_aceitos_em = COALESCE(termos_aceitos_em, $10),
+               termos_versao = COALESCE(termos_versao, $11), atualizado_em = $10
+             WHERE id = $1`,
+            [
+              contaMotoboyId, dados.nome, dados.email ?? conta.email,
+              cifrar(dados.cpf), hashSensivel(dados.cpf, "cpf"),
+              cifrar(dados.dataNascimento), cifrar(JSON.stringify(dados.endereco)),
+              cifrar(JSON.stringify(dados.cnh)), dados.placa, agora(), mb.TERMOS_VERSAO,
+            ],
+          );
+          await db.auditar(pool, null, contaMotoboyId, "motoboy.identificacao_completada", {});
+          return responder(res, 200, { ok: true, ...(await resumoConta()) });
+        }
+        if (metodo === "POST" && rota === "/api/motoboy/conta/editar") {
+          // Edita dados de contato/veículo/endereço. CPF e telefone só pelo
+          // suporte (identidade/login não mudam por aqui).
+          const conta = await contaAtual();
+          if (conta.identificacao_pendente) {
+            return responder(res, 400, {
+              erro: "Complete sua identificação primeiro (nome completo, CPF, nascimento, endereço e CNH).",
+              identificacaoPendente: true,
+            });
+          }
+          const atual = mb.contaCompleta(conta);
+          const dados = mb.validarIdentificacao({
+            nome: corpo.nome ?? atual.nome,
+            telefone: conta.telefone,
+            email: corpo.email ?? atual.email,
+            cpf: atual.cpf,
+            dataNascimento: corpo.dataNascimento ?? atual.dataNascimento,
+            endereco: corpo.endereco ?? atual.endereco,
+            placa: corpo.placa ?? atual.placa,
+            cnh: corpo.cnh ?? atual.cnh,
+          });
+          await pool.query(
+            `UPDATE contas_motoboy SET nome = $2, email = $3,
+               data_nascimento_cifrada = $4, endereco_cifrado = $5,
+               cnh_cifrada = $6, placa = $7, atualizado_em = $8 WHERE id = $1`,
+            [
+              contaMotoboyId, dados.nome, dados.email ?? null,
+              cifrar(dados.dataNascimento), cifrar(JSON.stringify(dados.endereco)),
+              cifrar(JSON.stringify(dados.cnh)), dados.placa, agora(),
+            ],
+          );
+          await db.auditar(pool, null, contaMotoboyId, "motoboy.conta_editada", {});
+          return responder(res, 200, { ok: true, ...(await resumoConta()) });
+        }
+        if (metodo === "POST" && rota === "/api/motoboy/codigo/regenerar") {
+          const conta = await contaAtual();
+          if (!limiteConfirmacaoSenha.permitir(`conta:${contaMotoboyId}`))
+            return responder(res, 429, { erro: "Muitas tentativas. Tente em 15 minutos." });
+          if (!(await verificarSenhaAsync(String(corpo.senhaAtual ?? ""), conta.senha_hash)))
+            return responder(res, 401, { erro: "Senha atual incorreta" });
+          const codigo = gerarCodigoMotoboy();
+          await pool.query(
+            `UPDATE contas_motoboy SET codigo_hash = $2, codigo_cifrado = $3,
+               codigo_gerado_em = $4, atualizado_em = $4 WHERE id = $1`,
+            [contaMotoboyId, hashSensivel(codigo, "codigo"), cifrar(codigo), agora()],
+          );
+          await db.auditar(pool, null, contaMotoboyId, "motoboy.codigo_regenerado", {});
+          return responder(res, 200, {
+            ok: true, codigoIdentificador: codigo,
+            aviso: "Código novo gerado. O código antigo não vale mais para convites.",
+          });
+        }
+        const rotaConvite = rota.match(/^\/api\/motoboy\/convites\/([^/]+)\/responder$/);
+        if (metodo === "POST" && rotaConvite) {
+          const aceitar = corpo.aceitar === true;
+          const bloquear = corpo.bloquear === true;
+          const conta = await contaAtual();
+          if (aceitar && conta.identificacao_pendente) {
+            return responder(res, 400, {
+              erro: "Complete sua identificação antes de aceitar um novo vínculo.",
+              identificacaoPendente: true,
+            });
+          }
+          const resultado = await db.emTransacao(pool, async (tx) => {
+            const vinculo = (
+              await tx.query(
+                `SELECT m.*, l.nome AS loja_nome FROM motoboys m
+                   JOIN lojas l ON l.id = m.loja_id
+                  WHERE m.id = $1 AND m.conta_id = $2 FOR UPDATE`,
+                [rotaConvite[1], contaMotoboyId],
+              )
+            ).rows[0];
+            if (!vinculo || vinculo.status_vinculo !== "pendente" ||
+                (vinculo.convite_expira_em && vinculo.convite_expira_em <= agora())) {
+              throw new dom.ErroDominio("Convite não encontrado ou expirado");
+            }
+            await tx.query(
+              `UPDATE motoboys SET status_vinculo = $2, respondido_em = $3,
+                 bloqueado_pelo_motoboy = $4, desativado = $5,
+                 ativo_hoje = false, status = 'offline',
+                 ultima_atividade_em = CASE WHEN $2 = 'ativo' THEN $3
+                                            ELSE ultima_atividade_em END,
+                 aviso_15_dias_em = NULL
+               WHERE id = $1`,
+              [
+                vinculo.id, aceitar ? "ativo" : "recusado", agora(),
+                bloquear, !aceitar,
+              ],
+            );
+            await db.auditar(tx, vinculo.loja_id, contaMotoboyId,
+              aceitar ? "vinculo.convite_aceito" : "vinculo.convite_recusado",
+              { vinculoId: vinculo.id, bloquear });
+            return { lojaNome: vinculo.loja_nome, lojaId: vinculo.loja_id };
+          });
+          return responder(res, 200, {
+            ok: true, ...resultado,
+            aviso: aceitar
+              ? `Vínculo com ${resultado.lojaNome} ativo. Toque em "Trabalhar nesta loja" para entrar na escala.`
+              : "Convite recusado.",
+            ...(await resumoConta()),
+          });
+        }
+        const rotaSairVinculo = rota.match(/^\/api\/motoboy\/vinculos\/([^/]+)\/sair$/);
+        if (metodo === "POST" && rotaSairVinculo) {
+          const resultado = await db.emTransacao(pool, async (tx) => {
+            const vinculo = (
+              await tx.query(
+                `SELECT * FROM motoboys WHERE id = $1 AND conta_id = $2 FOR UPDATE`,
+                [rotaSairVinculo[1], contaMotoboyId],
+              )
+            ).rows[0];
+            if (!vinculo || !["ativo", "suspenso"].includes(vinculo.status_vinculo)) {
+              throw new dom.ErroDominio("Vínculo não encontrado");
+            }
+            const emRota = (
+              await tx.query(
+                `SELECT id FROM pedidos WHERE loja_id = $1 AND motoboy_id = $2
+                   AND status IN ('despachado','devolucao_pendente') LIMIT 1`,
+                [vinculo.loja_id, vinculo.id],
+              )
+            ).rows.length;
+            if (emRota) {
+              throw new dom.ErroDominio(
+                "Conclua o pedido em rota/devolução antes de sair desta loja",
+              );
+            }
+            await tx.query(
+              `UPDATE motoboys SET status_vinculo = 'desligado', desativado = true,
+                 ativo_hoje = false, status = 'offline', localizacao = NULL,
+                 desligado_em = $2, desligado_por = 'motoboy'
+               WHERE id = $1`,
+              [vinculo.id, agora()],
+            );
+            await tx.query(
+              `UPDATE contas_motoboy SET loja_ativa_id = NULL, loja_ativa_desde = NULL,
+                 atualizado_em = $3 WHERE id = $1 AND loja_ativa_id = $2`,
+              [contaMotoboyId, vinculo.loja_id, agora()],
+            );
+            await db.auditar(tx, vinculo.loja_id, contaMotoboyId, "vinculo.desligado_motoboy", {
+              vinculoId: vinculo.id,
+            });
+            return { ok: true };
+          });
+          return responder(res, 200, { ...resultado, ...(await resumoConta()) });
+        }
+        if (metodo === "POST" && rota === "/api/motoboy/loja-ativa") {
+          const vinculoId = textoValido(corpo.vinculoId, "loja", { max: 64 });
+          const conta = await contaAtual();
+          const resultado = await db.emTransacao(pool, async (tx) => {
+            // Travas em ordem fixa (loja -> conta) contra corrida com despacho.
+            const alvo = (
+              await tx.query(
+                `SELECT m.id, m.loja_id, m.status_vinculo, l.nome AS loja_nome,
+                        l.ativa AS loja_ativa
+                   FROM motoboys m JOIN lojas l ON l.id = m.loja_id
+                  WHERE m.id = $1 AND m.conta_id = $2`,
+                [vinculoId, contaMotoboyId],
+              )
+            ).rows[0];
+            if (!alvo || alvo.status_vinculo !== "ativo") {
+              throw new dom.ErroDominio("Você não está vinculado ativo a esta loja");
+            }
+            if (alvo.loja_ativa === false) {
+              throw new dom.ErroDominio("Esta loja está desativada no RotaCerta");
+            }
+            if (conta.identificacao_pendente &&
+                conta.loja_ativa_id && conta.loja_ativa_id !== alvo.loja_id) {
+              throw new dom.ErroDominio(
+                "Complete sua identificação antes de trocar de loja",
+              );
+            }
+            await tx.query("SELECT id FROM lojas WHERE id = $1 FOR UPDATE", [alvo.loja_id]);
+            if (conta.loja_ativa_id && conta.loja_ativa_id !== alvo.loja_id) {
+              await tx.query("SELECT id FROM lojas WHERE id = $1 FOR UPDATE", [
+                conta.loja_ativa_id,
+              ]);
+              const pendente = (
+                await tx.query(
+                  `SELECT p.codigo, p.status FROM pedidos p
+                     JOIN motoboys m ON m.id = p.motoboy_id
+                    WHERE p.loja_id = $1 AND m.conta_id = $2
+                      AND p.status IN ('despachado','devolucao_pendente') LIMIT 1`,
+                  [conta.loja_ativa_id, contaMotoboyId],
+                )
+              ).rows[0];
+              if (pendente) {
+                throw new dom.ErroDominio(
+                  pendente.status === "devolucao_pendente"
+                    ? `Conclua a devolução do pedido #${pendente.codigo} na loja atual antes de trocar`
+                    : `Conclua o pedido #${pendente.codigo} em rota na loja atual antes de trocar`,
+                );
+              }
+              // Sai da escala/status/localização da loja anterior.
+              await tx.query(
+                `UPDATE motoboys SET ativo_hoje = false, status = 'offline',
+                   localizacao = NULL
+                 WHERE conta_id = $1 AND loja_id = $2`,
+                [contaMotoboyId, conta.loja_ativa_id],
+              );
+            }
+            await tx.query(
+              `UPDATE contas_motoboy SET loja_ativa_id = $2, loja_ativa_desde = $3,
+                 atualizado_em = $3 WHERE id = $1`,
+              [contaMotoboyId, alvo.loja_id, agora()],
+            );
+            // D1: selecionar a loja já entra na escala dela.
+            await tx.query(
+              `UPDATE motoboys SET ativo_hoje = true, status = 'na_loja',
+                 ultima_atividade_em = $2, aviso_15_dias_em = NULL WHERE id = $1`,
+              [alvo.id, agora()],
+            );
+            await db.auditar(tx, alvo.loja_id, contaMotoboyId, "motoboy.loja_ativa_selecionada", {
+              vinculoId: alvo.id,
+            });
+            return { lojaId: alvo.loja_id, lojaNome: alvo.loja_nome, vinculoId: alvo.id };
+          });
+          return responder(res, 200, { ok: true, ...resultado, ...(await resumoConta()) });
+        }
+        if (metodo === "GET" && rota === "/api/motoboy/faturamento") {
+          const vinculos = await mb.vinculosDaConta(pool, contaMotoboyId);
+          return responder(res, 200, {
+            lojas: vinculos
+              .filter((v) => ["ativo", "suspenso"].includes(v.statusVinculo))
+              .map((v) => ({
+                vinculoId: v.vinculoId, lojaNome: v.lojaNome, saldo: v.saldo,
+                saldoBruto: v.saldoBruto, totalADevolver: v.totalADevolver,
+                rotas: v.rotas, ehLojaAtiva: v.ehLojaAtiva,
+              })),
+            lojasTrabalhadas: vinculos
+              .filter((v) => v.statusVinculo === "desligado")
+              .map((v) => ({
+                vinculoId: v.vinculoId, lojaNome: v.lojaNome, saldo: v.saldo,
+                saldoFinal: mb.classificarSaldoFinal(v.saldo),
+                desligadoEm: v.desligadoEm,
+              })),
+          });
+        }
+        const rotaExtrato = rota.match(/^\/api\/motoboy\/faturamento\/([^/]+)$/);
+        if (metodo === "GET" && rotaExtrato) {
+          const extrato = await mb.extratoVinculo(pool, contaMotoboyId, rotaExtrato[1]);
+          if (!extrato) return responder(res, 404, { erro: "Loja não encontrada no seu cadastro" });
+          return responder(res, 200, extrato);
+        }
+      }
+
       // ---- visão do motoboy (só os dados dele, só da loja dele) ----
-      if (metodo === "GET" && caminho === "/api/meu") {
-        if (usuario.perfil !== "motoboy" || !usuario.motoboyId) {
+      if (metodo === "GET" && rota === "/api/meu") {
+        if (usuario.perfil !== "motoboy" || !contaMotoboyId) {
           return responder(res, 403, { erro: "Só motoboy" });
+        }
+        if (!lojaId || !usuario.motoboyId) {
+          const conta = await mb.buscarContaPorId(pool, contaMotoboyId);
+          const vinculos = await mb.vinculosDaConta(pool, contaMotoboyId);
+          return responder(res, 200, {
+            semLojaAtiva: true,
+            loja: null,
+            eu: conta ? mb.contaMascarada(conta) : null,
+            codigoIdentificador: conta ? decifrar(conta.codigo_cifrado) : "",
+            identificacaoPendente: conta?.identificacao_pendente === true,
+            vinculos: vinculos.filter((v) => ["ativo", "suspenso"].includes(v.statusVinculo)),
+            convites: vinculos.filter((v) => v.statusVinculo === "pendente"),
+            lojasTrabalhadas: vinculos
+              .filter((v) => v.statusVinculo === "desligado")
+              .map((v) => ({ ...v, saldoFinal: mb.classificarSaldoFinal(v.saldo) })),
+            pedidos: [], lancamentos: [], saldosADevolver: [],
+            solicitacoes: [], mensagens: [], chatNaoLidas: 0,
+            saldo: 0, saldoBruto: 0, totalADevolver: 0, entregasTotal: 0,
+          });
         }
         const id = usuario.motoboyId;
         const enxuto = req.headers["x-rotacerta-estado"] === "2";
@@ -2420,15 +3180,29 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
             ).length,
           };
         });
-        return responder(res, 200, meu);
+        const [contaMeu, vinculosMeu] = await Promise.all([
+          mb.buscarContaPorId(pool, contaMotoboyId),
+          mb.vinculosDaConta(pool, contaMotoboyId),
+        ]);
+        return responder(res, 200, {
+          ...meu,
+          semLojaAtiva: false,
+          codigoIdentificador: contaMeu ? decifrar(contaMeu.codigo_cifrado) : "",
+          identificacaoPendente: contaMeu?.identificacao_pendente === true,
+          vinculos: vinculosMeu.filter((v) => ["ativo", "suspenso"].includes(v.statusVinculo)),
+          convites: vinculosMeu.filter((v) => v.statusVinculo === "pendente"),
+          lojasTrabalhadas: vinculosMeu
+            .filter((v) => v.statusVinculo === "desligado")
+            .map((v) => ({ ...v, saldoFinal: mb.classificarSaldoFinal(v.saldo) })),
+        });
       }
-      if (metodo === "POST" && caminho === "/api/meu/reordenar") {
+      if (metodo === "POST" && rota === "/api/meu/reordenar") {
         if (!usuario.motoboyId) return responder(res, 403, { erro: "Só motoboy" });
         const ids = listaIdsValida(corpo.pedidoIds, "pedidos");
         await naLoja((b) => dom.reordenarEntregas(b, usuario.motoboyId!, ids));
         return responder(res, 200, { ok: true });
       }
-      if (metodo === "POST" && caminho === "/api/meu/localizacao") {
+      if (metodo === "POST" && rota === "/api/meu/localizacao") {
         if (!usuario.motoboyId) return responder(res, 403, { erro: "Só motoboy" });
         const lat = numeroValido(corpo.lat, "latitude", { min: -90, max: 90 });
         const lng = numeroValido(corpo.lng, "longitude", { min: -180, max: 180 });
@@ -2440,11 +3214,46 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
       }
 
       // ---- chat ----
-      if (metodo === "POST" && caminho === "/api/chat") {
+      // Contexto: loja ativa do motoboy, ou vínculo informado para acerto
+      // após desvinculo com pendência financeira (D5). A loja conversa com
+      // vinculados; desligado só enquanto houver pendência.
+      const contextoChat = async (): Promise<{ lojaChat: string; vinculoChat: string }> => {
+        if (ehLoja) {
+          return { lojaChat: lojaId, vinculoChat: textoValido(corpo.motoboyId, "motoboy", { max: 64 }) };
+        }
+        if (typeof corpo.vinculoId === "string" && corpo.vinculoId) {
+          const vinculos = await mb.vinculosDaConta(pool, contaMotoboyId!);
+          const v = vinculos.find((x) => x.vinculoId === corpo.vinculoId);
+          if (!v) throw new ErroHttp(404, "Loja não encontrada no seu cadastro");
+          if (v.statusVinculo !== "ativo" && !v.pendenciaFinanceira) {
+            throw new ErroHttp(403, "Chat encerrado: vínculo desligado e sem pendência de acerto");
+          }
+          return { lojaChat: v.lojaId, vinculoChat: v.vinculoId };
+        }
+        if (!lojaId || !usuario.motoboyId) {
+          throw new ErroHttp(409, "Escolha a loja ativa ou abra o chat pelo extrato da loja do acerto");
+        }
+        return { lojaChat: lojaId, vinculoChat: usuario.motoboyId };
+      };
+      const pendenciaNoEstado = (b: Banco, vinculoId: string): boolean =>
+        dom.saldoMotoboy(b, vinculoId) !== 0 ||
+        dom.totalADevolverMotoboy(b, vinculoId) > 0 ||
+        b.solicitacoes.some((x) => x.motoboyId === vinculoId && x.status === "pendente") ||
+        b.pedidos.some((x) => x.motoboyId === vinculoId &&
+          x.pagamentoRotaCancelada?.status === "pendente");
+      if (metodo === "POST" && rota === "/api/chat") {
         const texto = textoValido(corpo.texto, "mensagem", { max: 500 });
-        const motoboyId = ehLoja ? textoValido(corpo.motoboyId, "motoboy", { max: 64 }) : usuario.motoboyId!;
-        const mensagem = await naLoja((b) => {
-          if (!b.motoboys.some((m) => m.id === motoboyId)) throw new dom.ErroDominio("Motoboy não encontrado");
+        const { lojaChat, vinculoChat: motoboyId } = await contextoChat();
+        const mensagem = await db.comLoja(pool, lojaChat, (b) => {
+          const vinculo = b.motoboys.find((m) => m.id === motoboyId);
+          if (!vinculo) throw new dom.ErroDominio("Motoboy não encontrado");
+          if (vinculo.statusVinculo === "pendente" || vinculo.statusVinculo === "recusado") {
+            throw new dom.ErroDominio("Convite ainda não aceito: chat abre após o aceite");
+          }
+          if (vinculo.statusVinculo !== "ativo" && !pendenciaNoEstado(b, motoboyId)) {
+            throw new dom.ErroDominio("Chat encerrado: vínculo desligado e sem pendência de acerto");
+          }
+          vinculo.ultimaAtividadeEm = agora();
           const msg: Banco["mensagens"][number] = {
             id: novoId(),
             motoboyId,
@@ -2460,9 +3269,9 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
       }
 
       // Abrir a conversa marca como lida (bolinha vermelha some).
-      if (metodo === "POST" && caminho === "/api/chat/marcar-lido") {
-        const motoboyId = ehLoja ? textoValido(corpo.motoboyId, "motoboy", { max: 64 }) : usuario.motoboyId!;
-        const marcadas = await naLoja((b) => {
+      if (metodo === "POST" && rota === "/api/chat/marcar-lido") {
+        const { lojaChat, vinculoChat: motoboyId } = await contextoChat();
+        const marcadas = await db.comLoja(pool, lojaChat, (b) => {
           let n = 0;
           for (const m of b.mensagens) {
             if (m.motoboyId !== motoboyId) continue;
@@ -2479,7 +3288,7 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
       }
 
       // ---- faturamento: pagamento e vale ----
-      if (metodo === "POST" && caminho === "/api/financeiro/solicitar") {
+      if (metodo === "POST" && rota === "/api/financeiro/solicitar") {
         if (!ehAdmin) return responder(res, 403, { erro: "Só administrador" });
         const motoboyId = textoValido(corpo.motoboyId, "motoboy", { max: 64 });
         const tipo = opcaoValida(corpo.tipo, "tipo", ["pagamento", "vale"] as const);
@@ -2492,19 +3301,29 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
         });
         return responder(res, 201, { solicitacao });
       }
-      const rotaFin = caminho.match(/^\/api\/financeiro\/([^/]+)\/resolver$/);
+      const rotaFin = rota.match(/^\/api\/financeiro\/([^/]+)\/resolver$/);
       if (metodo === "POST" && rotaFin) {
-        if (!usuario.motoboyId) return responder(res, 403, { erro: "Só o motoboy confirma/aceita" });
-        const resultado = await naLoja(async (b, tx) => {
-          const s = dom.resolverFinanceiro(b, rotaFin[1], usuario.motoboyId!, corpo.aceitar === true, usuario.nome);
-          await db.auditar(tx, lojaId, usuario.id, `financeiro.${s.tipo}_${s.status}`, { valor: s.valor });
-          return { solicitacao: s, saldo: dom.saldoMotoboy(b, usuario.motoboyId!) };
+        if (!contaMotoboyId) return responder(res, 403, { erro: "Só o motoboy confirma/aceita" });
+        let lojaFin = lojaId;
+        let vinculoFin = usuario.motoboyId;
+        if (typeof corpo.vinculoId === "string" && corpo.vinculoId) {
+          const vinculos = await mb.vinculosDaConta(pool, contaMotoboyId);
+          const v = vinculos.find((x) => x.vinculoId === corpo.vinculoId);
+          if (!v) return responder(res, 404, { erro: "Loja não encontrada no seu cadastro" });
+          lojaFin = v.lojaId;
+          vinculoFin = v.vinculoId;
+        }
+        if (!lojaFin || !vinculoFin) return responder(res, 409, { erro: "Escolha a loja do acerto" });
+        const resultado = await db.comLoja(pool, lojaFin, async (b, tx) => {
+          const s = dom.resolverFinanceiro(b, rotaFin[1], vinculoFin!, corpo.aceitar === true, usuario.nome);
+          await db.auditar(tx, lojaFin, usuario.id, `financeiro.${s.tipo}_${s.status}`, { valor: s.valor });
+          return { solicitacao: s, saldo: dom.saldoMotoboy(b, vinculoFin!) };
         });
         return responder(res, 200, resultado);
       }
 
       // ---- administração: exportação e expurgo LGPD ----
-      if (metodo === "POST" && caminho === "/api/admin/exportar") {
+      if (metodo === "POST" && rota === "/api/admin/exportar") {
         if (!ehAdmin) return responder(res, 403, { erro: "Só administrador" });
         await confirmarSenhaAdmin();
         const dados = await naLoja(
@@ -2530,7 +3349,7 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
         });
         return responder(res, 200, dados);
       }
-      if (metodo === "POST" && caminho === "/api/admin/expurgo") {
+      if (metodo === "POST" && rota === "/api/admin/expurgo") {
         if (!ehAdmin) return responder(res, 403, { erro: "Só administrador" });
         const resultado = await db.expurgarDadosAntigos(pool, 90, 180, lojaId);
         await db.auditar(pool, lojaId, usuario.id, "lgpd.expurgo", { ...resultado });
@@ -2581,6 +3400,7 @@ async function principal(): Promise<void> {
   // Prazo de 24h da devolução: encerra automático (sem desconto) mesmo
   // sem ninguém abrir a tela.
   const verificarPrazos = async () => {
+    await mb.processarDesvinculosAutomaticos(pool).catch(() => undefined);
     const lojas = await db.listarLojasPlataforma(pool).catch(() => []);
     for (const loja of lojas) {
       await db.comLoja(pool, loja.id, async (b, tx) => {

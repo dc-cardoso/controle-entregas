@@ -36,7 +36,7 @@ logística**, do despacho em diante, e não solicita cancelamento.
   configura os administradores de cada loja e provisiona loja nova com
   senha temporária. Não enxerga pedidos nem faturamento das lojas.
 - APKs (projeto irmão `controle-entregas-apk`): **RotaCerta Loja**,
-  **RotaCerta Despachante** e **RotaCerta Motoboy**, ícones/pacotes
+  **RotaCerta Motoboy**, ícones/pacotes
   distintos, já configurados para a API hospedada (sem seletor de servidor
   e sem modo offline), login digitado.
 - **Despachados** em aba própria (quem está com cada pedido e desde
@@ -140,12 +140,13 @@ de migração.
    digitadas para ajuste fino. Depois, o administrador pode corrigir o
    ponto em **Configurações → Localização da loja**.
 3. Você já entra logado como administrador (sem precisar relogar ao
-   recarregar). Cadastre despachante e motoboys digitando uma **senha
-   temporária** para cada um (10+ caracteres, letras e números; motoboy entra
-   pelo telefone) e repasse — no primeiro login cada um troca pela própria
-   senha. Esqueceu? **Resetar senha** no card da pessoa digita uma nova
-   temporária e derruba as sessões. Ajuste a tabela de valores com a loja
-   fechada e abra a loja.
+   recarregar). Administradores novos você cadastra digitando uma **senha
+   temporária** (10+ caracteres, letras e números) e repassa — no primeiro
+   login a pessoa troca pela própria senha. **Motoboy não é cadastrado pela
+   loja**: ele cria a conta única dele no aplicativo (identificação
+   completa), informa o **código identificador** e você convida pelo painel;
+   ele aceita no app. Ajuste a tabela de valores com a loja fechada e abra
+   a loja.
 4. Nos APKs não há o que configurar: eles já nascem apontando para a API
    hospedada, com login digitado.
 
@@ -210,7 +211,7 @@ incertezas em `docs/ifood-sandbox.md`.
 - **Cancelamento**: só no painel do iFood. Cancelado sem despacho some
   das telas; já despachado permanece na aba Despachados e na tela do
   motoboy como "cancelado — retornar à loja": ele volta com o pedido,
-  solicita o código de devolução à loja/despachante (pode pedir pelo
+  solicita o código de devolução à loja (pode pedir pelo
   chat) e a devolução só conclui com o código. A loja decide o pagamento
   da rota: integral, metade ou nenhum.
 - **Diária por turno**: a loja configura manhã/tarde/noite (ativos,
@@ -220,24 +221,31 @@ incertezas em `docs/ifood-sandbox.md`.
   dentro do horário do turno; rota recebida antes do turno e concluída
   depois não gera a diária do novo turno. Registro auditável com turno,
   data de início do turno e pedido que gerou.
-- **Retornar pedido despachado**: loja/despachante desfaz o despacho
+- **Retornar pedido despachado**: a loja desfaz o despacho
   local (volta à fila como pronto, com auditoria) sem comunicar o iFood,
   para trocar o motoboy. Não gera taxa nem diária.
-- **Despachante**: vê fila, Despachados e motoboys; despacha, retorna
-  pedido, gera código de devolução, controla a escala, usa o chat e
-  **pode receber valores** dos motoboys (o nome dele aparece como quem
-  confirmou o recebimento). **Não** acessa configurações, integração
-  iFood, mapa/valores, faturamento, cadastro/edição de usuários e
-  motoboys nem a plataforma, e **não** decide desconto de pedido não
-  devolvido — imposto no servidor, não só na tela.
-  Cadastro pela loja com senha temporária digitada + troca obrigatória.
+- **Motoboy separado da loja (v1.11)**: conta única do motoboy, com
+  identificação completa (nome, CPF validado, nascimento, endereço,
+  telefone, placa e CNH — cifrados, mascarados no dia a dia, visualização
+  completa só pela loja vinculada ou pela plataforma, com motivo, senha e
+  auditoria). Vínculo por convite da loja + aceite dele; ativo em **uma
+  loja por vez** (selecionar já entra na escala; troca bloqueada em rota ou
+  devolução pendente; pedidos/chat de operação só da loja ativa).
+  Faturamento com botões por loja e **Lojas onde trabalhei** com extrato e
+  saldo final mesmo após desligamento; chat de acerto aberto só até a
+  pendência zerar. Sem atividade por mais de **15 dias**, o vínculo é
+  desfeito automaticamente, com aviso prévio e renovação pela loja.
+  Recuperação de senha do motoboy é pelo suporte (plataforma). O perfil de
+  despachante foi eliminado: o administrador faz tudo, inclusive receber
+  valores com o nome dele. A plataforma (`/plataforma`) lista e pesquisa
+  todos os motoboys (nome, telefone ou CPF) com ficha e auditoria.
 - **Chat**: botão flutuante no canto inferior direito em todas as telas,
-  com bolinha vermelha de não-lidas. Loja/despachante escolhem o motoboy
-  ativo; o motoboy abre direto a conversa com a loja.
+  com bolinha vermelha de não-lidas. A loja escolhe o motoboy
+  vinculado; o motoboy abre direto a conversa com a loja ativa.
 - **Valores recebidos**: dinheiro/notinha da maquininha recebidos na
   entrega viram **saldo a devolver** do motoboy (pedido, valor, forma e
-  horário), descontando do saldo a receber dele até a loja ou o
-  despachante confirmar o recebimento na aba **Valores a receber**
+  horário), descontando do saldo a receber dele até a loja confirmar o
+  recebimento na aba **Valores a receber**
   (seleciona o motoboy e toca no valor); depois, o motoboy vê quem
   confirmou (nome) e o horário no histórico.
 - **Pedido não devolvido**: cancelado já despachado tem **24h do

@@ -143,7 +143,7 @@
      cancelado **sem despacho** some das telas ativas; cancelado **já
      despachado** permanece na aba Despachados e na tela do motoboy como
      "cancelado — retornar à loja": o motoboy volta com o pedido, solicita
-     o código de devolução à loja/despachante (botão na tela dele, cai no
+     o código de devolução à loja (botão na tela dele, cai no
      chat) e a devolução só conclui com esse código; a loja decide o
      pagamento da rota (integral/metade/nenhum). Negociação do cliente
      (`HANDSHAKE_*`) é informativa: responder no Gestor/Portal.

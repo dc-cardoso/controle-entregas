@@ -7,7 +7,7 @@ import { createHmac } from "node:crypto";
 import * as db from "../src/db.js";
 import { criarServidor } from "../src/server.js";
 import { hashSenha, verificarSenha, cifrar, decifrar } from "../src/seguranca.js";
-import { semearTeste } from "./seed.js";
+import { semearTeste, vincularMotoboyTeste } from "./seed.js";
 
 process.env.PERMITIR_SIMULADOR = "1";
 process.env.IFOOD_WEBHOOK_SECRET = "segredo-de-teste-webhook";
@@ -143,41 +143,32 @@ test("multi-loja: loja B não vê nem força IDs da loja A", async () => {
   assert.ok(!JSON.stringify(estadoA2.dados).includes("12345678901")); // CPF completo
 });
 
-test("autorização por perfil: motoboy não acessa painel; despachante não altera valores", async () => {
+test("autorização por perfil: motoboy não acessa painel; despachante não existe", async () => {
   const motoboy = await login("61999990001", "1234");
   assert.equal((await chamar("/api/estado", { token: motoboy.dados.token })).status, 403);
+  assert.equal((await chamar("/api/loja/estado", { token: motoboy.dados.token })).status, 403);
   assert.equal(
     (await chamar("/api/financeiro/solicitar", {
-      metodo: "POST",
-      token: motoboy.dados.token,
+      metodo: "POST", token: motoboy.dados.token,
       corpo: { motoboyId: "x", tipo: "vale", valor: 10 },
     })).status,
     403,
   );
   const despacho = await login("despacho@loja.demo", "despacho123");
-  const tokenD = despacho.dados.token;
-  assert.equal((await chamar("/api/estado", { token: tokenD })).status, 200); // painel sim
+  assert.equal(despacho.status, 403);
+  assert.match(despacho.dados.erro, /despachante não existe mais/);
+  // Motoboy também não altera tabela/diária da loja.
   assert.equal(
-    (await chamar("/api/tabela", { metodo: "POST", token: tokenD, corpo: { faixas: [], regioes: [] } })).status,
-    403,
-  );
-  assert.equal(
-    (await chamar("/api/loja/aberta", { metodo: "POST", token: tokenD, corpo: { aberta: false } })).status,
-    403,
-  );
-  const estado = await chamar("/api/estado", { token: tokenD });
-  const motoboyId = estado.dados.motoboys[0].id;
-  assert.equal(
-    (await chamar(`/api/motoboys/${motoboyId}/diaria`, { metodo: "POST", token: tokenD, corpo: { diaria: 1 } })).status,
+    (await chamar("/api/tabela", { metodo: "POST", token: motoboy.dados.token, corpo: { faixas: [], regioes: [] } })).status,
     403,
   );
 });
 
 test("localização da loja: só administrador altera, com validação de faixa", async () => {
-  const despacho = await login("despacho@loja.demo", "despacho123");
+  const motoboy = await login("61999990001", "1234");
   assert.equal(
     (await chamar("/api/loja/localizacao", {
-      metodo: "POST", token: despacho.dados.token, corpo: { lat: -15.83, lng: -48.12 },
+      metodo: "POST", token: motoboy.dados.token, corpo: { lat: -15.83, lng: -48.12 },
     })).status,
     403,
   );
@@ -275,21 +266,16 @@ test("fluxo completo hospedado: despachar e confirmar persiste no PostgreSQL", a
   // Loja B (admin não bloqueado) cria motoboy, ativa, pedido, despacha.
   const adminB = await login("admin@pizzaria-b.example", "senha-forte-456");
   const tokenB = adminB.dados.token;
-  const criado = await chamar("/api/motoboys", {
-    metodo: "POST",
-    token: tokenB,
-    corpo: {
-      nome: "Motoboy B",
-      telefone: "61988887777",
-      placa: "BRA2E19",
-      cpf: "11144477735",
-      diaria: 90,
-      senhaTemporaria: "temp-motoboy-789",
-    },
+  const criado = await vincularMotoboyTeste(chamar, tokenB, {
+    nome: "Motoboy B", telefone: "61988887777", senha: "temp-motoboy-789",
+    cpfBase: "111444777", placa: "BRA2E19", diaria: 90,
   });
-  assert.equal(criado.status, 201);
-  assert.equal(criado.dados.motoboy.cpf, "***.***.777-**");
-  const motoboyId = criado.dados.motoboy.id;
+  const motoboyId = criado.id;
+  const estadoB = await chamar("/api/estado", { token: tokenB });
+  assert.equal(
+    estadoB.dados.motoboys.find((m: any) => m.id === motoboyId).cpf,
+    "***.***.777-**",
+  );
   await chamar(`/api/motoboys/${motoboyId}/ativo`, { metodo: "POST", token: tokenB, corpo: { ativo: true } });
   // Turnos cobrindo o dia todo: a diária do turno entra a qualquer hora.
   await chamar("/api/loja/turnos", {
@@ -323,14 +309,9 @@ test("fluxo completo hospedado: despachar e confirmar persiste no PostgreSQL", a
     corpo: { pedidoIds: [pedido.dados.pedido.id], motoboyId },
   });
   assert.equal(despacho.status, 200);
-  const motoboyTemp = await login("61988887777", "temp-motoboy-789");
-  assert.equal(motoboyTemp.dados.trocarSenhaObrigatoria, true);
-  const trocaMb = await chamar("/api/minha-senha", {
-    metodo: "POST", token: motoboyTemp.dados.token,
-    corpo: { senhaAtual: "temp-motoboy-789", novaSenha: "senha-motoboy-789" },
-  });
-  assert.equal(trocaMb.status, 200);
-  const motoboy = { dados: { token: trocaMb.dados.token } };
+  // Senha definida pelo próprio motoboy no cadastro único (sem temporária).
+  const motoboy = await login("61988887777", "temp-motoboy-789");
+  assert.equal(motoboy.status, 200);
   const meu = await chamar("/api/meu", { token: motoboy.dados.token });
   assert.equal(meu.dados.pedidos.length, 1);
   assert.ok(!JSON.stringify(meu.dados).includes("localizador"));
@@ -363,7 +344,7 @@ test("expurgo LGPD anonimiza pedido antigo e apaga sessão expirada", async () =
   assert.equal(rows[0].endereco, "");
 });
 
-test("configurações: admin salva nome e merchantId; despachante só consulta status", async () => {
+test("configurações: admin salva nome e merchantId; motoboy não acessa", async () => {
   // Loja própria do teste (o admin demo fica bloqueado no teste de bloqueio).
   const cadastro = await chamar("/api/lojas/cadastro", {
     metodo: "POST",
@@ -380,27 +361,19 @@ test("configurações: admin salva nome e merchantId; despachante só consulta s
   assert.match(estado.dados.integracaoIfood.webhookUrl, /\/api\/ifood\/webhook$/);
   assert.ok(!JSON.stringify(estado.dados.integracaoIfood).includes("SECRET"));
 
-  await chamar("/api/usuarios", {
-    metodo: "POST", token,
-    corpo: { nome: "Despacho Config", login: "despacho@loja-config.example",
-             senhaTemporaria: "temp-despacho-111", perfil: "despachante" },
+  const motoConfig = await vincularMotoboyTeste(chamar, token, {
+    nome: "Motoboy Config", telefone: "61955554444", senha: "senha-moto-123",
+    cpfBase: "222333444",
   });
-  const despachoTemp = await login("despacho@loja-config.example", "temp-despacho-111");
-  assert.equal(despachoTemp.dados.trocarSenhaObrigatoria, true);
-  const trocaDesp = await chamar("/api/minha-senha", {
-    metodo: "POST", token: despachoTemp.dados.token,
-    corpo: { senhaAtual: "temp-despacho-111", novaSenha: "despacho-forte-111" },
-  });
-  const despacho = { dados: { token: trocaDesp.dados.token } };
   assert.equal(
     (await chamar("/api/loja/configuracoes", {
-      metodo: "POST", token: despacho.dados.token, corpo: { ifoodMerchantId: "merchant-x" },
+      metodo: "POST", token: motoConfig.token, corpo: { ifoodMerchantId: "merchant-x" },
     })).status,
     403,
   );
   assert.equal(
     (await chamar("/api/ifood/testar-conexao", {
-      metodo: "POST", token: despacho.dados.token, corpo: {},
+      metodo: "POST", token: motoConfig.token, corpo: {},
     })).status,
     403,
   );
@@ -450,13 +423,13 @@ test("testar conexão iFood: lista lojas autorizadas, erros claros e nenhum segr
   const admin = await login("admin@loja-config.example", "senha-forte-111");
   assert.equal(admin.status, 200);
   const token = admin.dados.token;
-  const despacho = await login("despacho@loja-config.example", "despacho-forte-111");
+  const moto = await login("61955554444", "senha-moto-123");
   assert.equal(
     (await chamar("/api/ifood/testar-conexao", {
-      metodo: "POST", token: despacho.dados.token, corpo: {},
+      metodo: "POST", token: moto.dados.token, corpo: {},
     })).status,
     403,
-    "despachante não testa conexão nem vê lojas autorizadas",
+    "motoboy não testa conexão nem vê lojas autorizadas",
   );
 
   const fetchOriginal = globalThis.fetch;

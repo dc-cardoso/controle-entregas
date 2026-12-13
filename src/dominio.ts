@@ -143,7 +143,7 @@ export function verificarPrazosDevolucao(b: Banco, agoraMs = Date.now()) {
   return encerrados;
 }
 
-// Loja/despachante confirma que recebeu o dinheiro/notinha. Idempotente: clique
+// A loja confirma que recebeu o dinheiro/notinha. Idempotente: clique
 // repetido devolve o registro já confirmado, sem duplicar efeito.
 export function confirmarRecebimentoValor(b: Banco, saldoId: string, autor: string) {
   const saldo = (b.saldosADevolver ?? []).find((s) => s.id === saldoId);
@@ -178,7 +178,17 @@ export function definirAtivoHoje(b: Banco, motoboyId: string, ativo: boolean, au
   const m = b.motoboys.find((x) => x.id === motoboyId);
   if (!m) throw new ErroDominio("Motoboy não encontrado");
   if (ativo && m.desativado) throw new ErroDominio("Motoboy desativado pelo administrador");
+  if (ativo && m.statusVinculo && m.statusVinculo !== "ativo") {
+    throw new ErroDominio(
+      m.statusVinculo === "pendente"
+        ? "Convite ainda não aceito pelo motoboy"
+        : m.statusVinculo === "suspenso"
+          ? "Vínculo suspenso pela loja"
+          : "Motoboy não está vinculado a esta loja",
+    );
+  }
   m.ativoHoje = ativo;
+  if (ativo) m.ultimaAtividadeEm = agora();
   // Reativar quem já está em rota não pode fingir que voltou para a loja.
   const emRota = b.pedidos.some((p) => p.motoboyId === motoboyId && p.status === "despachado");
   const devolucao = b.pedidos.some(
@@ -436,6 +446,13 @@ export function despachar(b: Banco, pedidoIds: string[], motoboyId: string) {
   const m = b.motoboys.find((x) => x.id === motoboyId);
   if (!m) throw new ErroDominio("Motoboy não encontrado");
   if (m.desativado) throw new ErroDominio("Motoboy desativado pelo administrador");
+  if (m.statusVinculo && m.statusVinculo !== "ativo") {
+    throw new ErroDominio("Motoboy não está vinculado ativo a esta loja");
+  }
+  if (m.lojaAtiva === false) {
+    // Não revela em qual loja ele está: só que não está nesta agora.
+    throw new ErroDominio("Motoboy indisponível agora nesta loja (ele precisa selecionar esta loja no aplicativo)");
+  }
   if (!m.ativoHoje) throw new ErroDominio("Motoboy não está ativo hoje");
   if (pedidoIds.length === 0) throw new ErroDominio("Selecione ao menos um pedido");
   if (new Set(pedidoIds).size !== pedidoIds.length) {
@@ -465,6 +482,7 @@ export function despachar(b: Banco, pedidoIds: string[], motoboyId: string) {
     despachados.push(p);
   });
   m.status = "em_rota";
+  m.ultimaAtividadeEm = agora();
   return despachados;
 }
 
@@ -595,6 +613,8 @@ export function concluirEntregaLocal(
   });
   contabilizarDiariaTurno(b, p);
   registrarSaldoADevolver(b, p, motoboyId);
+  const mEntrega = b.motoboys.find((x) => x.id === motoboyId);
+  if (mEntrega) mEntrega.ultimaAtividadeEm = agora();
   atualizarStatusMotoboy(b, motoboyId);
   return p;
 }
@@ -637,7 +657,7 @@ function atualizarStatusMotoboy(b: Banco, motoboyId: string) {
 // Volta para a fila como pronto, some da tela do motoboy anterior e não
 // gera taxa nem diária por esse despacho desfeito (diária/taxa só nascem
 // na conclusão da rota; o novo despacho define o novo "recebida em").
-// Quem pode: loja e despachante (imposto no servidor). Motoboy não.
+// Quem pode: só a loja (imposto no servidor). Motoboy não.
 export function retornarPedidoDespachado(b: Banco, pedidoId: string, autor: string) {
   const p = buscarPedido(b, pedidoId);
   if (p.status !== "despachado" || !p.motoboyId) {

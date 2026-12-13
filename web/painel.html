@@ -603,37 +603,22 @@
 
   <section class="bloco" data-aba="motoboys">
     <h2>Motoboys e escala do dia</h2>
-    <p class="desc">Quem está ativo hoje recebe despacho. A diária é por turno: entra no faturamento após a conclusão da primeira rota recebida dentro do horário do turno.</p>
+    <p class="desc">Motoboy tem conta única e pode trabalhar em várias lojas, uma por vez: só recebe despacho quem está nesta loja agora e na escala. A diária é por turno: entra no faturamento após a conclusão da primeira rota recebida dentro do horário do turno. Sem atividade por mais de 15 dias, o vínculo é desfeito automaticamente (histórico e saldo ficam).</p>
     <div id="motoboys"></div>
     <div id="usuariosAdmin"></div>
     <div id="cadastroAdmin">
-    <h3>Cadastrar motoboy</h3>
+    <h3>Adicionar motoboy pelo código</h3>
+    <p class="desc">O motoboy cria a conta única dele no aplicativo (com identificação completa) e informa o código identificador (ex.: RC-ABCD-EFGH). Você convida por aqui e ele aceita no app — a loja não cadastra nem define a senha dele.</p>
     <div class="linha-form">
-      <input id="mbNome" placeholder="nome completo" style="flex:1" aria-label="Nome completo">
-      <input id="mbTelefone" placeholder="telefone (login)" style="flex:1" inputmode="tel" aria-label="Telefone (login)">
+      <input id="mbCodigo" placeholder="código do motoboy (RC-XXXX-XXXX)" style="flex:1" autocomplete="off" aria-label="Código identificador do motoboy">
+      <input id="mbDiaria" placeholder="diária proposta R$" size="10" value="80" aria-label="Diária proposta R$">
+      <button class="btn" onclick="convidarMotoboy()">Convidar</button>
     </div>
-    <div class="linha-form" style="margin-top:8px">
-      <input id="mbPlaca" placeholder="placa" size="9" aria-label="Placa">
-      <input id="mbCpf" placeholder="CPF" size="14" aria-label="CPF">
-      <input id="mbDiaria" placeholder="diária R$" size="8" value="80" aria-label="Diária R$">
-    </div>
-    <div class="linha-form" style="margin-top:8px">
-      <span class="campo-senha">
-        <input id="mbSenhaTemporaria" type="password" placeholder="Senha temporária (você digita e repassa)"
-          autocomplete="new-password" aria-label="Senha temporária do motoboy">
-        <button type="button" class="mostrar-senha" onclick="alternarMostrarSenha('mbSenhaTemporaria',this)">Mostrar</button>
-      </span>
-      <button class="btn" onclick="cadastrarMotoboy()">Cadastrar</button>
-      <p class="dica-campo">Senha temporária: 10 a 128 caracteres, com letras e números. Você digita, repassa ao motoboy e ele troca pela senha dele no primeiro login.</p>
-    </div>
-    <h3>Cadastrar usuário da loja</h3>
+    <p class="dica-campo" id="mbPrevia"></p>
+    <h3>Cadastrar administrador da loja</h3>
     <div class="linha-form">
       <input id="usNome" placeholder="nome completo" style="flex:1" aria-label="Nome completo">
       <input id="usLogin" placeholder="e-mail (login)" style="flex:1" autocomplete="email" aria-label="E-mail (login)">
-      <select id="usPerfil" aria-label="Perfil do usuário">
-        <option value="despachante">Despachante</option>
-        <option value="administrador">Administrador</option>
-      </select>
     </div>
     <div class="linha-form" style="margin-top:8px">
       <span class="campo-senha">
@@ -920,10 +905,10 @@ function travarBotaoEntrar(travar){
 }
 let estado = null, toastTimer = null;
 // Seleção de despacho vive FORA do DOM: o refresh automático (polling de 8s)
-// reconstrói a lista, mas não pode apagar o que o despachante marcou.
+// reconstrói a lista, mas não pode apagar o que o administrador marcou.
 const selecionados = new Set();
 // Motoboy escolhido para o despacho também vive fora do DOM (o refresh
-// reconstruía o <select> e trocava a escolha do despachante).
+// reconstruía o <select> e trocava a escolha do administrador).
 let motoboyDespachoSel = '';
 // Opção marcada na decisão do pagamento da rota cancelada, por pedido:
 // também fora do DOM para o refresh não trocar a escolha da loja.
@@ -1444,7 +1429,7 @@ function render(){
   const naFila = new Set(estado.pedidos.filter(p=>['confirmado','pronto'].includes(p.status)).map(p=>p.id));
   [...selecionados].forEach(id=>{ if(!naFila.has(id)) selecionados.delete(id); });
   const ehAdmin = estado.eu && estado.eu.perfil==='administrador';
-  $('subTopo').textContent = ehAdmin ? 'PAINEL DA LOJA' : 'DESPACHANTE';
+  $('subTopo').textContent = 'PAINEL DA LOJA';
   $('lojaInfo').innerHTML = `<b>${esc(estado.loja.nome)}</b> · ${estado.loja.aberta?'aberta':'fechada'} · iFood ${estado.ifoodLigado?'ligado':'desligado'}`;
   $('btnLoja').textContent = estado.loja.aberta ? 'Fechar loja' : 'Abrir loja';
   $('btnLoja').style.display = ehAdmin ? '' : 'none';
@@ -1458,7 +1443,7 @@ function render(){
   if(!ehAdmin && ['mapa','config','faturamento'].includes(abaAtual)) trocarAba('pedidos');
   $('chatFab').classList.add('visivel');
   atualizarBolinhaChat();
-  const ativos = estado.motoboys.filter(m=>m.ativoHoje);
+  const ativos = estado.motoboys.filter(m=>m.ativoHoje && m.statusVinculo==='ativo' && m.presenca==='nesta_loja');
   const fila = estado.pedidos.filter(p=>['aguardando_confirmacao','confirmado','pronto'].includes(p.status));
   const emRota = estado.pedidos.filter(p=>p.status==='despachado');
   const saldoTotal = estado.resumo?.saldoTotal ?? (estado.lancamentos||[]).reduce((s,l)=>s+l.valor,0);
@@ -1482,7 +1467,7 @@ function render(){
   else motoboyDespachoSel = $('motoboyDespacho').value;
   if($('finMotoboy')){
     const selFin = $('finMotoboy').value;
-    $('finMotoboy').innerHTML = estado.motoboys.map(m=>`<option value="${m.id}">${esc(m.nome)}</option>`).join('');
+    $('finMotoboy').innerHTML = estado.motoboys.filter(m=>['ativo','suspenso','desligado'].includes(m.statusVinculo)).map(m=>`<option value="${m.id}">${esc(m.nome)}</option>`).join('');
     if(selFin) $('finMotoboy').value = selFin;
   }
 
@@ -1509,34 +1494,54 @@ function render(){
     || `<div class="vazio">${ICO.rotaVazia}<b>Nenhum pedido despachado</b>
         <p>Despache pedidos da fila e eles aparecem aqui, com o motoboy de cada um.</p></div>`;
 
-  $('motoboys').innerHTML = estado.motoboys.map(m=>{
+  const rotuloPresenca = {
+    nesta_loja:'Nesta loja agora', indisponivel_agora:'Indisponível agora',
+    convite_pendente:'Convite pendente', suspenso:'Suspenso', desligado:'Desligado',
+  };
+  const cardMotoboy = (m) => {
     const saldo = estado.resumo?.saldoPorMotoboy?.[m.id] ?? (estado.lancamentos||[]).filter(l=>l.motoboyId===m.id).reduce((s,l)=>s+l.valor,0);
+    const aviso15 = m.statusVinculo==='ativo' && m.diasParaDesvinculo!==undefined && m.diasParaDesvinculo<=3
+      ? `<div class="pendente">Sem atividade: o vínculo será desfeito em ${m.diasParaDesvinculo} dia(s). <button class="btn mini" onclick="acaoVinculo('${m.id}','renovar')">Renovar vínculo</button></div>` : '';
+    const botoes = m.statusVinculo==='pendente'
+      ? `<button class="perigo mini" onclick="acaoVinculo('${m.id}','cancelar-convite')">Cancelar convite</button>`
+      : m.statusVinculo==='ativo'
+        ? `<button class="sec mini" onclick="verIdentificacao('${m.id}',${escJs(m.nome)})">Ver identificação</button>
+           <button class="sec mini" onclick="acaoVinculo('${m.id}','suspender')">Suspender</button>
+           <button class="perigo mini" onclick="acaoVinculo('${m.id}','desligar')">Desligar vínculo</button>`
+        : m.statusVinculo==='suspenso'
+          ? `<button class="sec mini" onclick="verIdentificacao('${m.id}',${escJs(m.nome)})">Ver identificação</button>
+             <button class="btn mini" onclick="acaoVinculo('${m.id}','reativar')">Reativar vínculo</button>
+             <button class="perigo mini" onclick="acaoVinculo('${m.id}','desligar')">Desligar vínculo</button>`
+          : '<span class="muted">Para voltar, convide de novo pelo código dele.</span>';
     return `<div class="motoboy">
       <div class="cab">
         <span class="avatar">${esc(iniciais(m.nome))}</span>
-        <span class="ponto ${m.ativoHoje?'ativo':''}"></span>
+        <span class="ponto ${m.presenca==='nesta_loja' && m.ativoHoje?'ativo':''}"></span>
         <span class="nome">${esc(m.nome)}</span>
         <span class="placa">${esc(m.placa)}</span>
-        ${m.desativado?'<span class="status devolucao">Acesso desativado</span>':''}
-        <label class="switch"><input type="checkbox" ${m.ativoHoje?'checked':''} onchange="ativar('${m.id}',this.checked)"> ativo hoje</label>
+        <span class="status">${esc(rotuloPresenca[m.presenca] || m.statusVinculo || '')}</span>
+        ${m.statusVinculo==='ativo'?`<label class="switch"><input type="checkbox" ${m.ativoHoje?'checked':''} onchange="ativar('${m.id}',this.checked)"> na escala</label>`:''}
       </div>
-      <div class="detalhes">Status <b>${esc(m.status)}</b> · fila ${m.ordemFila}${ehAdmin?` · saldo <b>${brl(saldo)}</b> · CPF ${esc(m.cpf)}`:''}</div>
-      ${ehAdmin?`<div class="diaria-editor">
+      <div class="detalhes">Status <b>${esc(m.status)}</b> · fila ${m.ordemFila} · telefone ${esc(m.telefone)} · saldo <b>${brl(saldo)}</b> · CPF ${esc(m.cpf)}</div>
+      ${aviso15}
+      ${['ativo','suspenso'].includes(m.statusVinculo)?`<div class="diaria-editor">
         <label for="diaria-${m.id}">Diária R$</label>
         <input id="diaria-${m.id}" type="number" min="0" step="0.01" inputmode="decimal"
           value="${Number(m.diaria).toFixed(2)}" aria-label="Diária de ${esc(m.nome)} em reais">
         <button class="btn mini" onclick="salvarDiaria('${m.id}')">Salvar diária</button>
-        <span class="nota">Diária individual (vale quando o turno não tem valor próprio). A mudança vale para os próximos lançamentos — o extrato já lançado não muda.</span>
+        <span class="nota">Diária deste vínculo (vale quando o turno não tem valor próprio). A mudança vale para os próximos lançamentos.</span>
       </div>`:''}
-      ${estado.eu && estado.eu.perfil==='administrador' ? `<div class="rodape">
-        <button class="sec mini" onclick="encerrarSessoesMotoboy('${m.id}')">Encerrar sessões</button>
-        <button class="sec mini" onclick="abrirResetSenha('motoboy','${m.id}',${escJs(m.nome)})">Resetar senha</button>
-        ${m.desativado
-          ? `<button class="btn mini" onclick="alternarMotoboyAtivo('${m.id}',true)">Reativar acesso</button>`
-          : `<button class="perigo mini" onclick="alternarMotoboyAtivo('${m.id}',false)">Desativar acesso</button>`}
-      </div>` : ''}
+      <div class="rodape">${botoes}</div>
     </div>`;
-  }).join('') || `<div class="vazio">${ICO.rotaVazia}<b>Nenhum motoboy cadastrado</b><p>Cadastre o primeiro motoboy no formulário abaixo.</p></div>`;
+  };
+  const vinculados = estado.motoboys.filter(m=>['ativo','suspenso'].includes(m.statusVinculo));
+  const convites = estado.motoboys.filter(m=>m.statusVinculo==='pendente');
+  const desligados = estado.motoboys.filter(m=>m.statusVinculo==='desligado');
+  $('motoboys').innerHTML =
+    (vinculados.map(cardMotoboy).join('') ||
+      `<div class="vazio">${ICO.rotaVazia}<b>Nenhum motoboy vinculado</b><p>Peça o código identificador ao motoboy e convide no formulário abaixo.</p></div>`) +
+    (convites.length ? `<h3>Convites pendentes</h3>` + convites.map(cardMotoboy).join('') : '') +
+    (desligados.length ? `<h3>Desligados (histórico e saldo preservados)</h3>` + desligados.map(cardMotoboy).join('') : '');
 
   $('usuariosAdmin').innerHTML = ehAdmin && estado.usuarios && estado.usuarios.length ? `
     <h3>Usuários e sessões</h3>
@@ -1554,7 +1559,7 @@ function render(){
           : `<button class="perigo mini" onclick="alternarUsuarioAtivo('${u.id}',false)">Desativar acesso</button>`)}
       </div></div>`).join('')}` : '';
 
-  $('faturamento').innerHTML = !ehAdmin ? '' : estado.motoboys.map(m=>{
+  $('faturamento').innerHTML = estado.motoboys.filter(m=>['ativo','suspenso','desligado'].includes(m.statusVinculo)).map(m=>{
     const ls = (estado.lancamentos||[]).filter(l=>l.motoboyId===m.id);
     const saldo = estado.resumo?.saldoPorMotoboy?.[m.id] ?? ls.reduce((s,l)=>s+l.valor,0);
     const rotas = estado.resumo?.rotasPorMotoboy?.[m.id] ?? ls.filter(l=>l.tipo==='taxa_entrega').length;
@@ -2204,11 +2209,6 @@ async function encerrarSessoesUsuario(id){
   try{ const d=await api(`/api/usuarios/${id}/sessoes/encerrar`,'POST',{}); toast(d.revogadas+' sessão(ões) encerrada(s).'); recarregar(); }
   catch(e){ toast(e.message,true); }
 }
-async function encerrarSessoesMotoboy(id){
-  if(!confirm('Encerrar todas as sessões deste motoboy? Ele precisará entrar de novo no app.')) return;
-  try{ const d=await api(`/api/motoboys/${id}/sessoes/encerrar`,'POST',{}); toast(d.revogadas+' sessão(ões) encerrada(s).'); recarregar(); }
-  catch(e){ toast(e.message,true); }
-}
 async function alternarUsuarioAtivo(id,ativo){
   let corpo={};
   if(!ativo){
@@ -2219,15 +2219,42 @@ async function alternarUsuarioAtivo(id,ativo){
   try{ await api(`/api/usuarios/${id}/${ativo?'reativar':'desativar'}`,'POST',corpo); toast(ativo?'Acesso reativado.':'Acesso desativado e sessões encerradas.'); recarregar(); }
   catch(e){ toast(e.message,true); }
 }
-async function alternarMotoboyAtivo(id,ativo){
-  let corpo={};
-  if(!ativo){
-    if(!confirm('Desativar este motoboy? Ele não entra mais no app, sai da escala e as sessões são derrubadas na hora.')) return;
-    const senha=prompt('Confirme sua senha de administrador para desativar:');
-    if(senha===null) return; corpo={senhaConfirmacao:senha};
+async function acaoVinculo(id, acao){
+  let corpo = {};
+  if(acao==='desligar'){
+    if(!confirm('Desligar o vínculo deste motoboy com a loja? Ele sai da escala e não recebe despacho novo. Extrato, saldo e chat de acerto continuam até a pendência zerar.')) return;
+    const senha = prompt('Confirme sua senha de administrador para desligar:');
+    if(senha===null) return;
+    corpo = { senhaConfirmacao: senha };
   }
-  try{ await api(`/api/motoboys/${id}/${ativo?'reativar':'desativar'}`,'POST',corpo); toast(ativo?'Motoboy reativado.':'Motoboy desativado e sessões encerradas.'); recarregar(); }
-  catch(e){ toast(e.message,true); }
+  if(acao==='suspender' && !confirm('Suspender o vínculo? Ele sai da escala até você reativar.')) return;
+  if(acao==='cancelar-convite' && !confirm('Cancelar este convite?')) return;
+  try{
+    const d = await api(`/api/loja/motoboys/${id}/${acao}`,'POST',corpo);
+    toast(d.aviso || 'Feito.'); recarregar();
+  }catch(e){ toast(e.message,true); }
+}
+async function verIdentificacao(id, nome){
+  const motivo = prompt('Motivo para ver a identificação completa de ' + nome + ' (fica registrado):');
+  if(!motivo) return;
+  const senha = prompt('Confirme sua senha de administrador:');
+  if(senha===null) return;
+  try{
+    const d = await api(`/api/loja/motoboys/${id}/identificacao`,'POST',
+      { motivo, senhaConfirmacao: senha });
+    const i = d.identificacao;
+    alert(
+      'Identificação de ' + i.nome + '\n' +
+      'CPF: ' + i.cpf + '\n' +
+      'Nascimento: ' + i.dataNascimento + '\n' +
+      'Telefone: ' + i.telefone + '\n' +
+      'Placa: ' + i.placa + '\n' +
+      'CNH: ' + (i.cnh?.numero || '') + ' (' + (i.cnh?.categoria || '') +
+        ', validade ' + (i.cnh?.validade || '') + ')\n' +
+      'Endereço: ' + [i.endereco?.logradouro, i.endereco?.numero,
+        i.endereco?.complemento, i.endereco?.bairro, i.endereco?.cidade,
+        i.endereco?.uf, i.endereco?.cep].filter(Boolean).join(', '));
+  }catch(e){ toast(e.message,true); }
 }
 function alternarMostrarSenha(id, btn){
   const campo = $(id);
@@ -2250,21 +2277,19 @@ function senhaTemporariaValida(id){
   }
   return valor;
 }
-async function cadastrarMotoboy(){
-  if(!$('mbNome').value.trim()){ toast('Nome do motoboy: campo obrigatório.', true); $('mbNome').focus(); return; }
-  const telefone = $('mbTelefone').value.replace(/\D/g,'');
-  if(telefone.length < 10 || telefone.length > 13){
-    toast('Telefone (login): digite o telefone do motoboy com DDD.', true);
-    $('mbTelefone').focus(); return;
-  }
-  const senhaTemporaria = senhaTemporariaValida('mbSenhaTemporaria');
-  if(senhaTemporaria === null) return;
+async function convidarMotoboy(){
+  const codigo = $('mbCodigo').value.trim();
+  if(!codigo){ toast('Digite o código identificador do motoboy.', true); $('mbCodigo').focus(); return; }
   try{
-    const d = await api('/api/motoboys','POST',{nome:$('mbNome').value,telefone:$('mbTelefone').value,placa:$('mbPlaca').value,
-      cpf:$('mbCpf').value,diaria:parseNumero($('mbDiaria').value||80),senhaTemporaria});
-    $('mbNome').value=''; $('mbTelefone').value=''; $('mbPlaca').value='';
-    $('mbCpf').value=''; $('mbSenhaTemporaria').value='';
-    recarregar(); toast(d.aviso || 'Motoboy cadastrado.');
+    const previa = await api('/api/loja/motoboys/convidar/previa','POST',{codigo});
+    $('mbPrevia').textContent = 'Confira: ' + previa.previa.nome +
+      (previa.previa.placa ? ' · placa ' + previa.previa.placa : '');
+    if(!confirm('Enviar convite para ' + previa.previa.nome + ' com diária de R$ ' +
+        $('mbDiaria').value + '? Ele aceita no aplicativo dele.')) return;
+    const d = await api('/api/loja/motoboys/convidar','POST',
+      { codigo, diaria: parseNumero($('mbDiaria').value || 80) });
+    $('mbCodigo').value=''; $('mbPrevia').textContent='';
+    recarregar(); toast(d.aviso || 'Convite enviado.');
   }catch(e){ toast(e.message,true); }
 }
 async function cadastrarUsuario(){
@@ -2274,7 +2299,7 @@ async function cadastrarUsuario(){
   if(senhaTemporaria === null) return;
   try{
     const d = await api('/api/usuarios','POST',{nome:$('usNome').value,login:$('usLogin').value,
-      perfil:$('usPerfil').value,senhaTemporaria});
+      perfil:'administrador',senhaTemporaria});
     $('usNome').value=''; $('usLogin').value=''; $('usSenhaTemporaria').value='';
     recarregar(); toast(d.aviso || 'Usuário cadastrado.');
   }catch(e){ toast(e.message,true); }
@@ -2283,8 +2308,7 @@ let resetSenhaAlvo = null;
 function abrirResetSenha(tipo, id, nome){
   resetSenhaAlvo = { tipo, id };
   $('resetSenhaTexto').textContent =
-    'Digite a nova senha temporária de ' + nome + ' e repasse para ' +
-    (tipo === 'motoboy' ? 'ele' : 'a pessoa') + '.';
+    'Digite a nova senha temporária de ' + nome + ' e repasse para a pessoa.';
   $('resetSenhaNova').value = '';
   $('resetSenhaNova').type = 'password';
   $('resetSenhaErro').textContent = '';
@@ -2300,9 +2324,7 @@ async function confirmarResetSenha(){
   if(!resetSenhaAlvo) return;
   const senhaTemporaria = senhaTemporariaValida('resetSenhaNova');
   if(senhaTemporaria === null) return;
-  const rota = resetSenhaAlvo.tipo === 'motoboy'
-    ? '/api/motoboys/' + resetSenhaAlvo.id + '/redefinir-senha'
-    : '/api/usuarios/' + resetSenhaAlvo.id + '/redefinir-senha';
+  const rota = '/api/usuarios/' + resetSenhaAlvo.id + '/redefinir-senha';
   try{
     const d = await api(rota,'POST',{senhaTemporaria});
     fecharResetSenha();
@@ -2354,11 +2376,11 @@ function renderChatFlutuante(){
   const contatos = $('chatContatos'), conversa = $('chatConversa');
   if(!contatos || !conversa) return;
   if(!chatMotoboySel){
-    $('chatTitulo').textContent = 'Chat — motoboys ativos';
+    $('chatTitulo').textContent = 'Chat — motoboys';
     $('chatVoltar').style.display = 'none';
     contatos.style.display = 'block';
     conversa.classList.remove('aberta');
-    const ativos = estado.motoboys.filter(m=>m.ativoHoje && !m.desativado);
+    const ativos = estado.motoboys.filter(m=>['ativo','suspenso','desligado'].includes(m.statusVinculo));
     contatos.innerHTML = ativos.map(m=>{
       const naoLidas = estado.chatNaoLidasPorMotoboy?.[m.id] || 0;
       return `<button class="contato-chat" onclick="selecionarContatoChat('${m.id}')">
@@ -2366,7 +2388,7 @@ function renderChatFlutuante(){
         <span class="nome">${esc(m.nome)}<br><span class="muted" style="font-weight:400;font-size:12.5px">${esc(m.status)}</span></span>
         ${naoLidas?`<span class="bolinha">${naoLidas}</span>`:''}
       </button>`;
-    }).join('') || '<p class="muted" style="text-align:center;padding:18px">Nenhum motoboy ativo hoje.</p>';
+    }).join('') || '<p class="muted" style="text-align:center;padding:18px">Nenhum motoboy vinculado.</p>';
     return;
   }
   const m = estado.motoboys.find(x=>x.id===chatMotoboySel);

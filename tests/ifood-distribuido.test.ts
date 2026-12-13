@@ -154,18 +154,12 @@ test("fluxo distribuído: userCode, autorização, vínculo automático e segred
   lojaA = await criarLoja("Loja A Distribuída", "admin@loja-a-dist.example");
   lojaB = await criarLoja("Loja B Distribuída", "admin@loja-b-dist.example");
 
-  // Despachante não conecta/desconecta.
-  await chamar("/api/usuarios", {
-    metodo: "POST", token: lojaA.token,
-    corpo: { nome: "Despacho A", login: "despacho@loja-a-dist.example",
-             senhaTemporaria: "temp-despacho-123", perfil: "despachante" },
+  // Motoboy não conecta/desconecta a loja no iFood.
+  const { vincularMotoboyTeste } = await import("./seed.js");
+  const motoDist = await vincularMotoboyTeste(chamar, lojaA.token, {
+    nome: "Motoboy Dist", telefone: "61933332222", senha: "senha-forte-123",
+    cpfBase: "555666777",
   });
-  const despachoTemp = await login("despacho@loja-a-dist.example", "temp-despacho-123");
-  const trocaDesp = await chamar("/api/minha-senha", {
-    metodo: "POST", token: despachoTemp.dados.token,
-    corpo: { senhaAtual: "temp-despacho-123", novaSenha: "despacho-forte-123" },
-  });
-  const despacho = { dados: { token: trocaDesp.dados.token } };
   for (const rota of [
     "/api/ifood/conectar/iniciar",
     "/api/ifood/conectar/concluir",
@@ -173,7 +167,7 @@ test("fluxo distribuído: userCode, autorização, vínculo automático e segred
     "/api/ifood/desconectar",
   ]) {
     const r = await chamar(rota, {
-      metodo: "POST", token: despacho.dados.token,
+      metodo: "POST", token: motoDist.token,
       corpo: { authorizationCode: "x", merchantId: "merchant-loja-a" },
     });
     assert.equal(r.status, 403, rota);

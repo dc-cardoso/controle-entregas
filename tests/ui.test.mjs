@@ -44,8 +44,8 @@ const estadoFake = () => ({
       contexto: {}, tentativa: 2, repeticoes: 3 }] },
   pedidos: [pedido("p1", "1001"), pedido("p2", "1002"), pedido("p3", "1003")],
   motoboys: [
-    { id: "m1", nome: "Carlos", placa: "ABC1D23", cpf: "***.***.***-01", ativoHoje: true, status: "na_loja", ordemFila: 1, diaria: 80 },
-    { id: "m2", nome: "Rafael", placa: "XYZ9K87", cpf: "***.***.***-02", ativoHoje: true, status: "na_loja", ordemFila: 2, diaria: 80 },
+    { id: "m1", nome: "Carlos", placa: "ABC1D23", cpf: "***.***.***-01", telefone: "61988887777", ativoHoje: true, status: "na_loja", ordemFila: 1, diaria: 80, statusVinculo: "ativo", presenca: "nesta_loja" },
+    { id: "m2", nome: "Rafael", placa: "XYZ9K87", cpf: "***.***.***-02", telefone: "61988886666", ativoHoje: true, status: "na_loja", ordemFila: 2, diaria: 80, statusVinculo: "ativo", presenca: "nesta_loja" },
   ],
   lancamentos: [], mensagens: [], solicitacoes: [], chatNaoLidas: 0, chatNaoLidasPorMotoboy: {},
   tabela: { versao: 1, faixas: [{ ateKm: 3, valor: 7 }, { ateKm: 6, valor: 10 }],
@@ -334,13 +334,14 @@ for (const [rotulo, caminho] of [
     ok(chamadasLoc.some(c => c.caminho === "/api/ifood/verificar-sincronizacao") &&
        dEd.getElementById("cfgTesteResultado").textContent.includes("Sincronização verificada"),
        "verificar sincronização chama o endpoint com o token da loja");
-    // Despachante: sem seção de diagnóstico
-    const estadoDesp = estadoFake();
-    estadoDesp.eu = { id: "u2", nome: "Desp", perfil: "despachante" };
-    estadoDesp.integracaoIfood.diagnostico = [];
-    wEd.eval(`estado = ${JSON.stringify(estadoDesp)}; render();`);
-    ok(dEd.getElementById("cfgDiagnosticoIfood").style.display === "none",
-       "despachante não vê a seção de diagnóstico técnico");
+    // Sem despachante: painel não oferece o perfil nem cadastro de motoboy
+    ok(!dEd.body.textContent.toLowerCase().includes("despachante"),
+       "painel sem nenhuma menção a despachante");
+    ok(dEd.body.textContent.includes("Adicionar motoboy pelo código") &&
+       dEd.getElementById("mbCodigo"),
+       "loja convida motoboy pelo código identificador");
+    ok(dEd.body.textContent.includes("Nesta loja agora"),
+       "presença do vínculo aparece no card do motoboy");
     // Fluxo distribuído: conectar loja ao iFood (userCode -> código do portal)
     ok(textoCfg.includes("Conectar loja ao iFood") && textoCfg.includes("Distribuído") &&
        textoCfg.includes("Centralizado") && textoCfg.includes("Portal do Parceiro"),
@@ -810,6 +811,18 @@ ok(!mainTs.includes("barraPapel") && !mainTs.includes("reiniciarDemo"),
         if (caminho === "/api/plataforma/lojas") corpo = {
           lojaId: "l3", administrador: { id: "a3", nome: "Cida", login: "cida@nova.com" },
           senhaTemporaria: "Abcd-2345-Efgh-6789" };
+        if (caminho.startsWith("/api/plataforma/motoboys?") || caminho === "/api/plataforma/motoboys") corpo = {
+          motoboys: [{ id: "c1", nome: "Carlos Entregador", telefone: "61988887777",
+            cpf: "***.***.***-01", placa: "ABC1D23", ativo: true,
+            identificacaoPendente: false, vinculosVivos: 1, lojaAtivaNome: "Sushi Demo" }] };
+        if (caminho === "/api/plataforma/motoboys/c1") corpo = { ficha: {
+          conta: { id: "c1", nome: "Carlos Entregador", telefone: "61988887777",
+            cpf: "***.***.***-01", placa: "ABC1D23", ativo: true,
+            identificacaoPendente: false, criadoEm: "2026-12-01T00:00:00Z" },
+          vinculos: [{ vinculoId: "v1", lojaNome: "Sushi Demo", statusVinculo: "ativo",
+            lojaAtiva: true, rotas: 3, pendenciaFinanceira: false }],
+          historico: { totalVinculos: 1, totalRotas: 3 },
+          sessoesAtivas: 1, ultimoUsoSessao: "2026-12-13T10:00:00Z" } };
         if (caminho.includes("/redefinir-senha")) corpo = {
           ok: true, administrador: { id: "a1", nome: "Ana", login: "ana@sushi.com" },
           senhaTemporaria: "Wxyz-9876-Abcd-5432" };
@@ -836,6 +849,15 @@ ok(!mainTs.includes("barraPapel") && !mainTs.includes("reiniciarDemo"),
      "plataforma mostra indicador de erro iFood recente por loja");
   ok(dP.getElementById("descCadastro").textContent.includes("Cadastro público fechado"),
      "aviso de cadastro público fechado");
+  ok(dP.getElementById("listaMotoboys").textContent.includes("Carlos Entregador")
+     && dP.getElementById("listaMotoboys").textContent.includes("trabalhando em")
+     && dP.getElementById("listaMotoboys").textContent.includes("***.***.***-01"),
+     "plataforma lista motoboys mascarados com loja ativa");
+  await wP.eval("abrirFichaMotoboy('c1')");
+  ok(dP.getElementById("fichaMotoboy").textContent.includes("Lojas vinculadas")
+     && dP.getElementById("fichaMotoboy").textContent.includes("Sushi Demo")
+     && dP.getElementById("fichaMotoboy").textContent.includes("Ver identificação completa"),
+     "ficha do motoboy com vínculos e identificação auditada");
   dP.getElementById("buscaLoja").value = "pizza";
   wP.eval("renderLojas()");
   ok(!dP.getElementById("listaLojas").textContent.includes("Sushi Demo")
@@ -985,48 +1007,40 @@ ok(!mainTs.includes("barraPapel") && !mainTs.includes("reiniciarDemo"),
 }
 
 
-// ===== Senha temporária digitada (motoboy/usuário): sem campo fantasma =====
+// ===== Convite pelo código + senha temporária só do administrador =====
 {
-  console.log("Senha temporária digitada (painel web + APK, motoboy):");
+  console.log("Convite pelo código (painel web + APK, motoboy):");
   const dormirS = ms => new Promise(r => setTimeout(r, ms));
   for (const [rotulo, caminho] of [
     ["web", join(raiz, "web", "painel.html")],
     ["apk", join(apkWww, "painel.html")],
   ]) {
     const html = readFileSync(caminho, "utf8");
-    ok(html.includes('id="mbSenhaTemporaria"') && html.includes('id="usSenhaTemporaria"')
+    ok(html.includes('id="mbCodigo"') && html.includes("convidarMotoboy")
+       && html.includes("/api/loja/motoboys/convidar")
+       && !html.includes('id="mbSenhaTemporaria"')
+       && !html.includes("cadastrarMotoboy"),
+       rotulo + ": loja convida pelo código, sem cadastrar motoboy nem senha dele");
+    ok(html.includes('id="usSenhaTemporaria"')
        && html.includes("Senha temporária (você digita e repassa)")
-       && html.includes("alternarMostrarSenha") && html.includes('id="resetSenha"')
-       && html.includes("abrirResetSenha('motoboy'") && html.includes("confirmarResetSenha"),
-       rotulo + ": formulário tem campo Senha temporária, mostrar/ocultar e reset");
+       && html.includes("alternarMostrarSenha") && html.includes('id="resetSenha"'),
+       rotulo + ": administrador novo continua com senha temporária digitada");
+    ok(!html.toLowerCase().includes("despachante"),
+       rotulo + ": nenhuma menção a despachante no painel");
     const chamadas = [];
     const w = abrirPainel(html, chamadas);
     await dormirS(80);
     const d = w.document;
-    // Senha fraca: valida na tela e NÃO envia
-    d.getElementById("mbNome").value = "Motoboy Teste";
-    d.getElementById("mbTelefone").value = "61977770009";
-    d.getElementById("mbSenhaTemporaria").value = "abc123";
-    await w.eval("cadastrarMotoboy()");
-    ok(!chamadas.some(c => c.caminho === "/api/motoboys"),
-       rotulo + ": senha temporária fraca é barrada na tela, sem enviar");
-    // Senha válida digitada vai no corpo
-    d.getElementById("mbSenhaTemporaria").value = "temp-digitada-9";
-    await w.eval("cadastrarMotoboy()");
-    const post = chamadas.find(c => c.caminho === "/api/motoboys");
-    ok(post && post.corpo.senhaTemporaria === "temp-digitada-9"
-       && d.getElementById("mbSenhaTemporaria").value === "",
-       rotulo + ": cadastrar motoboy envia a temporária digitada e limpa o campo");
-    // Reset: digita nova temporária no modal e confirma
-    w.eval("abrirResetSenha('motoboy','m1','Carlos')");
+    // Reset de administrador: digita nova temporária no modal e confirma
+    w.eval("abrirResetSenha('usuario','u9','Ana')");
     ok(d.getElementById("resetSenha").style.display === "block",
        rotulo + ": modal Resetar senha abre");
     d.getElementById("resetSenhaNova").value = "nova-temp-888";
     await w.eval("confirmarResetSenha()");
-    const reset = chamadas.find(c => c.caminho === "/api/motoboys/m1/redefinir-senha");
+    const reset = chamadas.find(c => c.caminho === "/api/usuarios/u9/redefinir-senha");
     ok(reset && reset.corpo.senhaTemporaria === "nova-temp-888"
        && d.getElementById("resetSenha").style.display === "none",
-       rotulo + ": reset envia a nova temporária digitada e fecha o modal");
+       rotulo + ": reset do administrador envia a temporária e fecha o modal");
     w.close();
   }
   for (const [rotulo, caminho] of [
@@ -1037,6 +1051,13 @@ ok(!mainTs.includes("barraPapel") && !mainTs.includes("reiniciarDemo"),
     ok(html.includes('id="trocaSenhaObrigatoria"') && html.includes("confirmarTrocaSenha")
        && html.includes("trocarSenhaObrigatoria") && html.includes("/api/minha-senha"),
        rotulo + " motoboy: troca obrigatória no primeiro login presente");
+    ok(html.includes('id="cadCpf"') && html.includes('id="cadCnhNumero"')
+       && html.includes('id="cadAceite"') && html.includes("/api/motoboy/cadastro")
+       && html.includes("código identificador"),
+       rotulo + " motoboy: cadastro completo com identificação e aceite");
+    ok(html.includes("Minhas lojas") && html.includes("Lojas onde trabalhei")
+       && html.includes("Trabalhar nesta loja") && html.includes("/api/motoboy/loja-ativa"),
+       rotulo + " motoboy: minhas lojas, trabalhadas e troca de loja");
   }
 }
 
@@ -1135,16 +1156,8 @@ for (const [rotulo, caminho] of [
      && d.getElementById("editorTurnos").textContent.includes("Noite")
      && !!d.getElementById("turno-inicio-manha"),
      rotulo + ": editor de turnos (manhã/tarde/noite) presente");
-  // Despachante: sem abas de valores/config/faturamento nem saldo
-  const estDespachante = estadoFake();
-  estDespachante.eu = { id: "u2", nome: "Desp", perfil: "despachante" };
-  delete estDespachante.tabela; delete estDespachante.lancamentos;
-  delete estDespachante.integracaoIfood; delete estDespachante.solicitacoes;
-  estDespachante.motoboys = estDespachante.motoboys.map(({ diaria, cpf, ...m }) => m);
-  w.eval(`estado = ${JSON.stringify(estDespachante)}; render();`);
-  ok(d.getElementById("subTopo").textContent === "DESPACHANTE"
-     && [...d.querySelectorAll("[data-admin-only]")].every(el => el.style.display === "none"),
-     rotulo + ": despachante sem abas administrativas");
+  ok(d.getElementById("subTopo").textContent === "PAINEL DA LOJA",
+     rotulo + ": topo é sempre o painel da loja (sem despachante)");
   w.close();
 }
 

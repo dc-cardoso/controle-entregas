@@ -148,15 +148,15 @@ test("auditoria: cadastro público valida merchantId (formato e duplicidade)", a
 
 test("auditoria: senha temporária não pode virar a definitiva igual", async () => {
   const admin = await login("admin@loja.demo", "admin123");
-  const criado = await chamar("/api/motoboys", {
+  const criado = await chamar("/api/usuarios", {
     metodo: "POST", token: admin.dados.token,
     corpo: {
-      nome: "Motoboy Auditoria", telefone: "61988887777", placa: "ABC1D23",
-      cpf: "", diaria: 80, senhaTemporaria: "temporaria123",
+      nome: "Admin Auditoria", login: "extra@auditoria.example",
+      perfil: "administrador", senhaTemporaria: "temporaria123",
     },
   });
-  assert.equal(criado.status, 201);
-  const primeiro = await login("61988887777", "temporaria123");
+  assert.equal(criado.status, 201, JSON.stringify(criado.dados));
+  const primeiro = await login("extra@auditoria.example", "temporaria123");
   assert.equal(primeiro.dados.trocarSenhaObrigatoria, true);
   const igual = await chamar("/api/minha-senha", {
     metodo: "POST", token: primeiro.dados.token,

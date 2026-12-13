@@ -284,6 +284,19 @@
     <div id="senhaTemporariaBox"></div>
     <div id="listaLojas" style="margin-top:14px"></div>
   </section>
+
+  <section class="bloco">
+    <h2>Motoboys <span class="muted" id="resumoMotoboys"></span></h2>
+    <p class="desc">Base única de motoboys. Busque por nome, telefone ou CPF completo. Dados sensíveis aparecem mascarados; a identificação completa exige motivo e sua senha, e a visualização fica registrada.</p>
+    <div class="linha-form">
+      <input id="buscaMotoboy" placeholder="Buscar por nome, telefone ou CPF…" style="flex:1;min-width:220px"
+        onkeydown="if(event.key==='Enter')buscarMotoboys()" aria-label="Buscar motoboy por nome, telefone ou CPF">
+      <button class="btn" onclick="buscarMotoboys()">Buscar</button>
+      <button class="sec" onclick="$('buscaMotoboy').value='';buscarMotoboys()">Ver todos</button>
+    </div>
+    <div id="listaMotoboys" style="margin-top:14px"></div>
+    <div id="fichaMotoboy" style="margin-top:14px"></div>
+  </section>
 </main>
 <div id="toast" role="status"></div>
 
@@ -315,6 +328,7 @@ function mostrarApp(){
   $('carregandoSessao').style.display='none';
   $('login').style.display='none'; $('app').style.display='block';
   const topo = $('topo'); if(topo) topo.style.display='flex';
+  buscarMotoboys().catch(()=>{});
 }
 function travarBotaoEntrar(travar){
   const b = $('btnEntrar'); if(!b) return;
@@ -446,7 +460,7 @@ function copiarSenhaTemporaria(){
   if(el && navigator.clipboard) navigator.clipboard.writeText(el.textContent).then(()=>toast('Senha temporária copiada.'));
 }
 async function desativarLoja(id, nome){
-  if(!confirm('Desativar a loja "' + nome + '"?\n\nNinguém da loja (administradores, despachantes e motoboys) conseguirá entrar, as sessões abertas caem na hora e nenhum pedido será despachado. Os dados ficam preservados e você pode reativar quando quiser.')) return;
+  if(!confirm('Desativar a loja "' + nome + '"?\n\nNinguém da loja conseguirá entrar, as sessões da loja caem na hora (motoboys mantêm a conta e podem trabalhar em outra loja) e nenhum pedido será despachado. Os dados ficam preservados e você pode reativar quando quiser.')) return;
   const senha = prompt('Para confirmar, digite a SUA senha da plataforma:');
   if(!senha) return;
   try{
@@ -661,6 +675,121 @@ function criarSeletorLocalizacao(opcoes){
 
 // Ao abrir/recarregar, quem manda é o cookie de sessão da plataforma.
 carregar();
+
+// ---- motoboys da base única (busca + ficha, com auditoria) ----
+let motoboysPlataforma = [];
+async function buscarMotoboys(){
+  const busca = ($('buscaMotoboy')?.value || '').trim();
+  const d = await api('/api/plataforma/motoboys' +
+    (busca ? '?busca=' + encodeURIComponent(busca) : ''));
+  motoboysPlataforma = d.motoboys || [];
+  $('resumoMotoboys').textContent = '(' + motoboysPlataforma.length + ')';
+  $('listaMotoboys').innerHTML = motoboysPlataforma.map(m=>`
+    <div class="motoboy"><div class="cab">
+      <span class="nome">${esc(m.nome)}</span>
+      <span class="placa">${esc(m.placa || '')}</span>
+      ${m.ativo===false?'<span class="status devolucao">Conta desativada</span>':''}
+      ${m.identificacaoPendente?'<span class="status">Identificação pendente</span>':''}
+      <span class="muted">${esc(m.telefone)} · CPF ${esc(m.cpf)}</span></div>
+      <div class="detalhes">${m.vinculosVivos} vínculo(s)${m.lojaAtivaNome
+        ? ' · trabalhando em <b>' + esc(m.lojaAtivaNome) + '</b>' : ' · sem loja ativa'}</div>
+      <div class="rodape">
+        <button class="sec mini" onclick="abrirFichaMotoboy('${m.id}')">Abrir ficha</button>
+      </div></div>`).join('')
+    || '<p class="muted">Nenhum motoboy encontrado.</p>';
+}
+async function abrirFichaMotoboy(id){
+  try{
+    const d = await api('/api/plataforma/motoboys/' + id);
+    const f = d.ficha, c = f.conta;
+    $('fichaMotoboy').innerHTML = `<div class="motoboy">
+      <div class="cab"><span class="nome">${esc(c.nome)}</span>
+      <span class="placa">${esc(c.placa || '')}</span>
+      ${c.ativo===false?'<span class="status devolucao">Conta desativada</span>':''}
+      ${c.identificacaoPendente?'<span class="status">Identificação pendente</span>':''}</div>
+      <div class="detalhes">Telefone ${esc(c.telefone)} · CPF ${esc(c.cpf)} ·
+        cadastro em ${new Date(c.criadoEm).toLocaleDateString('pt-BR')} ·
+        ${f.historico.totalVinculos} vínculo(s) na história · ${f.historico.totalRotas} rotas ·
+        ${f.sessoesAtivas} sessão(ões) ativa(s)${f.ultimoUsoSessao
+          ? ' · último uso ' + new Date(f.ultimoUsoSessao).toLocaleString('pt-BR') : ''}</div>
+      <div class="detalhes"><b>Lojas vinculadas:</b> ${f.vinculos.length
+        ? f.vinculos.map(v=>esc(v.lojaNome) + ' (' + esc(v.statusVinculo) +
+            (v.lojaAtiva?', ativa agora':'') + ', ' + v.rotas + ' rotas' +
+            (v.pendenciaFinanceira?', com pendência financeira':'') + ')').join(' · ')
+        : 'nenhuma'}</div>
+      <div class="rodape">
+        <button class="sec mini" onclick="verDadosSensiveis('${c.id}',${escJs(c.nome)})">Ver identificação completa</button>
+        <button class="sec mini" onclick="resetarSenhaMotoboy('${c.id}',${escJs(c.nome)})">Resetar senha (suporte)</button>
+        <button class="sec mini" onclick="trocarTelefoneMotoboy('${c.id}',${escJs(c.nome)})">Trocar telefone</button>
+        ${c.ativo===false
+          ? `<button class="btn mini" onclick="alternarContaMotoboy('${c.id}',true)">Reativar conta</button>`
+          : `<button class="perigo mini" onclick="alternarContaMotoboy('${c.id}',false)">Desativar conta</button>`}
+        <button class="perigo mini" onclick="anonimizarMotoboy('${c.id}',${escJs(c.nome)})">Anonimizar (LGPD)</button>
+      </div></div>`;
+    $('fichaMotoboy').scrollIntoView({behavior:'smooth'});
+  }catch(e){ toast(e.message,true); }
+}
+async function verDadosSensiveis(id, nome){
+  const motivo = prompt('Motivo para ver a identificação completa de ' + nome + ' (fica registrado):');
+  if(!motivo) return;
+  const senha = prompt('Confirme sua senha da plataforma:');
+  if(senha===null) return;
+  try{
+    const d = await api('/api/plataforma/motoboys/' + id + '/dados-sensiveis','POST',
+      { motivo, senhaConfirmacao: senha });
+    const i = d.identificacao;
+    alert('Identificação de ' + i.nome + '\nCPF: ' + i.cpf +
+      '\nNascimento: ' + i.dataNascimento + '\nTelefone: ' + i.telefone +
+      '\nPlaca: ' + i.placa + '\nCNH: ' + (i.cnh?.numero || '') + ' (' +
+      (i.cnh?.categoria || '') + ', validade ' + (i.cnh?.validade || '') + ')' +
+      '\nEndereço: ' + [i.endereco?.logradouro, i.endereco?.numero,
+        i.endereco?.complemento, i.endereco?.bairro, i.endereco?.cidade,
+        i.endereco?.uf, i.endereco?.cep].filter(Boolean).join(', '));
+  }catch(e){ toast(e.message,true); }
+}
+async function resetarSenhaMotoboy(id, nome){
+  if(!confirm('Resetar a senha de ' + nome + '? As sessões dele caem e ele entra com a temporária, trocando no primeiro login.')) return;
+  try{
+    const d = await api('/api/plataforma/motoboys/' + id + '/redefinir-senha','POST',{});
+    alert(d.aviso + '\n\nSenha temporária (mostrada uma única vez): ' + d.senhaTemporaria);
+  }catch(e){ toast(e.message,true); }
+}
+async function trocarTelefoneMotoboy(id, nome){
+  const telefone = prompt('Novo telefone (login) de ' + nome + ', com DDD:');
+  if(!telefone) return;
+  try{
+    const d = await api('/api/plataforma/motoboys/' + id + '/telefone','POST',{telefone});
+    toast(d.aviso || 'Telefone trocado.');
+    buscarMotoboys(); abrirFichaMotoboy(id);
+  }catch(e){ toast(e.message,true); }
+}
+async function alternarContaMotoboy(id, reativar){
+  let corpo = {};
+  if(!reativar){
+    if(!confirm('Desativar esta conta? O login é bloqueado e as sessões caem. Vínculos e histórico ficam.')) return;
+    const senha = prompt('Confirme sua senha da plataforma:');
+    if(senha===null) return;
+    corpo = { senhaConfirmacao: senha };
+  }
+  try{
+    const d = await api('/api/plataforma/motoboys/' + id + '/' +
+      (reativar ? 'reativar' : 'desativar'),'POST',corpo);
+    toast(d.aviso || 'Feito.');
+    buscarMotoboys(); abrirFichaMotoboy(id);
+  }catch(e){ toast(e.message,true); }
+}
+async function anonimizarMotoboy(id, nome){
+  if(!confirm('Anonimizar ' + nome + '? Nome, CPF, telefone, endereço e CNH são apagados para sempre. Lançamentos ficam sem identificação. Não dá para desfazer.')) return;
+  const senha = prompt('Confirme sua senha da plataforma:');
+  if(senha===null) return;
+  try{
+    const d = await api('/api/plataforma/motoboys/' + id + '/anonimizar','POST',
+      { confirmar:true, senhaConfirmacao: senha });
+    toast(d.aviso || 'Conta anonimizada.');
+    $('fichaMotoboy').innerHTML = '';
+    buscarMotoboys();
+  }catch(e){ toast(e.message,true); }
+}
 </script>
 </body>
 </html>

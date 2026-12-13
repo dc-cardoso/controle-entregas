@@ -64,8 +64,8 @@ bloqueia o uso até a troca (`trocarSenhaObrigatoria`).
 | Método e rota | Perfil | O que faz |
 |---|---|---|
 | `GET /api/saude` | público | liveness rápida sem tocar no banco (`?detalhe=1` também testa o banco) |
-| `POST /api/login` | público | login (admin/despachante por e-mail, motoboy por telefone) |
-| `GET /api/estado` | loja | painel (admin: tudo; despachante: só operação, sem valores/config/faturamento) |
+| `POST /api/login` | público | login (administrador por e-mail, motoboy por telefone, conta global) |
+| `GET /api/estado` | loja | painel do administrador (tudo) |
 | `POST /api/loja/aberta` | admin | abrir/fechar a loja (trava da tabela de valores) |
 | `POST /api/tabela` | admin | nova versão da tabela (só com loja fechada) |
 | `POST /api/motoboys` | admin | cadastrar motoboy (+ login dele) |
@@ -97,7 +97,7 @@ bloqueia o uso até a troca (`trocarSenhaObrigatoria`).
 | `POST /api/logout` | logado | invalida a sessão no servidor |
 | `POST /api/logout/todos` | logado | sair de todos os aparelhos (revoga todas as sessões) |
 | `POST /api/minha-senha` | logado | troca a própria senha, derruba outras sessões e gira a atual |
-| `POST /api/usuarios` | admin | cria despachante/administrador com senha temporária digitada (troca no 1º login) |
+| `POST /api/usuarios` | admin | cria administrador com senha temporária digitada (troca no 1º login) |
 | `POST /api/usuarios/:id/redefinir-senha` | admin | reseta p/ nova temporária digitada; sessões caem |
 | `POST /api/motoboys` | admin | cadastra motoboy com senha temporária digitada (troca no 1º login) |
 | `POST /api/motoboys/:id/redefinir-senha` | admin | reseta p/ nova temporária digitada; sessões caem |
@@ -184,3 +184,41 @@ exige ao menos uma faixa, sem raios duplicados e com tetos de valor/
 coordenadas; relato de localização só em rota e sem repetir após
 aprovação; valores monetários arredondados em centavos na entrada.
 Detalhes de segurança em `docs/seguranca.md`.
+
+
+## Motoboy separado da loja (v1.11, 13/12/2026)
+
+Separação lógica no mesmo backend, com fronteira por ator:
+`/api/loja/*` (administrador), `/api/motoboy/*` (conta global do motoboy)
+e `/api/plataforma/*`. Rotas antigas seguem como aliases para o APK já
+instalado, sempre com o ator conferido no servidor. O contexto da loja
+ativa é resolvido no servidor a partir da conta — o aplicativo nunca
+informa a loja como fonte de verdade.
+
+- `contas_motoboy`: conta única (telefone = login, CPF único validado,
+  nascimento, endereço, placa e CNH; dados sensíveis cifrados, CPF e
+  código também como HMAC para busca/unicidade sem texto claro).
+- `motoboys`: vira o **vínculo** conta↔loja (mesmo `id` de antes, então
+  pedidos, lançamentos, chat, saldos e diárias não mudam de chave).
+  Status: `pendente` (convite), `ativo`, `recusado`, `suspenso`,
+  `desligado`. Um vínculo vivo por par loja/conta.
+- Código identificador `RC-XXXX-XXXX`: não é login nem concede acesso;
+  serve só para a loja convidar. Prévia mínima antes do convite, erro
+  genérico, limites de convites, quarentena de 30 dias após recusa e
+  bloqueio de loja pelo motoboy.
+- Loja ativa única por conta; selecionar entra na escala (D1); diária do
+  mesmo turno em duas lojas é paga por cada loja (D2), pois
+  `diarias_lancadas` é chaveada por loja+vínculo.
+- Desvinculo automático após 15 dias sem atividade no vínculo, com aviso
+  a ~3 dias e renovação pela loja; nunca com pedido em rota/devolução.
+  Histórico, extrato e saldo final permanecem em "Lojas onde trabalhei";
+  chat de acerto aberto só com pendência financeira (D5).
+- Plataforma: lista/busca de motoboys por nome, telefone ou CPF (CPF só
+  via HMAC), ficha mascarada sem valores das lojas, identificação
+  completa com senha + motivo + auditoria, reset de senha pelo suporte,
+  troca de telefone, desativar/reativar e anonimização LGPD.
+- Migração 15 é aditiva: motoboy antigo vira conta+vínculo com a mesma
+  senha e a mesma sessão (sem relogin), nasce com identificação pendente
+  (completa no app antes de novo vínculo/troca de loja) e despachantes
+  são desativados com sessões revogadas, histórico intacto. Antes de
+  aplicar no banco hospedado: backup + ensaio em cópia.

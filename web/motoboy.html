@@ -327,10 +327,39 @@
     <span><b>Manter conectado neste aparelho</b>
     <small>Você não precisa relogar no uso normal: a sessão só expira após 30 dias sem usar. Desmarque em computador compartilhado.</small></span></label>
   <button class="primario" id="btnEntrar" onclick="entrar()">Entrar</button>
+  <button class="sec" style="width:100%;margin-top:10px" onclick="alternarCadastro()">Ainda não tenho conta — criar minha conta</button>
   <p id="loginErro"></p>
+  <div id="cadastro" style="display:none;text-align:left">
+    <h2>Criar minha conta de motoboy</h2>
+    <p class="muted">Conta única: você usa o mesmo login em todas as lojas que te convidarem pelo seu código identificador.</p>
+    <input id="cadNome" placeholder="nome completo" autocomplete="name" aria-label="Nome completo">
+    <input id="cadTelefone" placeholder="telefone com DDD (será seu login)" inputmode="tel" autocomplete="tel" aria-label="Telefone com DDD">
+    <input id="cadCpf" placeholder="CPF" inputmode="numeric" aria-label="CPF">
+    <label class="muted">Data de nascimento <input id="cadNascimento" type="date" aria-label="Data de nascimento"></label>
+    <input id="cadEmail" placeholder="e-mail (opcional)" type="email" autocomplete="email" aria-label="E-mail opcional">
+    <input id="cadLogradouro" placeholder="endereço (rua/avenida)" autocomplete="street-address" aria-label="Endereço">
+    <input id="cadNumero" placeholder="número" aria-label="Número do endereço">
+    <input id="cadComplemento" placeholder="complemento (opcional)" aria-label="Complemento">
+    <input id="cadBairro" placeholder="bairro" aria-label="Bairro">
+    <input id="cadCidade" placeholder="cidade" aria-label="Cidade">
+    <input id="cadUf" placeholder="UF" maxlength="2" aria-label="UF">
+    <input id="cadCep" placeholder="CEP" inputmode="numeric" aria-label="CEP">
+    <input id="cadPlaca" placeholder="placa da moto" aria-label="Placa da moto">
+    <input id="cadCnhNumero" placeholder="número da CNH" inputmode="numeric" aria-label="Número da CNH">
+    <input id="cadCnhCategoria" placeholder="categoria da CNH (ex.: AB)" aria-label="Categoria da CNH">
+    <label class="muted">Validade da CNH <input id="cadCnhValidade" type="date" aria-label="Validade da CNH"></label>
+    <input id="cadSenha" type="password" placeholder="crie sua senha (10+ caracteres, letras e números)" autocomplete="new-password" aria-label="Crie sua senha">
+    <p class="muted" id="cadFinalidade">Seus dados de identificação (nome, CPF, nascimento, endereço, telefone, placa e CNH) são usados para criar sua conta, vincular você às lojas que convidarem, registrar entregas e valores e permitir que a loja vinculada identifique você em caso de problema, inclusive judicialmente. CPF, nascimento, endereço e CNH ficam guardados cifrados, aparecem mascarados no dia a dia e a visualização completa pela loja vinculada ou pela plataforma exige motivo e fica registrada.</p>
+    <label class="manter-conectado"><input type="checkbox" id="cadAceite">
+      <span><b>Li e aceito</b><small>Concordo com o uso dos meus dados para as finalidades acima.</small></span></label>
+    <button class="primario" style="width:100%" onclick="cadastrar()">Criar conta e ver meu código</button>
+    <p id="cadErro" style="color:var(--alerta);font-weight:600"></p>
+  </div>
 </div>
 
 <main id="app">
+  <div id="lojaAtivaBar" style="display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap;margin-bottom:12px"></div>
+  <div id="codigoCard"></div>
   <div id="alertas"></div>
 
   <div class="saldo-heroi">
@@ -354,6 +383,8 @@
     <button role="tab" data-aba-btn="faturamento" onclick="trocarAba('faturamento')">
       <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><rect x="3" y="6" width="18" height="13" rx="2.5"/><path d="M3 10h18"/></svg>
       Faturamento</button>
+    <button role="tab" data-aba-btn="lojas" onclick="trocarAba('lojas')">
+      Minhas lojas <span class="badge" id="badgeConvites" hidden>0</span></button>
   </nav>
 
   <section class="bloco ativa" data-aba="entregas">
@@ -375,9 +406,19 @@
 
   <section class="bloco" data-aba="faturamento">
     <h2><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><rect x="3" y="6" width="18" height="13" rx="2.5"/><path d="M3 10h18"/></svg>Meu faturamento</h2>
+    <div id="faturamentoLojas"></div>
     <div id="faturamento"></div>
+    <div id="extratoLoja"></div>
     <h3>Valores por região</h3>
     <div id="tabela"></div>
+  </section>
+  <section class="bloco" data-aba="lojas">
+    <h2>Minhas lojas</h2>
+    <div id="minhasLojas"></div>
+    <h3>Lojas onde trabalhei</h3>
+    <div id="lojasTrabalhadas"></div>
+    <h3>Minha conta</h3>
+    <div id="minhaConta"></div>
   </section>
   <button class="sec sair" onclick="sair()">Sair</button>
   <button class="sec sair" onclick="sairTodos()">Sair de todos os aparelhos</button>
@@ -615,7 +656,8 @@ function render(){
   const foco = capturarFoco();
   const badge = $('badgeEntregas');
   if(badge){ badge.hidden = dados.pedidos.length===0; badge.textContent = dados.pedidos.length; }
-  $('quem').innerHTML = `<b>${esc(dados.eu.nome)}</b> · ${esc(dados.loja.nome)} · status ${esc(dados.eu.status)}`;
+  $('quem').innerHTML = dados.loja ? `<b>${esc(dados.eu.nome)}</b> · ${esc(dados.loja.nome)} · status ${esc(dados.eu.status)}` : `<b>${esc(dados.conta?.nome||'')}</b> · sem loja ativa`;
+  renderLojas();
   const entregas = dados.entregasTotal ?? dados.lancamentos.filter(l=>l.tipo==='taxa_entrega').length;
   $('saldoValor').textContent = brl(dados.saldo);
   $('saldoValor').className = 'valor' + (dados.saldo<0?' neg':'');
@@ -703,11 +745,11 @@ function render(){
     </article>`;
   }).join('')
     || `<div class="vazio">${ICO.rotaVazia}<b>Nenhuma entrega agora</b>
-        <p>Quando a loja despachar um pedido para você, ele aparece aqui com a rota pronta.</p></div>`;
+        <p>${dados.semLojaAtiva?'Você não está trabalhando em nenhuma loja agora. Abra Minhas lojas, aceite um convite ou toque em Trabalhar nesta loja.':'Quando a loja despachar um pedido para você, ele aparece aqui com a rota pronta.'}</p></div>`;
 
   $('chatFab').classList.add('visivel');
   atualizarBolinhaChat();
-  $('chat').innerHTML = dados.mensagens.map(m=>
+  if(!chatVinculoId) $('chat').innerHTML = dados.mensagens.map(m=>
     `<div class="msg ${m.de==='loja'?'loja':'eu'}">${esc(m.texto)}<span class="hora">${new Date(m.criadoEm).toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'})}</span></div>`).join('')
     || '<p class="muted" style="text-align:center">Nenhuma mensagem ainda.</p>';
   $('chat').scrollTop = $('chat').scrollHeight;
@@ -730,9 +772,10 @@ function render(){
       <span class="valor ${l.valor>=0?'pos':'neg'}">${l.valor>=0?'+':'−'} ${brl(Math.abs(l.valor))}</span></div>`).join('')
       || '<span class="muted">Sem lançamentos ainda. Sua diária e as taxas aparecem aqui.</span>'}</div>`;
 
-  $('tabela').innerHTML = `<span class="muted">Versão ${dados.tabela.versao} da tabela da loja</span>
+  $('tabela').innerHTML = dados.tabela ? `<span class="muted">Versão ${dados.tabela.versao} da tabela da loja</span>
     <div class="chips">${dados.tabela.faixas.map(f=>`<span class="chip">até ${f.ateKm} km · ${brl(f.valor)}</span>`).join('')}
-    ${dados.tabela.regioes.map(r=>`<span class="chip regiao">${esc(r.nome)} · ${brl(r.valor)}</span>`).join('')}</div>`;
+    ${dados.tabela.regioes.map(r=>`<span class="chip regiao">${esc(r.nome)} · ${brl(r.valor)}</span>`).join('')}</div>`
+    : '<span class="muted">Selecione uma loja em Minhas lojas para ver os valores dela.</span>';
   restaurarCampos(campos);
   restaurarFoco(foco);
 }
@@ -875,14 +918,185 @@ async function solicitarCodigoDevolucao(id){
     recarregar();
   }catch(e){ toast(e.message,true); }
 }
+let chatVinculoId = '';
 async function enviarChat(){
   if(!$('chatTexto').value.trim()) return;
-  await api('/api/chat','POST',{texto:$('chatTexto').value});
-  $('chatTexto').value=''; recarregar();
+  await api('/api/chat','POST',{texto:$('chatTexto').value,
+    ...(chatVinculoId?{vinculoId:chatVinculoId}:{})});
+  $('chatTexto').value='';
+  if(chatVinculoId) abrirChatAcerto(chatVinculoId); else recarregar();
+}
+async function abrirChatAcerto(vinculoId){
+  chatVinculoId = vinculoId;
+  try{
+    const d = await api('/api/motoboy/faturamento/'+vinculoId);
+    $('chat').innerHTML = (d.extrato.mensagens||[]).map(m=>
+      `<div class="msg ${m.de==='loja'?'loja':'eu'}">${esc(m.texto)}<span class="hora">${new Date(m.criadoEm).toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'})}</span></div>`).join('')
+      || '<p class="muted" style="text-align:center">Nenhuma mensagem ainda.</p>';
+    if(!chatAberto) alternarChatFlutuante();
+    $('chat').scrollTop = $('chat').scrollHeight;
+  }catch(e){ toast(e.message,true); }
 }
 async function resolverFin(id,aceitar){
   await api(`/api/financeiro/${id}/resolver`,'POST',{aceitar}); recarregar();
   toast(aceitar?'Confirmado. Saldo atualizado.':'Solicitação recusada.');
+}
+
+function alternarCadastro(){
+  const el = $('cadastro');
+  el.style.display = el.style.display==='none' ? 'block' : 'none';
+}
+async function cadastrar(){
+  const v = id => $(id).value.trim();
+  try{
+    const d = await api('/api/motoboy/cadastro','POST',{
+      nome:v('cadNome'), telefone:v('cadTelefone'), cpf:v('cadCpf'),
+      dataNascimento:v('cadNascimento'), email:v('cadEmail'),
+      endereco:{ logradouro:v('cadLogradouro'), numero:v('cadNumero'),
+        complemento:v('cadComplemento'), bairro:v('cadBairro'),
+        cidade:v('cadCidade'), uf:v('cadUf'), cep:v('cadCep') },
+      placa:v('cadPlaca'),
+      cnh:{ numero:v('cadCnhNumero'), categoria:v('cadCnhCategoria'),
+        validade:v('cadCnhValidade') },
+      senha:$('cadSenha').value, aceiteTermos:$('cadAceite').checked,
+    });
+    toast('Conta criada! Seu código é ' + d.codigoIdentificador);
+    await carregar();
+    trocarAba('lojas');
+  }catch(e){ $('cadErro').textContent = e.message; }
+}
+function renderLojas(){
+  const vinculos = dados.vinculos || [];
+  const convites = dados.convites || [];
+  const trabalhadas = dados.lojasTrabalhadas || [];
+  const ativa = vinculos.find(v=>v.lojaAtiva);
+  $('lojaAtivaBar').innerHTML = ativa
+    ? `<span>Você está trabalhando em <b>${esc(ativa.lojaNome)}</b></span>
+       <button class="sec" onclick="trocarAba('lojas')">Trocar de loja</button>`
+    : `<span><b>Sem loja ativa.</b> Escolha onde trabalhar.</span>
+       <button class="sec" onclick="trocarAba('lojas')">Minhas lojas</button>`;
+  $('codigoCard').innerHTML = dados.codigoIdentificador
+    ? `<div class="alerta" style="margin-bottom:12px"><div>Seu código identificador: <b style="font-size:20px;letter-spacing:1px">${esc(dados.codigoIdentificador)}</b>
+       <small>Informe este código à loja para ela te convidar. Ele não é sua senha.</small></div></div>` : '';
+  const badge = $('badgeConvites');
+  if(badge){ badge.hidden = convites.length===0; badge.textContent = convites.length; }
+  const rotuloSaldo = v => v.classificacaoSaldo==='a_receber' ? 'a receber'
+    : v.classificacaoSaldo==='devido' ? 'você deve' : 'zerado';
+  $('minhasLojas').innerHTML =
+    (dados.identificacaoPendente ? `<div class="alerta">${ICO.alerta}<div><b>Complete sua identificação</b>
+      <small>Sua conta veio do cadastro antigo da loja. Para aceitar convites novos ou trocar de loja, complete os dados em Minha conta, abaixo.</small></div></div>` : '') +
+    convites.map(v=>`<div class="pedido"><div class="cab"><span class="codigo">${esc(v.lojaNome)}</span>
+      <span class="status">Convite</span></div>
+      <div class="detalhes">Diária proposta <b>${brl(v.diaria)}</b></div>
+      <div class="acoes" style="display:flex;gap:8px;flex-wrap:wrap">
+        <button class="primario" onclick="responderConvite('${v.vinculoId}','aceitar')">Aceitar</button>
+        <button class="sec" onclick="responderConvite('${v.vinculoId}','recusar')">Recusar</button>
+        <button class="sec" onclick="responderConvite('${v.vinculoId}','bloquear')">Recusar e bloquear loja</button>
+      </div></div>`).join('') +
+    (vinculos.map(v=>`<div class="pedido"><div class="cab"><span class="codigo">${esc(v.lojaNome)}</span>
+      <span class="status">${v.lojaAtiva?'Trabalhando aqui':v.statusVinculo==='suspenso'?'Suspenso':'Vinculado'}</span></div>
+      <div class="detalhes">Saldo <b>${brl(v.saldoLiquido)}</b> (${rotuloSaldo(v)}) · diária ${brl(v.diaria)} · ${v.rotas} rotas
+      ${v.diasParaDesvinculo!==undefined && v.diasParaDesvinculo<=3 && !v.lojaAtiva ? `<br><b>Atenção:</b> sem atividade, este vínculo será desfeito em ${v.diasParaDesvinculo} dia(s).` : ''}</div>
+      <div class="acoes" style="display:flex;gap:8px;flex-wrap:wrap">
+        ${v.lojaAtiva ? '' : v.statusVinculo==='ativo'
+          ? `<button class="primario" onclick="trabalharNaLoja('${v.vinculoId}')">Trabalhar nesta loja</button>` : ''}
+        <button class="sec" onclick="verExtrato('${v.vinculoId}')">Ver extrato</button>
+        <button class="sec" onclick="sairDaLoja('${v.vinculoId}',${escJs(v.lojaNome)})">Sair desta loja</button>
+      </div></div>`).join('') ||
+      '<p class="muted">Nenhuma loja vinculada ainda. Informe seu código identificador à loja para receber o convite.</p>');
+  $('lojasTrabalhadas').innerHTML = trabalhadas.map(v=>`<div class="pedido">
+    <div class="cab"><span class="codigo">${esc(v.lojaNome)}</span><span class="status">Desligado</span></div>
+    <div class="detalhes">Saldo final <b>${brl(v.saldoLiquido)}</b> (${rotuloSaldo(v)}) · ${v.rotas} rotas</div>
+    <div class="acoes" style="display:flex;gap:8px;flex-wrap:wrap">
+      <button class="sec" onclick="verExtrato('${v.vinculoId}')">Ver extrato</button>
+      ${v.pendenciaFinanceira ? `<button class="sec" onclick="abrirChatAcerto('${v.vinculoId}')">Chat de acerto</button>` : ''}
+    </div></div>`).join('') || '<p class="muted">Nenhuma loja encerrada.</p>';
+  $('minhaConta').innerHTML =
+    (dados.identificacaoPendente ? `<div class="pedido">
+      <p><b>Completar identificação</b> (nome e CPF já cadastrados não mudam aqui)</p>
+      <input id="compNascimento" type="date" aria-label="Data de nascimento">
+      <input id="compLogradouro" placeholder="endereço (rua/avenida)" aria-label="Endereço">
+      <input id="compNumero" placeholder="número" aria-label="Número">
+      <input id="compComplemento" placeholder="complemento (opcional)" aria-label="Complemento">
+      <input id="compBairro" placeholder="bairro" aria-label="Bairro">
+      <input id="compCidade" placeholder="cidade" aria-label="Cidade">
+      <input id="compUf" placeholder="UF" maxlength="2" aria-label="UF">
+      <input id="compCep" placeholder="CEP" inputmode="numeric" aria-label="CEP">
+      <input id="compPlaca" placeholder="placa da moto" aria-label="Placa da moto">
+      <input id="compCnhNumero" placeholder="número da CNH" inputmode="numeric" aria-label="Número da CNH">
+      <input id="compCnhCategoria" placeholder="categoria da CNH (ex.: AB)" aria-label="Categoria da CNH">
+      <label class="muted">Validade da CNH <input id="compCnhValidade" type="date" aria-label="Validade da CNH"></label>
+      <label class="manter-conectado"><input type="checkbox" id="compAceite">
+        <span><b>Li e aceito</b><small>Concordo com o uso dos meus dados para identificação perante as lojas vinculadas, inclusive judicialmente, com guarda cifrada e visualização registrada.</small></span></label>
+      <button class="primario" style="width:100%" onclick="completarIdentificacao()">Salvar identificação</button>
+    </div>` : '') +
+    `<button class="sec" onclick="regenerarCodigo()">Gerar novo código identificador</button>
+     <p class="muted">Gerar um novo código invalida o anterior (convites já aceitos não mudam). Para trocar CPF ou telefone, fale com o suporte.</p>`;
+  const todas = [...vinculos, ...trabalhadas];
+  $('faturamentoLojas').innerHTML = todas.length
+    ? `<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px">` +
+      todas.map(v=>`<button class="sec" onclick="verExtrato('${v.vinculoId}')">${esc(v.lojaNome)} · ${brl(v.saldoLiquido)}</button>`).join('') +
+      `</div>` : '';
+}
+async function responderConvite(id, resposta){
+  try{
+    const d = await api('/api/motoboy/convites/'+id+'/responder','POST',{resposta});
+    toast(d.aviso || 'Feito.'); recarregar();
+  }catch(e){ toast(e.message,true); }
+}
+async function trabalharNaLoja(id){
+  try{
+    const d = await api('/api/motoboy/loja-ativa','POST',{vinculoId:id});
+    chatVinculoId = '';
+    toast(d.aviso || 'Loja ativa alterada.'); recarregar(); trocarAba('entregas');
+  }catch(e){ toast(e.message,true); }
+}
+async function sairDaLoja(id, nome){
+  if(!confirm('Sair de ' + nome + '? Seu extrato e saldo ficam em Lojas onde trabalhei.')) return;
+  try{
+    const d = await api('/api/motoboy/vinculos/'+id+'/sair','POST',{});
+    toast(d.aviso || 'Você saiu da loja.'); recarregar();
+  }catch(e){ toast(e.message,true); }
+}
+async function verExtrato(id){
+  try{
+    const d = await api('/api/motoboy/faturamento/'+id);
+    const e = d.extrato;
+    trocarAba('faturamento');
+    $('extratoLoja').innerHTML = `<h3>Extrato — ${esc(e.lojaNome)}</h3>
+      <p>Saldo <b>${brl(e.saldoLiquido)}</b> (lançamentos ${brl(e.saldo)} − a devolver ${brl(e.totalADevolver)}) · ${e.rotas} rotas</p>
+      <div class="lancamentos">${e.lancamentos.slice().reverse().map(l=>`
+        <div class="lanc"><span class="quando">${new Date(l.criadoEm).toLocaleString('pt-BR',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})}</span>
+        <span class="desc-l">${esc(l.descricao)}</span>
+        <span class="valor ${l.valor>=0?'pos':'neg'}">${l.valor>=0?'+':'−'} ${brl(Math.abs(l.valor))}</span></div>`).join('')
+        || '<span class="muted">Sem lançamentos nesta loja.</span>'}</div>
+      ${e.pendenciaFinanceira ? `<button class="sec" onclick="abrirChatAcerto('${e.vinculoId}')">Chat de acerto com esta loja</button>` : ''}`;
+    $('extratoLoja').scrollIntoView({behavior:'smooth'});
+  }catch(e){ toast(e.message,true); }
+}
+async function completarIdentificacao(){
+  const v = id => $(id).value.trim();
+  try{
+    const d = await api('/api/motoboy/conta/completar-identificacao','POST',{
+      dataNascimento:v('compNascimento'),
+      endereco:{ logradouro:v('compLogradouro'), numero:v('compNumero'),
+        complemento:v('compComplemento'), bairro:v('compBairro'),
+        cidade:v('compCidade'), uf:v('compUf'), cep:v('compCep') },
+      placa:v('compPlaca'),
+      cnh:{ numero:v('compCnhNumero'), categoria:v('compCnhCategoria'),
+        validade:v('compCnhValidade') },
+      aceiteTermos:$('compAceite').checked,
+    });
+    toast(d.aviso || 'Identificação completa.'); recarregar();
+  }catch(e){ toast(e.message,true); }
+}
+async function regenerarCodigo(){
+  const senha = prompt('Confirme sua senha para gerar um novo código (o atual deixa de valer):');
+  if(senha===null) return;
+  try{
+    const d = await api('/api/motoboy/codigo/regenerar','POST',{senhaAtual:senha});
+    toast(d.aviso || 'Novo código gerado.'); recarregar();
+  }catch(e){ toast(e.message,true); }
 }
 // Ao abrir/recarregar, quem manda é o cookie de sessão: tenta restaurar
 // sempre, sem depender de flag local. Sem sessão, aparece o login.

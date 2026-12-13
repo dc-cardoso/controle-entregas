@@ -20,7 +20,7 @@ Painel e APK falam só com a nossa API. Só a nossa API fala com o iFood.
 ## 2. Usuários e acessos
 
 - **Administrador da loja:** cadastros, tabela de valores, diária, faturamento, pagamentos e vales.
-- **Despachante:** pedidos, despacho, chat, código de devolução. Não altera valores nem diária.
+- **Administrador da loja:** pedidos, despacho, chat, código de devolução, valores e diária. (O perfil de despachante foi eliminado na v1.11.)
 - **Motoboy:** só as próprias entregas, chat com a loja e o próprio faturamento.
 - Sem cadastro público: contas criadas pelo administrador. Login do motoboy pelo telefone + senha/PIN.
 - Desenho preparado para **multi-loja**: cada loja vê só os seus pedidos, motoboys e valores.
@@ -36,7 +36,7 @@ Painel e APK falam só com a nossa API. Só a nossa API fala com o iFood.
 
 Cada pedido confirmado aparece automaticamente com:
 
-- **Código do pedido em destaque** — o código que sai na comanda/nota, para o despachante conferir fisicamente.
+- **Código do pedido em destaque** — o código que sai na comanda/nota, para a loja conferir fisicamente.
 - Nome do cliente, descrição curta dos itens, bairro/região, valor da rota calculado e tempo decorrido.
 - **Forma de pagamento destacada:** já pago online, **dinheiro na entrega** (com troco para quanto) ou **levar maquininha** (cartão na entrega). Vem dos detalhes do pedido no iFood.
 - **Tem bebida:** marcação do logista, destacada no pedido. O sistema sugere a marcação olhando os itens; o logista confirma ou ajusta antes do despacho.
@@ -48,8 +48,8 @@ Estados do pedido: novo → confirmado → pronto → despachado → entregue / 
 
 ## 5. Despacho
 
-1. Pedidos prontos: o despachante **seleciona um ou vários pedidos pelo código** e clica em **Despachar**.
-2. A aplicação pergunta **qual motoboy** (só os ativos no dia); o despachante escolhe e confirma.
+1. Pedidos prontos: a loja **seleciona um ou vários pedidos pelo código** e clica em **Despachar**.
+2. A aplicação pergunta **qual motoboy** (só os ativos no dia); a loja escolhe e confirma.
 3. Os pedidos vão para o APK do motoboy na hora, com push. Uma saída pode levar vários pedidos; cada um mantém o valor da sua região.
 4. **A aplicação avisa o iFood automaticamente:** marca os pedidos como prontos e chama o despacho oficial de entrega própria (`/dispatch`) para cada pedido da saída. O status muda no iFood e o cliente recebe o aviso de "saiu para entrega", sem ninguém mexer no Gestor de Pedidos.
 5. Observações e marcação de bebida travam no despacho.

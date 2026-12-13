@@ -1,0 +1,572 @@
+// Conta global do motoboy, vínculo com lojas, loja ativa, faturamento por
+// loja, desvinculo automático de 15 dias e visão da plataforma.
+//
+// Desenho (estudo 13/12/2026 + decisões aprovadas, D3 alterada):
+//  - conta única com identificação COMPLETA (nome completo, CPF validado,
+//    telefone, data de nascimento, endereço completo, placa e CNH), para a
+//    loja poder identificar o motoboy judicialmente se houver problema;
+//  - dados sensíveis cifrados (AES-256-GCM), exibição mascarada por padrão
+//    e visualização completa só com senha + motivo, sempre auditada;
+//  - vínculo por convite da loja (código identificador) + aceite dele;
+//  - uma loja ativa por vez, resolvida no servidor (sessão em db.ts);
+//  - faturamento/extrato por loja, inclusive após o desvinculo;
+//  - 15 dias sem atividade desvincula (com aviso prévio e renovação).
+import * as db from "./db.js";
+import type { ContaMotoboy } from "./tipos.js";
+import { agora, mascararCpf, novoId } from "./util.js";
+import {
+  ErroValidacao,
+  cifrar,
+  cpfValido,
+  decifrar,
+  gerarCodigoMotoboy,
+  hashSensivel,
+  normalizarCodigoMotoboy,
+  textoValido,
+} from "./seguranca.js";
+
+export const TERMOS_VERSAO = "2026-12-13";
+export const FINALIDADE_CADASTRO =
+  "Seus dados de identificação (nome completo, CPF, data de nascimento, " +
+  "endereço, telefone, placa e CNH) são usados para criar sua conta única " +
+  "de motoboy no RotaCerta, permitir o vínculo com as lojas onde você " +
+  "trabalhar, registrar entregas, diárias, taxas e saldos, e identificar " +
+  "você perante a loja e, se necessário, judicialmente em caso de problema " +
+  "com uma entrega. Dados sensíveis ficam cifrados, aparecem mascarados " +
+  "para as lojas e só são exibidos completos com registro de quem viu e por quê.";
+
+const DIA_MS = 24 * 3600_000;
+export const DESVINCULO_DIAS = 15;
+export const AVISO_DESVINCULO_DIAS_ANTES = 3;
+
+// ------------------------------------------------------------ validação
+export interface DadosIdentificacao {
+  nome: string;
+  telefone: string;
+  email?: string;
+  cpf: string;
+  dataNascimento: string;
+  endereco: ContaMotoboy["endereco"];
+  placa: string;
+  cnh: ContaMotoboy["cnh"];
+}
+
+const UFS = "AC AL AP AM BA CE DF ES GO MA MT MS MG PA PB PR PE PI RJ RN RS RO RR SC SP SE TO".split(" ");
+
+export function validarTelefone(valor: unknown): string {
+  const telefone = String(valor ?? "").replace(/\D/g, "");
+  const semPais = telefone.startsWith("55") && telefone.length > 11
+    ? telefone.slice(2)
+    : telefone;
+  if (semPais.length < 10 || semPais.length > 11) {
+    throw new ErroValidacao("Telefone inválido: digite o telefone com DDD (é o seu login)");
+  }
+  return semPais;
+}
+
+export function validarIdentificacao(corpo: Record<string, unknown>): DadosIdentificacao {
+  const nome = textoValido(corpo.nome, "nome completo", { max: 140 });
+  if (nome.split(/\s+/).filter((p) => p.length >= 2).length < 2) {
+    throw new ErroValidacao("Informe o nome completo (nome e sobrenome), como no documento");
+  }
+  const telefone = validarTelefone(corpo.telefone);
+  const cpf = String(corpo.cpf ?? "").replace(/\D/g, "");
+  if (!cpfValido(cpf)) {
+    throw new ErroValidacao("CPF inválido: confira os 11 dígitos do CPF");
+  }
+  const dataNascimento = textoValido(corpo.dataNascimento, "data de nascimento", { max: 10 });
+  const nascMs = Date.parse(`${dataNascimento}T12:00:00Z`);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dataNascimento) || !Number.isFinite(nascMs)) {
+    throw new ErroValidacao("Data de nascimento inválida (use AAAA-MM-DD)");
+  }
+  const idadeAnos = (Date.now() - nascMs) / (365.25 * DIA_MS);
+  if (idadeAnos < 18 || idadeAnos > 100) {
+    throw new ErroValidacao("Data de nascimento inválida: é preciso ter 18 anos ou mais (CNH categoria A)");
+  }
+  const end = (corpo.endereco ?? {}) as Record<string, unknown>;
+  const uf = textoValido(end.uf, "UF do endereço", { max: 2 }).toUpperCase();
+  if (!UFS.includes(uf)) throw new ErroValidacao("UF do endereço inválida");
+  const cep = String(end.cep ?? "").replace(/\D/g, "");
+  if (cep.length !== 8) throw new ErroValidacao("CEP inválido: 8 dígitos");
+  const endereco: ContaMotoboy["endereco"] = {
+    logradouro: textoValido(end.logradouro, "logradouro do endereço", { max: 160 }),
+    numero: textoValido(end.numero, "número do endereço", { max: 20 }),
+    complemento: textoValido(end.complemento, "complemento", { max: 80, obrigatorio: false }) || undefined,
+    bairro: textoValido(end.bairro, "bairro do endereço", { max: 80 }),
+    cidade: textoValido(end.cidade, "cidade do endereço", { max: 80 }),
+    uf,
+    cep,
+  };
+  const placa = textoValido(corpo.placa, "placa da moto", { max: 8 })
+    .toUpperCase().replace(/[^A-Z0-9]/g, "");
+  if (!/^[A-Z]{3}[0-9][A-Z0-9][0-9]{2}$/.test(placa)) {
+    throw new ErroValidacao("Placa inválida: formato ABC1D23 (Mercosul) ou ABC1234");
+  }
+  const cnhBruta = (corpo.cnh ?? {}) as Record<string, unknown>;
+  const cnhNumero = String(cnhBruta.numero ?? "").replace(/\D/g, "");
+  if (cnhNumero.length < 9 || cnhNumero.length > 11) {
+    throw new ErroValidacao("Número da CNH inválido");
+  }
+  const categoria = textoValido(cnhBruta.categoria, "categoria da CNH", { max: 3 }).toUpperCase();
+  if (!/^[A-E]{1,2}$/.test(categoria) || !categoria.includes("A")) {
+    throw new ErroValidacao("Categoria da CNH precisa incluir A (moto)");
+  }
+  const validade = textoValido(cnhBruta.validade, "validade da CNH", { max: 10 });
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(validade) || !Number.isFinite(Date.parse(validade))) {
+    throw new ErroValidacao("Validade da CNH inválida (use AAAA-MM-DD)");
+  }
+  let email: string | undefined;
+  if (corpo.email !== undefined && corpo.email !== "") {
+    email = textoValido(corpo.email, "e-mail", { max: 160 }).toLowerCase();
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) throw new ErroValidacao("E-mail inválido");
+  }
+  return {
+    nome, telefone, email, cpf, dataNascimento, endereco, placa,
+    cnh: { numero: cnhNumero, categoria, validade },
+  };
+}
+
+// ------------------------------------------------------------ conta
+export interface LinhaConta {
+  id: string;
+  nome: string;
+  telefone: string;
+  email: string | null;
+  senha_hash: string;
+  senha_temporaria: boolean;
+  cpf_cifrado: string;
+  cpf_hash: string | null;
+  data_nascimento_cifrada: string;
+  endereco_cifrado: string;
+  cnh_cifrada: string;
+  placa: string;
+  codigo_hash: string;
+  codigo_cifrado: string;
+  loja_ativa_id: string | null;
+  ativo: boolean;
+  identificacao_pendente: boolean;
+  termos_aceitos_em: string | null;
+  termos_versao: string | null;
+  criado_em: string;
+  atualizado_em: string;
+}
+
+export async function buscarContaPorId(
+  pool: db.Consultavel, id: string,
+): Promise<LinhaConta | null> {
+  const { rows } = await pool.query("SELECT * FROM contas_motoboy WHERE id = $1", [id]);
+  return rows[0] ?? null;
+}
+export async function buscarContaPorTelefone(
+  pool: db.Consultavel, telefone: string,
+): Promise<LinhaConta | null> {
+  const { rows } = await pool.query(
+    "SELECT * FROM contas_motoboy WHERE telefone = $1", [telefone],
+  );
+  return rows[0] ?? null;
+}
+export async function buscarContaPorCodigo(
+  pool: db.Consultavel, codigoBruto: unknown,
+): Promise<LinhaConta | null> {
+  const codigo = normalizarCodigoMotoboy(codigoBruto);
+  if (!codigo) return null;
+  const { rows } = await pool.query(
+    "SELECT * FROM contas_motoboy WHERE codigo_hash = $1",
+    [hashSensivel(codigo, "codigo")],
+  );
+  return rows[0] ?? null;
+}
+
+// Visão mascarada (padrão em qualquer tela de loja/plataforma).
+export function contaMascarada(c: LinhaConta) {
+  const cpf = decifrar(c.cpf_cifrado);
+  const nascimento = decifrar(c.data_nascimento_cifrada);
+  const cnh = decifrar(c.cnh_cifrada);
+  let cnhCategoria = "";
+  try { cnhCategoria = JSON.parse(cnh || "{}").categoria ?? ""; } catch { /* legado */ }
+  return {
+    id: c.id,
+    nome: c.nome,
+    telefone: c.telefone,
+    email: c.email ?? undefined,
+    placa: c.placa,
+    cpf: mascararCpf(cpf),
+    dataNascimento: nascimento ? `**/**/${nascimento.slice(0, 4)}` : "",
+    cnhCategoria,
+    ativo: c.ativo !== false,
+    identificacaoPendente: c.identificacao_pendente === true,
+    lojaAtivaId: c.loja_ativa_id ?? undefined,
+    criadoEm: c.criado_em,
+  };
+}
+
+// Visão completa — só para o próprio motoboy ou com senha+motivo+auditoria.
+export function contaCompleta(c: LinhaConta) {
+  const parse = (s: string) => {
+    try { return JSON.parse(decifrar(s) || "{}"); } catch { return {}; }
+  };
+  return {
+    ...contaMascarada(c),
+    cpf: decifrar(c.cpf_cifrado),
+    dataNascimento: decifrar(c.data_nascimento_cifrada),
+    endereco: parse(c.endereco_cifrado),
+    cnh: parse(c.cnh_cifrada),
+    codigoIdentificador: decifrar(c.codigo_cifrado),
+    termosAceitosEm: c.termos_aceitos_em ?? undefined,
+    termosVersao: c.termos_versao ?? undefined,
+  };
+}
+
+export async function criarConta(
+  pool: db.PoolMinimo,
+  dados: DadosIdentificacao,
+  senhaHash: string,
+): Promise<LinhaConta> {
+  const id = novoId();
+  const codigo = gerarCodigoMotoboy();
+  await db.emTransacao(pool, async (tx) => {
+    await tx.query(
+      `INSERT INTO contas_motoboy (id, nome, telefone, email, senha_hash, senha_temporaria,
+         cpf_cifrado, cpf_hash, data_nascimento_cifrada, endereco_cifrado, cnh_cifrada,
+         placa, codigo_hash, codigo_cifrado, codigo_gerado_em, ativo,
+         identificacao_pendente, termos_aceitos_em, termos_versao, criado_em, atualizado_em)
+       VALUES ($1,$2,$3,$4,$5,false,$6,$7,$8,$9,$10,$11,$12,$13,$14,true,false,$14,$15,$14,$14)`,
+      [
+        id, dados.nome, dados.telefone, dados.email ?? null, senhaHash,
+        cifrar(dados.cpf), hashSensivel(dados.cpf, "cpf"),
+        cifrar(dados.dataNascimento), cifrar(JSON.stringify(dados.endereco)),
+        cifrar(JSON.stringify(dados.cnh)), dados.placa,
+        hashSensivel(codigo, "codigo"), cifrar(codigo), agora(), TERMOS_VERSAO,
+      ],
+    );
+    await db.auditar(tx, null, id, "motoboy.conta_criada", { termosVersao: TERMOS_VERSAO });
+  });
+  return (await buscarContaPorId(pool, id))!;
+}
+
+// ------------------------------------------------------------ vínculos
+export interface VinculoResumo {
+  vinculoId: string;
+  lojaId: string;
+  lojaNome: string;
+  lojaAtivaPlataforma: boolean;
+  statusVinculo: string;
+  diaria: number;
+  ativoHoje: boolean;
+  status: string;
+  ehLojaAtiva: boolean;
+  convidadoEm?: string;
+  conviteExpiraEm?: string;
+  ultimaAtividadeEm?: string;
+  diasParaDesvinculo?: number;
+  desligadoEm?: string;
+  desligadoPor?: string;
+  saldo: number;
+  saldoBruto: number;
+  totalADevolver: number;
+  rotas: number;
+  pendenciaFinanceira: boolean;
+}
+
+const arredonda = (v: number) => Math.round(v * 100) / 100;
+
+export async function vinculosDaConta(
+  pool: db.Consultavel, contaId: string, agoraMs = Date.now(),
+): Promise<VinculoResumo[]> {
+  const conta = await buscarContaPorId(pool, contaId);
+  const { rows } = await pool.query(
+    `SELECT m.id AS vinculo_id, m.loja_id, l.nome AS loja_nome, l.ativa AS loja_ativa,
+            m.status_vinculo, m.diaria, m.ativo_hoje, m.status, m.convidado_em,
+            m.convite_expira_em, m.ultima_atividade_em, m.desligado_em, m.desligado_por
+       FROM motoboys m JOIN lojas l ON l.id = m.loja_id
+      WHERE m.conta_id = $1
+      ORDER BY l.nome`,
+    [contaId],
+  );
+  if (!rows.length) return [];
+  const ids = rows.map((r) => r.vinculo_id);
+  const marcadores = ids.map((_, i) => `$${i + 1}`).join(",");
+  const [lanc, saldos, solic, pedidos] = await Promise.all([
+    pool.query(
+      `SELECT motoboy_id, tipo, valor FROM lancamentos WHERE motoboy_id IN (${marcadores})`,
+      ids,
+    ),
+    pool.query(
+      `SELECT motoboy_id, valor FROM saldos_a_devolver
+        WHERE motoboy_id IN (${marcadores}) AND status = 'pendente'`,
+      ids,
+    ),
+    pool.query(
+      `SELECT motoboy_id FROM solicitacoes
+        WHERE motoboy_id IN (${marcadores}) AND status = 'pendente'`,
+      ids,
+    ),
+    pool.query(
+      `SELECT motoboy_id, pagamento_rota_cancelada FROM pedidos
+        WHERE motoboy_id IN (${marcadores})
+          AND pagamento_rota_cancelada IS NOT NULL`,
+      ids,
+    ),
+  ]);
+  const somaPor = (linhas: any[], filtro: (x: any) => boolean = () => true) => {
+    const mapa = new Map<string, number>();
+    for (const x of linhas) {
+      if (filtro(x)) mapa.set(x.motoboy_id, (mapa.get(x.motoboy_id) ?? 0) + (Number(x.valor) || 0));
+    }
+    return mapa;
+  };
+  const contaPor = (linhas: any[], filtro: (x: any) => boolean = () => true) => {
+    const mapa = new Map<string, number>();
+    for (const x of linhas) {
+      if (filtro(x)) mapa.set(x.motoboy_id, (mapa.get(x.motoboy_id) ?? 0) + 1);
+    }
+    return mapa;
+  };
+  const brutoPor = somaPor(lanc.rows);
+  const devolverPor = somaPor(saldos.rows);
+  const rotasPor = contaPor(lanc.rows, (x) => x.tipo === "taxa_entrega");
+  const solicPor = contaPor(solic.rows);
+  const decisoesPor = contaPor(pedidos.rows, (x) => {
+    const prc = typeof x.pagamento_rota_cancelada === "string"
+      ? JSON.parse(x.pagamento_rota_cancelada) : x.pagamento_rota_cancelada;
+    return prc?.status === "pendente";
+  });
+  return rows.map((r) => {
+    const saldoBruto = arredonda(brutoPor.get(r.vinculo_id) ?? 0);
+    const totalADevolver = arredonda(devolverPor.get(r.vinculo_id) ?? 0);
+    const saldo = arredonda(saldoBruto - totalADevolver);
+    const ultimaMs = r.ultima_atividade_em ? Date.parse(r.ultima_atividade_em) : NaN;
+    return {
+      vinculoId: r.vinculo_id,
+      lojaId: r.loja_id,
+      lojaNome: r.loja_nome,
+      lojaAtivaPlataforma: r.loja_ativa !== false,
+      statusVinculo: r.status_vinculo,
+      diaria: Number(r.diaria) || 0,
+      ativoHoje: r.ativo_hoje === true,
+      status: r.status,
+      ehLojaAtiva: conta?.loja_ativa_id === r.loja_id,
+      convidadoEm: r.convidado_em ?? undefined,
+      conviteExpiraEm: r.convite_expira_em ?? undefined,
+      ultimaAtividadeEm: r.ultima_atividade_em ?? undefined,
+      diasParaDesvinculo:
+        r.status_vinculo === "ativo" && Number.isFinite(ultimaMs)
+          ? Math.max(0, Math.ceil((ultimaMs + DESVINCULO_DIAS * DIA_MS - agoraMs) / DIA_MS))
+          : undefined,
+      desligadoEm: r.desligado_em ?? undefined,
+      desligadoPor: r.desligado_por ?? undefined,
+      saldo, saldoBruto, totalADevolver,
+      rotas: rotasPor.get(r.vinculo_id) ?? 0,
+      pendenciaFinanceira:
+        saldo !== 0 || totalADevolver > 0 ||
+        (solicPor.get(r.vinculo_id) ?? 0) > 0 || (decisoesPor.get(r.vinculo_id) ?? 0) > 0,
+    };
+  });
+}
+
+export const classificarSaldoFinal = (saldo: number): string =>
+  saldo > 0 ? "a_receber" : saldo < 0 ? "devido" : "zerado";
+
+// Extrato de um vínculo (dado do próprio motoboy, mesmo desligado).
+export async function extratoVinculo(
+  pool: db.Consultavel, contaId: string, vinculoId: string,
+) {
+  const vinculos = await vinculosDaConta(pool, contaId);
+  const vinculo = vinculos.find((v) => v.vinculoId === vinculoId);
+  if (!vinculo) return null;
+  const [lanc, saldos, solic, mensagens] = await Promise.all([
+    pool.query(
+      `SELECT id, tipo, valor, descricao, pedido_codigo, criado_em, autor,
+              turno_id, turno_data
+         FROM lancamentos WHERE loja_id = $1 AND motoboy_id = $2
+        ORDER BY criado_em`,
+      [vinculo.lojaId, vinculoId],
+    ),
+    pool.query(
+      `SELECT id, pedido_codigo, valor, forma, status, criado_em,
+              confirmado_por, confirmado_em
+         FROM saldos_a_devolver WHERE loja_id = $1 AND motoboy_id = $2
+        ORDER BY criado_em`,
+      [vinculo.lojaId, vinculoId],
+    ),
+    pool.query(
+      `SELECT id, tipo, valor, status, criado_em, resolvido_em
+         FROM solicitacoes WHERE loja_id = $1 AND motoboy_id = $2
+        ORDER BY criado_em`,
+      [vinculo.lojaId, vinculoId],
+    ),
+    pool.query(
+      `SELECT id, de, autor_nome, texto, criado_em, lida_loja_em, lida_motoboy_em
+         FROM mensagens WHERE loja_id = $1 AND motoboy_id = $2
+        ORDER BY criado_em`,
+      [vinculo.lojaId, vinculoId],
+    ),
+  ]);
+  return {
+    vinculo: { ...vinculo, saldoFinal: classificarSaldoFinal(vinculo.saldo) },
+    lancamentos: lanc.rows.map((l) => ({
+      id: l.id, tipo: l.tipo, valor: Number(l.valor), descricao: l.descricao,
+      pedidoCodigo: l.pedido_codigo ?? undefined, criadoEm: l.criado_em,
+      autor: l.autor, turnoId: l.turno_id ?? undefined, turnoData: l.turno_data ?? undefined,
+    })),
+    saldosADevolver: saldos.rows.map((s) => ({
+      id: s.id, pedidoCodigo: s.pedido_codigo, valor: Number(s.valor),
+      forma: s.forma, status: s.status, criadoEm: s.criado_em,
+      confirmadoPor: s.confirmado_por ?? undefined,
+      confirmadoEm: s.confirmado_em ?? undefined,
+    })),
+    solicitacoes: solic.rows.map((s) => ({
+      id: s.id, tipo: s.tipo, valor: Number(s.valor), status: s.status,
+      criadoEm: s.criado_em, resolvidoEm: s.resolvido_em ?? undefined,
+    })),
+    // Chat do vínculo: aberto enquanto ativo ou com pendência (D5).
+    chatAberto: vinculo.statusVinculo === "ativo" || vinculo.pendenciaFinanceira,
+    mensagens: mensagens.rows.map((m) => ({
+      id: m.id, de: m.de, autorNome: m.autor_nome, texto: m.texto,
+      criadoEm: m.criado_em,
+      lidaPelaLojaEm: m.lida_loja_em ?? undefined,
+      lidaPeloMotoboyEm: m.lida_motoboy_em ?? undefined,
+    })),
+  };
+}
+
+// ------------------------------------------------- desvinculo automático
+// Vínculo ativo sem atividade há mais de 15 dias é desfeito; faltando
+// ~3 dias, registra o aviso (telas mostram diasParaDesvinculo). Não
+// desvincula com pedido em rota/devolução aberta. Histórico e saldo ficam.
+export async function processarDesvinculosAutomaticos(
+  pool: db.PoolMinimo, agoraMs = Date.now(),
+): Promise<{ desvinculados: number; avisos: number }> {
+  const corte = new Date(agoraMs - DESVINCULO_DIAS * DIA_MS).toISOString();
+  const corteAviso = new Date(
+    agoraMs - (DESVINCULO_DIAS - AVISO_DESVINCULO_DIAS_ANTES) * DIA_MS,
+  ).toISOString();
+  const avisos = await pool.query(
+    `UPDATE motoboys SET aviso_15_dias_em = $2
+      WHERE status_vinculo = 'ativo' AND ultima_atividade_em IS NOT NULL
+        AND ultima_atividade_em < $1 AND ultima_atividade_em >= $3
+        AND (aviso_15_dias_em IS NULL OR aviso_15_dias_em < ultima_atividade_em)
+      RETURNING id`,
+    [corteAviso, new Date(agoraMs).toISOString(), corte],
+  );
+  const { rows: candidatos } = await pool.query(
+    `SELECT id, loja_id, conta_id FROM motoboys
+      WHERE status_vinculo = 'ativo' AND ultima_atividade_em IS NOT NULL
+        AND ultima_atividade_em < $1`,
+    [corte],
+  );
+  const vencidos = [];
+  for (const v of candidatos) {
+    const emRota = await pool.query(
+      `SELECT id FROM pedidos WHERE loja_id = $1 AND motoboy_id = $2
+         AND status IN ('despachado','devolucao_pendente') LIMIT 1`,
+      [v.loja_id, v.id],
+    );
+    if (!emRota.rows.length) vencidos.push(v);
+  }
+  let desvinculados = 0;
+  for (const v of vencidos) {
+    await db.emTransacao(pool, async (tx) => {
+      const { rows } = await tx.query(
+        `UPDATE motoboys SET status_vinculo = 'desligado', desativado = true,
+           ativo_hoje = false, status = 'offline', localizacao = NULL,
+           desligado_em = $2, desligado_por = 'automatico_15_dias',
+           desligamento_motivo = 'Sem atividade por mais de 15 dias'
+         WHERE id = $1 AND status_vinculo = 'ativo' RETURNING id`,
+        [v.id, new Date(agoraMs).toISOString()],
+      );
+      if (!rows.length) return;
+      desvinculados += 1;
+      await tx.query(
+        `UPDATE contas_motoboy SET loja_ativa_id = NULL, loja_ativa_desde = NULL,
+           atualizado_em = $3 WHERE id = $1 AND loja_ativa_id = $2`,
+        [v.conta_id, v.loja_id, new Date(agoraMs).toISOString()],
+      );
+      await db.auditar(tx, v.loja_id, null, "vinculo.desligado_automatico_15_dias", {
+        vinculoId: v.id, contaId: v.conta_id,
+      });
+    });
+  }
+  return { desvinculados, avisos: avisos.rows.length };
+}
+
+// ------------------------------------------------------------ plataforma
+// Base de motoboys para o painel da plataforma: listar e pesquisar por
+// nome, telefone ou CPF (CPF só via hash — nunca em claro na busca).
+export async function listarMotoboysPlataforma(
+  pool: db.Consultavel, busca = "", limite = 100,
+) {
+  const termo = busca.trim();
+  const digitos = termo.replace(/\D/g, "");
+  let condicao = "";
+  const params: unknown[] = [];
+  if (termo) {
+    if (digitos.length === 11 && cpfValido(digitos)) {
+      condicao = "WHERE c.cpf_hash = $1";
+      params.push(hashSensivel(digitos, "cpf"));
+    } else if (digitos.length >= 4 && /^[\d\s()+-]+$/.test(termo)) {
+      condicao = "WHERE c.telefone LIKE $1";
+      params.push(`%${digitos}%`);
+    } else {
+      condicao = "WHERE LOWER(c.nome) LIKE $1";
+      params.push(`%${termo.toLowerCase()}%`);
+    }
+  }
+  params.push(Math.max(1, Math.min(500, limite)));
+  const { rows } = await pool.query(
+    `SELECT * FROM contas_motoboy c ${condicao}
+      ORDER BY c.nome LIMIT $${params.length}`,
+    params,
+  );
+  const [vinculos, lojas] = await Promise.all([
+    pool.query(
+      `SELECT conta_id FROM motoboys
+        WHERE status_vinculo IN ('ativo','suspenso','pendente')`,
+    ),
+    pool.query("SELECT id, nome FROM lojas"),
+  ]);
+  const vivosPorConta = new Map<string, number>();
+  for (const v of vinculos.rows) {
+    vivosPorConta.set(v.conta_id, (vivosPorConta.get(v.conta_id) ?? 0) + 1);
+  }
+  const nomeLoja = new Map(lojas.rows.map((l) => [l.id, l.nome]));
+  return rows.map((c) => ({
+    ...contaMascarada(c as LinhaConta),
+    vinculosVivos: vivosPorConta.get(c.id) ?? 0,
+    lojaAtivaNome: c.loja_ativa_id ? nomeLoja.get(c.loja_ativa_id) : undefined,
+  }));
+}
+
+export async function fichaMotoboyPlataforma(pool: db.Consultavel, contaId: string) {
+  const conta = await buscarContaPorId(pool, contaId);
+  if (!conta) return null;
+  const vinculos = await vinculosDaConta(pool, contaId);
+  const sessoes = await pool.query(
+    `SELECT COUNT(*) AS ativas, MAX(ultimo_uso_em) AS ultimo_uso
+       FROM sessoes WHERE conta_motoboy_id = $1 AND revogada_em IS NULL
+        AND expira_em > $2`,
+    [contaId, agora()],
+  );
+  return {
+    motoboy: contaMascarada(conta),
+    // Lojas vinculadas/ativas e histórico resumido, sem valores das lojas.
+    vinculos: vinculos.map((v) => ({
+      vinculoId: v.vinculoId, lojaId: v.lojaId, lojaNome: v.lojaNome,
+      statusVinculo: v.statusVinculo, ehLojaAtiva: v.ehLojaAtiva,
+      diaria: v.diaria, rotas: v.rotas,
+      ultimaAtividadeEm: v.ultimaAtividadeEm,
+      desligadoEm: v.desligadoEm, desligadoPor: v.desligadoPor,
+      pendenciaFinanceira: v.pendenciaFinanceira,
+    })),
+    historico: {
+      totalVinculos: vinculos.length,
+      vinculosAtivos: vinculos.filter((v) => v.statusVinculo === "ativo").length,
+      totalRotas: vinculos.reduce((s, v) => s + v.rotas, 0),
+      cadastradoEm: conta.criado_em,
+      sessoesAtivas: Number(sessoes.rows[0]?.ativas) || 0,
+      ultimoUsoEm: sessoes.rows[0]?.ultimo_uso ?? undefined,
+    },
+  };
+}
+
+export { normalizarCodigoMotoboy };

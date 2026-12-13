@@ -29,7 +29,7 @@ operação (contas Render/Neon, segredos, backups).
   o tempo de verificação é constante.
 - Troca de senha exige a senha atual e **derruba as outras sessões**.
 - **Senha temporária digitada por quem cadastra**: ao cadastrar motoboy ou
-  usuário da loja (despachante/administrador), quem cadastra digita a senha
+  administrador da loja, quem cadastra digita a senha
   temporária no formulário (10–128 caracteres, letras e números) e repassa;
   no primeiro login a pessoa é **obrigada a trocar** pela senha dela antes de
   qualquer uso. **Resetar senha** no painel digita uma nova temporária,
@@ -89,15 +89,18 @@ O que continua protegendo, mesmo sem relogar:
 
 ## Autorização (quem pode o quê — conferido no servidor, em toda rota)
 
-| Ação | Administrador | Despachante | Motoboy |
+| Ação | Administrador da loja | Motoboy (conta global) | Plataforma |
 |---|---|---|---|
-| Painel/estado da loja | ✔ | ✔ | ✖ |
-| Despachar, chat, devolução | ✔ | ✔ | só os dele |
-| Tabela de valores, diária, abrir/fechar loja | ✔ | ✖ | ✖ |
-| Pagamento/vale (solicitar), decisão rota cancelada | ✔ | ✖ | confirmar/aceitar o dele |
-| Criar usuários/motoboys | ✔ | ✖ | ✖ |
-| Encerrar sessões / desativar usuário ou motoboy | ✔ | ✖ | ✖ |
-| Exportar dados (com confirmação de senha), expurgo LGPD | ✔ | ✖ | ✖ |
+| Painel/estado da loja | ✔ (a dele) | ✖ | ✖ (sem operação/valores das lojas) |
+| Despachar, chat, devolução | ✔ | só os dele, na loja ativa | ✖ |
+| Tabela de valores, diária do vínculo, abrir/fechar loja | ✔ | ✖ | ✖ |
+| Pagamento/vale (solicitar), decisão rota cancelada | ✔ | confirmar/aceitar o dele | ✖ |
+| Convidar motoboy pelo código / suspender / desligar vínculo | ✔ | aceitar/recusar/sair | ✖ |
+| Identificação completa do motoboy | ✔ vínculo ativo/suspenso, com senha+motivo+auditoria | a própria | ✔ com senha+motivo+auditoria |
+| Reset de senha / troca de telefone do motoboy | ✖ | ✖ | ✔ suporte, auditado |
+| Criar administradores | ✔ | ✖ | ✔ (provisionar loja) |
+| Encerrar sessões / desativar usuário da loja | ✔ | ✖ | ✖ |
+| Exportar dados (com confirmação de senha), expurgo LGPD | ✔ | exportar os próprios | anonimizar conta |
 
 O motoboy só enxerga os próprios pedidos, extrato e conversas — sempre
 filtrado no servidor, nunca confiando na tela.
@@ -192,7 +195,7 @@ faturamento ou conversas das lojas.
   lidos do corpo, e qualquer token/segredo/código/e-mail/CPF/telefone que
   a API ecoe é removido antes de gravar. Visível só ao administrador da
   loja (Configurações → Diagnóstico, com copiar para o suporte) e como
-  indicador resumido no painel da plataforma; despachante não vê detalhe
+  indicador resumido no painel da plataforma
   técnico.
 - O localizador (`phone.localizer`, referência/0800) é cifrado no banco
   e nunca exposto — e **nunca** é usado como código de entrega. Quem
@@ -288,3 +291,19 @@ faturamento ou conversas das lojas.
 - **APK**: `allowBackup=false`, sem permissão de câmera (não usada),
   URL da API hospedada só `https` (localhost de teste é a exceção) e a
   API local offline segue as mesmas visões seguras/validações do servidor.
+
+
+## Identificação do motoboy (LGPD)
+
+Finalidade declarada no cadastro e aceite registrado (versão dos termos):
+criar a conta, vincular às lojas que convidarem, registrar entregas e
+valores e permitir que a loja vinculada identifique o motoboy em caso de
+problema, inclusive judicialmente. CPF, nascimento, endereço e CNH são
+guardados cifrados (AES-256-GCM); CPF e código identificador também como
+HMAC para unicidade/busca sem texto claro. Exibição padrão mascarada.
+Visualização completa: o próprio motoboy; a loja vinculada
+(ativo/suspenso) e a plataforma, sempre com senha de confirmação, motivo
+e registro de auditoria sem os dados sensíveis no detalhe. CPF e telefone
+não são editáveis pelo motoboy (suporte da plataforma, auditado).
+Exportação dos próprios dados e anonimização preservando lançamentos
+pseudonimizados estão disponíveis.

@@ -172,6 +172,50 @@ export function decifrar(guardado: string | null | undefined): string {
   }
 }
 
+// ------------------------------------------- identificação do motoboy
+// CPF: validação completa dos dois dígitos verificadores (D3 alterada:
+// cadastro do motoboy exige identificação completa). Rejeita sequências
+// repetidas (111.111.111-11 etc.), que passam na conta mas não existem.
+export function cpfValido(cpf: unknown): boolean {
+  const d = String(cpf ?? "").replace(/\D/g, "");
+  if (d.length !== 11 || /^(\d)\1{10}$/.test(d)) return false;
+  const digito = (base: string, pesoInicial: number): number => {
+    let soma = 0;
+    for (let i = 0; i < base.length; i++) soma += Number(base[i]) * (pesoInicial - i);
+    const resto = (soma * 10) % 11;
+    return resto === 10 ? 0 : resto;
+  };
+  return digito(d.slice(0, 9), 10) === Number(d[9]) &&
+    digito(d.slice(0, 10), 11) === Number(d[10]);
+}
+
+// Hash com chave (HMAC) para BUSCA/unicidade de dado sensível sem guardar
+// em claro: CPF e código identificador. A chave deriva do mesmo material
+// da cifra de dados, com contexto próprio por tipo de dado.
+export function hashSensivel(texto: string, contexto: string): string {
+  return createHmac("sha256", chaveDados())
+    .update(`rotacerta:${contexto}:${texto}`)
+    .digest("hex");
+}
+
+// Código identificador do motoboy: RC-XXXX-XXXX, alfabeto de 32 símbolos
+// sem ambíguos (sem 0/O, 1/I/L) = 40 bits. Não é login nem dá acesso:
+// só permite à loja enviar convite, que exige aceite dele.
+const ALFABETO_CODIGO = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
+export function gerarCodigoMotoboy(): string {
+  const bytes = randomBytes(8);
+  const chars = [...bytes].map((b) => ALFABETO_CODIGO[b % ALFABETO_CODIGO.length]);
+  return `RC-${chars.slice(0, 4).join("")}-${chars.slice(4).join("")}`;
+}
+export function normalizarCodigoMotoboy(codigo: unknown): string {
+  const limpo = String(codigo ?? "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+  const semPrefixo = limpo.startsWith("RC") ? limpo.slice(2) : limpo;
+  if (semPrefixo.length !== 8 || ![...semPrefixo].every((c) => ALFABETO_CODIGO.includes(c))) {
+    return "";
+  }
+  return `RC-${semPrefixo.slice(0, 4)}-${semPrefixo.slice(4)}`;
+}
+
 // ------------------------------------------------------------ sessões
 // Token opaco aleatório entregue ao cliente; no banco fica só o SHA-256 dele
 // (vazamento do banco não entrega sessões válidas).

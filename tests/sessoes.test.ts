@@ -146,7 +146,7 @@ test("inatividade longa expira: 30 dias sem usar pede login de novo", async () =
 });
 
 test("cookie web também gira em silêncio e renova o Max-Age", async () => {
-  const r = await login("despacho@loja.demo", "despacho123");
+  const r = await login("admin@loja.demo", "admin123");
   const cookie0 = (r.headers.get("set-cookie") ?? "").split(";")[0];
   await envelhecerSessao(r.dados.token, { token_emitido_em: isoEm(-25 * 3600_000) });
   const uso = await chamar("/api/estado", { cookie: cookie0 });
@@ -158,12 +158,12 @@ test("cookie web também gira em silêncio e renova o Max-Age", async () => {
 });
 
 test("trocar a senha derruba as outras sessões e gira a atual sem relogar", async () => {
-  const a = await login("despacho@loja.demo", "despacho123");
-  const b = await login("despacho@loja.demo", "despacho123");
+  const a = await login("admin@loja.demo", "admin123");
+  const b = await login("admin@loja.demo", "admin123");
   const troca = await chamar("/api/minha-senha", {
     metodo: "POST",
     token: a.dados.token,
-    corpo: { senhaAtual: "despacho123", novaSenha: "despacho456" },
+    corpo: { senhaAtual: "admin123", novaSenha: "admin45678" },
   });
   assert.equal(troca.status, 200);
   assert.equal((await chamar("/api/estado", { token: b.dados.token })).status, 401);
@@ -173,8 +173,8 @@ test("trocar a senha derruba as outras sessões e gira a atual sem relogar", asy
   const novo = troca.headers.get("x-rotacerta-novo-token") ?? troca.dados.token;
   assert.ok(novo);
   assert.equal((await chamar("/api/estado", { token: novo })).status, 200);
-  assert.equal((await login("despacho@loja.demo", "despacho123")).status, 401);
-  assert.equal((await login("despacho@loja.demo", "despacho456")).status, 200);
+  assert.equal((await login("admin@loja.demo", "admin123")).status, 401);
+  assert.equal((await login("admin@loja.demo", "admin45678")).status, 200);
 });
 
 test("sair de todos os aparelhos revoga todas as sessões do usuário", async () => {
@@ -187,83 +187,101 @@ test("sair de todos os aparelhos revoga todas as sessões do usuário", async ()
   assert.equal((await chamar("/api/meu", { token: b.dados.token })).status, 401);
 });
 
-test("administrador encerra sessões do motoboy; desativar exige senha e bloqueia login", async () => {
-  const admin = { dados: { token: tokenAdmin } };
+test("loja não encerra sessões do motoboy; desligar exige senha e tira a loja ativa", async () => {
+  const admin = await login("admin@loja.demo", "admin45678");
   const moto = await login("61999990001", "1234");
   const estado = await chamar("/api/estado", { token: admin.dados.token });
   const carlos = estado.dados.motoboys.find((m: any) => m.nome.includes("Carlos"));
 
+  // Conta global: a loja não encerra sessões nem reseta senha dele.
   const encerrar = await chamar(`/api/motoboys/${carlos.id}/sessoes/encerrar`, {
     metodo: "POST", token: admin.dados.token, corpo: {},
   });
-  assert.equal(encerrar.status, 200);
-  assert.ok(encerrar.dados.revogadas >= 1);
-  assert.equal((await chamar("/api/meu", { token: moto.dados.token })).status, 401);
+  assert.equal(encerrar.status, 403);
+  assert.equal((await chamar("/api/meu", { token: moto.dados.token })).status, 200);
 
-  // Desativar sem confirmar a senha do administrador: recusado.
   const semSenha = await chamar(`/api/motoboys/${carlos.id}/desativar`, {
     metodo: "POST", token: admin.dados.token, corpo: {},
   });
   assert.equal(semSenha.status, 401);
 
-  const moto2 = await login("61999990001", "1234");
   const desativar = await chamar(`/api/motoboys/${carlos.id}/desativar`, {
-    metodo: "POST", token: admin.dados.token, corpo: { senhaConfirmacao: "admin123" },
+    metodo: "POST", token: admin.dados.token, corpo: { senhaConfirmacao: "admin45678" },
   });
-  assert.equal(desativar.status, 200);
-  assert.equal((await chamar("/api/meu", { token: moto2.dados.token })).status, 401);
-  assert.equal((await login("61999990001", "1234")).status, 401);
-  // Não entra na escala nem recebe despacho enquanto desativado.
+  assert.equal(desativar.status, 200, JSON.stringify(desativar.dados));
+  // Sessão continua (conta global), mas sem loja ativa; login segue valendo.
+  const meu = await chamar("/api/meu", { token: moto.dados.token });
+  assert.equal(meu.status, 200);
+  assert.equal(meu.dados.semLojaAtiva, true);
+  assert.equal((await login("61999990001", "1234")).status, 200);
   const ativar = await chamar(`/api/motoboys/${carlos.id}/ativo`, {
     metodo: "POST", token: admin.dados.token, corpo: { ativo: true },
   });
   assert.equal(ativar.status, 400);
-
+  // Voltar é por novo convite + aceite (histórico reaproveitado).
   const reativar = await chamar(`/api/motoboys/${carlos.id}/reativar`, {
     metodo: "POST", token: admin.dados.token, corpo: {},
   });
-  assert.equal(reativar.status, 200);
-  assert.equal((await login("61999990001", "1234")).status, 200);
+  assert.equal(reativar.status, 400);
+  assert.match(reativar.dados.erro, /convide de novo pelo código/);
+  const conta = await chamar("/api/motoboy/conta", { token: moto.dados.token });
+  const convite = await chamar("/api/loja/motoboys/convidar", {
+    metodo: "POST", token: admin.dados.token,
+    corpo: { codigo: conta.dados.codigoIdentificador, diaria: 80 },
+  });
+  assert.equal(convite.status, 201, JSON.stringify(convite.dados));
+  const aceite = await chamar(`/api/motoboy/convites/${carlos.id}/responder`, {
+    metodo: "POST", token: moto.dados.token, corpo: { aceitar: true },
+  });
+  // Conta migrada precisa completar identificação antes de novo vínculo.
+  assert.equal(aceite.status, 400);
+  assert.equal(aceite.dados.identificacaoPendente, true);
 });
 
-test("administrador desativa usuário da loja e exportação pede confirmação de senha", async () => {
-  const admin = { dados: { token: tokenAdmin } };
+test("administrador desativa outro administrador e exportação pede senha", async () => {
+  const admin = await login("admin@loja.demo", "admin45678");
+  const criado = await chamar("/api/usuarios", {
+    metodo: "POST", token: admin.dados.token,
+    corpo: { nome: "Admin Extra", login: "extra@loja.demo",
+      senhaTemporaria: "temp-extra-123", perfil: "administrador" },
+  });
+  assert.equal(criado.status, 201, JSON.stringify(criado.dados));
   const usuarios = await chamar("/api/usuarios", { token: admin.dados.token });
   assert.equal(usuarios.status, 200);
-  const despacho = usuarios.dados.usuarios.find((u: any) => u.perfil === "despachante");
-  assert.ok(despacho);
+  assert.ok(usuarios.dados.usuarios.every((u: any) => u.perfil === "administrador"));
   assert.ok(Array.isArray(usuarios.dados.sessoes));
   assert.ok(!JSON.stringify(usuarios.dados).includes("token_hash"));
-
-  const sessaoDespacho = await login("despacho@loja.demo", "despacho456");
-  const desativar = await chamar(`/api/usuarios/${despacho.id}/desativar`, {
-    metodo: "POST", token: admin.dados.token, corpo: { senhaConfirmacao: "admin123" },
+  const extra = usuarios.dados.usuarios.find((u: any) => u.login === "extra@loja.demo");
+  const loginExtra = await login("extra@loja.demo", "temp-extra-123");
+  assert.equal(loginExtra.dados.trocarSenhaObrigatoria, true);
+  const troca = await chamar("/api/minha-senha", {
+    metodo: "POST", token: loginExtra.dados.token,
+    corpo: { senhaAtual: "temp-extra-123", novaSenha: "senha-extra-456" },
+  });
+  const desativar = await chamar(`/api/usuarios/${extra.id}/desativar`, {
+    metodo: "POST", token: admin.dados.token, corpo: { senhaConfirmacao: "admin45678" },
   });
   assert.equal(desativar.status, 200);
-  assert.equal(
-    (await chamar("/api/estado", { token: sessaoDespacho.dados.token })).status,
-    401,
-  );
-  assert.equal((await login("despacho@loja.demo", "despacho456")).status, 401);
-  await chamar(`/api/usuarios/${despacho.id}/reativar`, {
+  assert.equal((await chamar("/api/estado", { token: troca.dados.token })).status, 401);
+  assert.equal((await login("extra@loja.demo", "senha-extra-456")).status, 401);
+  await chamar(`/api/usuarios/${extra.id}/reativar`, {
     metodo: "POST", token: admin.dados.token, corpo: {},
   });
-  assert.equal((await login("despacho@loja.demo", "despacho456")).status, 200);
-
+  assert.equal((await login("extra@loja.demo", "senha-extra-456")).status, 200);
   assert.equal(
     (await chamar("/api/admin/exportar", { metodo: "POST", token: admin.dados.token, corpo: {} })).status,
     401,
   );
   assert.equal(
     (await chamar("/api/admin/exportar", {
-      metodo: "POST", token: admin.dados.token, corpo: { senhaConfirmacao: "admin123" },
+      metodo: "POST", token: admin.dados.token, corpo: { senhaConfirmacao: "admin45678" },
     })).status,
     200,
   );
 });
 
 test("reload da página: só o cookie restaura a sessão, sem relogar", async () => {
-  const r = await login("admin@loja.demo", "admin123", { manterConectado: true });
+  const r = await login("admin@loja.demo", "admin45678", { manterConectado: true });
   assert.equal(r.status, 200);
   const cookie = (r.headers.get("set-cookie") ?? "").split(";")[0];
   assert.match(cookie, /^rotacerta_sessao=/);

@@ -13,7 +13,10 @@
 import pg from "pg";
 import type { Banco, Usuario } from "./tipos.js";
 import { agora, novoId } from "./util.js";
-import { cifrar, decifrar, hashToken, novoTokenSessao } from "./seguranca.js";
+import {
+  cifrar, cpfValido, decifrar, gerarCodigoMotoboy, hashSensivel, hashToken,
+  novoTokenSessao,
+} from "./seguranca.js";
 import { hashSenhaAsync } from "./seguranca.js";
 
 // Tabela inicial de uma loja nova (ajustável com a loja fechada).
@@ -482,6 +485,69 @@ CREATE INDEX IF NOT EXISTS idx_saldos_devolver_loja ON saldos_a_devolver(loja_id
 ALTER TABLE pedidos ADD COLUMN IF NOT EXISTS nao_devolucao JSONB;
 `,
   },
+  {
+    // Motoboy separado da loja (13/12/2026) + eliminação do despachante.
+    // Aditiva e reversível: nenhuma tabela operacional muda de chave —
+    // `motoboys` vira o VÍNCULO conta↔loja com o MESMO id de hoje, então
+    // pedidos/lançamentos/chat/diárias/saldos não se movem. A conta global
+    // guarda a identificação completa (D3 alterada): CPF validado e único
+    // (hash p/ busca + cifrado), nascimento/endereço/CNH cifrados.
+    versao: 15,
+    sql: `
+CREATE TABLE IF NOT EXISTS contas_motoboy (
+  id TEXT PRIMARY KEY,
+  nome TEXT NOT NULL,
+  telefone TEXT NOT NULL UNIQUE,
+  email TEXT,
+  senha_hash TEXT NOT NULL,
+  senha_temporaria BOOLEAN NOT NULL DEFAULT false,
+  cpf_cifrado TEXT NOT NULL DEFAULT '',
+  cpf_hash TEXT,
+  data_nascimento_cifrada TEXT NOT NULL DEFAULT '',
+  endereco_cifrado TEXT NOT NULL DEFAULT '',
+  cnh_cifrada TEXT NOT NULL DEFAULT '',
+  placa TEXT NOT NULL DEFAULT '',
+  codigo_hash TEXT NOT NULL UNIQUE,
+  codigo_cifrado TEXT NOT NULL,
+  codigo_gerado_em TEXT,
+  loja_ativa_id TEXT REFERENCES lojas(id),
+  loja_ativa_desde TEXT,
+  ativo BOOLEAN NOT NULL DEFAULT true,
+  desativado_em TEXT,
+  desativado_por TEXT,
+  identificacao_pendente BOOLEAN NOT NULL DEFAULT false,
+  termos_aceitos_em TEXT,
+  termos_versao TEXT,
+  criado_em TEXT NOT NULL,
+  atualizado_em TEXT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_contas_motoboy_cpf
+  ON contas_motoboy(cpf_hash) WHERE cpf_hash IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_contas_motoboy_nome ON contas_motoboy(nome);
+ALTER TABLE motoboys ADD COLUMN IF NOT EXISTS conta_id TEXT REFERENCES contas_motoboy(id);
+ALTER TABLE motoboys ADD COLUMN IF NOT EXISTS status_vinculo TEXT NOT NULL DEFAULT 'ativo';
+ALTER TABLE motoboys ADD COLUMN IF NOT EXISTS convidado_por TEXT;
+ALTER TABLE motoboys ADD COLUMN IF NOT EXISTS convidado_em TEXT;
+ALTER TABLE motoboys ADD COLUMN IF NOT EXISTS convite_expira_em TEXT;
+ALTER TABLE motoboys ADD COLUMN IF NOT EXISTS respondido_em TEXT;
+ALTER TABLE motoboys ADD COLUMN IF NOT EXISTS ultima_atividade_em TEXT;
+ALTER TABLE motoboys ADD COLUMN IF NOT EXISTS desligado_em TEXT;
+ALTER TABLE motoboys ADD COLUMN IF NOT EXISTS desligado_por TEXT;
+ALTER TABLE motoboys ADD COLUMN IF NOT EXISTS desligamento_motivo TEXT;
+ALTER TABLE motoboys ADD COLUMN IF NOT EXISTS bloqueado_pelo_motoboy BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE motoboys ADD COLUMN IF NOT EXISTS aviso_15_dias_em TEXT;
+CREATE INDEX IF NOT EXISTS idx_motoboys_conta ON motoboys(conta_id);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_motoboys_vinculo_vivo
+  ON motoboys(loja_id, conta_id)
+  WHERE conta_id IS NOT NULL AND status_vinculo IN ('pendente','ativo','suspenso');
+ALTER TABLE sessoes ADD COLUMN IF NOT EXISTS conta_motoboy_id TEXT REFERENCES contas_motoboy(id);
+ALTER TABLE sessoes ALTER COLUMN usuario_id DROP NOT NULL;
+ALTER TABLE sessoes ALTER COLUMN loja_id DROP NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_sessoes_conta_motoboy ON sessoes(conta_motoboy_id);
+ALTER TABLE sessoes ADD CONSTRAINT sessoes_um_dono
+  CHECK ((usuario_id IS NOT NULL) <> (conta_motoboy_id IS NOT NULL));
+`,
+  },
 ];
 
 export async function migrar(pool: Consultavel): Promise<void> {
@@ -498,6 +564,121 @@ export async function migrar(pool: Consultavel): Promise<void> {
       agora(),
     ]);
   }
+  await migrarMotoboysLegados(pool);
+}
+
+// Migração de dados do desenho novo (idempotente, roda a cada subida e só
+// toca o que ainda não migrou):
+//  - despachantes existentes: desativados + sessões revogadas (histórico
+//    intacto; o nome continua nos recebimentos que confirmaram);
+//  - cada motoboy atual vira conta global + vínculo com o MESMO id, mesma
+//    senha (hash idêntico), loja ativa = loja atual e sessões vivas
+//    migradas — ninguém reloga, nada de histórico/saldo/chat se move.
+// Conta migrada nasce com identificação pendente (faltam nascimento,
+// endereço e CNH do cadastro novo): ele completa no app, sem perder o
+// acesso à loja onde já trabalha. CPF inválido/duplicado não ganha hash
+// de unicidade e entra na pendência para conferência manual (sem fundir
+// contas automaticamente).
+export async function migrarMotoboysLegados(
+  pool: Consultavel,
+): Promise<{ contasCriadas: number; despachantesDesativados: number }> {
+  let contasCriadas = 0;
+  const desp = await pool.query(
+    `UPDATE usuarios SET ativo = false, desativado_em = $1,
+       desativado_por = 'plataforma (perfil despachante eliminado)'
+     WHERE perfil = 'despachante' AND ativo = true RETURNING id`,
+    [agora()],
+  );
+  if (desp.rows.length) {
+    await pool.query(
+      `UPDATE sessoes SET revogada_em = $1, revogacao_motivo = 'perfil_eliminado'
+        WHERE revogada_em IS NULL AND usuario_id IN
+          (SELECT id FROM usuarios WHERE perfil = 'despachante')`,
+      [agora()],
+    );
+  }
+  const { rows: pendentes } = await pool.query(
+    `SELECT m.id AS vinculo_id, m.loja_id, m.nome, m.telefone, m.placa,
+            m.cpf_cifrado, m.desativado, l.ativa AS loja_ativa,
+            u.id AS usuario_id, u.senha_hash, u.senha_temporaria, u.criado_em AS usuario_criado_em
+       FROM motoboys m JOIN lojas l ON l.id = m.loja_id
+       LEFT JOIN usuarios u ON u.motoboy_id = m.id AND u.perfil = 'motoboy'
+      WHERE m.conta_id IS NULL`,
+  );
+  for (const p of pendentes) {
+    const telefone = String(p.telefone ?? "").replace(/\D/g, "");
+    if (!telefone) continue;
+    const existente = (
+      await pool.query("SELECT id FROM contas_motoboy WHERE telefone = $1", [telefone])
+    ).rows[0];
+    let contaId: string = existente?.id;
+    if (!contaId) {
+      contaId = novoId();
+      const cpf = decifrar(p.cpf_cifrado).replace(/\D/g, "");
+      let cpfHash: string | null = null;
+      if (cpfValido(cpf)) {
+        const candidato = hashSensivel(cpf, "cpf");
+        const usado = (
+          await pool.query("SELECT id FROM contas_motoboy WHERE cpf_hash = $1", [candidato])
+        ).rows[0];
+        if (!usado) cpfHash = candidato;
+      }
+      const codigo = gerarCodigoMotoboy();
+      const senhaHash = p.senha_hash ?? (await hashSenhaAsync(novoId() + novoId()));
+      await pool.query(
+        `INSERT INTO contas_motoboy (id, nome, telefone, senha_hash, senha_temporaria,
+           cpf_cifrado, cpf_hash, placa, codigo_hash, codigo_cifrado, codigo_gerado_em,
+           loja_ativa_id, loja_ativa_desde, ativo, identificacao_pendente, criado_em, atualizado_em)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,true,true,$14,$14)`,
+        [
+          contaId, p.nome, telefone, senhaHash, p.senha_temporaria === true,
+          p.cpf_cifrado ?? "", cpfHash, p.placa ?? "",
+          hashSensivel(codigo, "codigo"), cifrar(codigo), agora(),
+          !p.desativado && p.loja_ativa !== false ? p.loja_id : null,
+          !p.desativado && p.loja_ativa !== false ? agora() : null,
+          agora(),
+        ],
+      );
+      contasCriadas += 1;
+    }
+    const ultima = (
+      await pool.query(
+        `SELECT MAX(em) AS em FROM (
+           SELECT MAX(despachado_em) AS em FROM pedidos WHERE motoboy_id = $1
+           UNION ALL SELECT MAX(criado_em) FROM lancamentos WHERE motoboy_id = $1
+           UNION ALL SELECT MAX(criado_em) FROM mensagens WHERE motoboy_id = $1
+         ) x`,
+        [p.vinculo_id],
+      )
+    ).rows[0]?.em;
+    await pool.query(
+      `UPDATE motoboys SET conta_id = $2,
+         status_vinculo = $3,
+         ultima_atividade_em = COALESCE(ultima_atividade_em, $4),
+         desligado_em = CASE WHEN $3 = 'desligado' THEN COALESCE(desligado_em, $5) ELSE desligado_em END,
+         desligado_por = CASE WHEN $3 = 'desligado' THEN COALESCE(desligado_por, 'loja') ELSE desligado_por END
+       WHERE id = $1`,
+      [
+        p.vinculo_id, contaId, p.desativado ? "desligado" : "ativo",
+        ultima ?? p.usuario_criado_em ?? agora(), agora(),
+      ],
+    );
+    if (p.usuario_id) {
+      // Sessões vivas migram para a conta: mesmo token, sem relogin.
+      await pool.query(
+        `UPDATE sessoes SET conta_motoboy_id = $2, usuario_id = NULL, loja_id = NULL
+          WHERE usuario_id = $1`,
+        [p.usuario_id, contaId],
+      );
+      await pool.query(
+        `UPDATE usuarios SET ativo = false, desativado_em = $2,
+           desativado_por = 'plataforma (conta global do motoboy)'
+         WHERE id = $1`,
+        [p.usuario_id, agora()],
+      );
+    }
+  }
+  return { contasCriadas, despachantesDesativados: desp.rows.length };
 }
 
 // ------------------------------------------------------------ transações
@@ -555,9 +736,17 @@ export async function carregarLoja(
     await tx.query(
       `SELECT
         (SELECT COALESCE(json_agg(x ORDER BY x.criado_em), '[]'::json)
-           FROM (SELECT * FROM usuarios WHERE loja_id = $1) x) AS usuarios,
+           FROM (SELECT * FROM usuarios
+                  WHERE loja_id = $1 AND perfil = 'administrador') x) AS usuarios,
         (SELECT COALESCE(json_agg(x ORDER BY x.ordem_fila), '[]'::json)
-           FROM (SELECT * FROM motoboys WHERE loja_id = $1) x) AS motoboys,
+           FROM (SELECT m.*, c.nome AS conta_nome, c.telefone AS conta_telefone,
+                        c.placa AS conta_placa, c.cpf_cifrado AS conta_cpf_cifrado,
+                        c.loja_ativa_id AS conta_loja_ativa_id,
+                        c.ativo AS conta_ativa,
+                        c.identificacao_pendente AS conta_identificacao_pendente
+                   FROM motoboys m
+                   LEFT JOIN contas_motoboy c ON c.id = m.conta_id
+                  WHERE m.loja_id = $1) x) AS motoboys,
         (SELECT COALESCE(json_agg(x ORDER BY x.criado_em), '[]'::json)
            FROM (SELECT * FROM pedidos WHERE loja_id = $1) x) AS pedidos,
         (SELECT COALESCE(json_agg(x ORDER BY x.versao), '[]'::json)
@@ -613,20 +802,39 @@ export async function carregarLoja(
     })),
     motoboys: motoboys.map((m) => ({
       id: m.id,
-      nome: m.nome,
-      telefone: m.telefone,
-      placa: m.placa,
-      cpf: decifrar(m.cpf_cifrado),
+      // Identidade vem da conta global (fonte única); colunas antigas do
+      // vínculo são só cópia congelada para rollback.
+      nome: m.conta_nome ?? m.nome,
+      telefone: m.conta_telefone ?? m.telefone,
+      placa: m.conta_placa ?? m.placa,
+      cpf: decifrar(m.conta_cpf_cifrado ?? m.cpf_cifrado),
       ativoHoje: m.ativo_hoje,
       status: m.status,
       ordemFila: m.ordem_fila,
       diaria: m.diaria,
       diariaAlteradaEm: m.diaria_alterada_em ?? undefined,
       diariaAlteradaPor: m.diaria_alterada_por ?? undefined,
-      desativado: m.desativado === true,
+      desativado: m.desativado === true || m.status_vinculo === "desligado",
       desativadoEm: m.desativado_em ?? undefined,
       desativadoPor: m.desativado_por ?? undefined,
-      localizacao: json(m.localizacao) as Banco["motoboys"][number]["localizacao"],
+      // Localização só existe para a loja ativa dele.
+      localizacao:
+        m.conta_loja_ativa_id === lojaId
+          ? (json(m.localizacao) as Banco["motoboys"][number]["localizacao"])
+          : undefined,
+      contaId: m.conta_id ?? undefined,
+      statusVinculo: m.status_vinculo ?? "ativo",
+      lojaAtiva: m.conta_id ? m.conta_loja_ativa_id === lojaId : undefined,
+      convidadoPor: m.convidado_por ?? undefined,
+      convidadoEm: m.convidado_em ?? undefined,
+      conviteExpiraEm: m.convite_expira_em ?? undefined,
+      respondidoEm: m.respondido_em ?? undefined,
+      ultimaAtividadeEm: m.ultima_atividade_em ?? undefined,
+      desligadoEm: m.desligado_em ?? undefined,
+      desligadoPor: m.desligado_por ?? undefined,
+      desligamentoMotivo: m.desligamento_motivo ?? undefined,
+      bloqueadoPeloMotoboy: m.bloqueado_pelo_motoboy === true,
+      aviso15DiasEm: m.aviso_15_dias_em ?? undefined,
     })),
     pedidos: pedidos.map((p) => ({
       id: p.id,
@@ -862,16 +1070,65 @@ export async function salvarLoja(
        b.loja.turnos ? JSON.stringify(b.loja.turnos) : null],
     );
   }
-  // Usuários: upsert dos alterados, nunca apagados aqui (sessões apontam
-  // para eles; desativação é flag, não delete — como sempre foi).
+  // Vínculo sem conta (massa antiga/seed): cria ou reaproveita a conta
+  // global pelo telefone, com a senha do usuário-motoboy antigo quando
+  // houver. É o mesmo caminho da migração de dados, dentro da transação.
+  for (const m of b.motoboys) {
+    if (m.contaId) continue;
+    const telefone = m.telefone.replace(/\D/g, "");
+    if (!telefone) continue;
+    const existente = (
+      await tx.query("SELECT id FROM contas_motoboy WHERE telefone = $1", [telefone])
+    ).rows[0];
+    if (existente) {
+      m.contaId = existente.id;
+    } else {
+      const usuarioAntigo = b.usuarios.find(
+        (u) => u.perfil === "motoboy" && u.motoboyId === m.id,
+      );
+      const contaId = novoId();
+      const cpf = m.cpf.replace(/\D/g, "");
+      const codigo = gerarCodigoMotoboy();
+      await tx.query(
+        `INSERT INTO contas_motoboy (id, nome, telefone, senha_hash, senha_temporaria,
+           cpf_cifrado, cpf_hash, placa, codigo_hash, codigo_cifrado, codigo_gerado_em,
+           loja_ativa_id, loja_ativa_desde, ativo, identificacao_pendente, criado_em, atualizado_em)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,true,true,$14,$14)`,
+        [
+          contaId, m.nome, telefone,
+          usuarioAntigo?.senhaHash ?? (await hashSenhaAsync(novoId() + novoId())),
+          usuarioAntigo?.senhaTemporaria === true,
+          cifrar(cpf), cpfValido(cpf) ? hashSensivel(cpf, "cpf") : null, m.placa,
+          hashSensivel(codigo, "codigo"), cifrar(codigo), agora(),
+          m.desativado ? null : lojaId, m.desativado ? null : agora(), agora(),
+        ],
+      );
+      m.contaId = contaId;
+      m.lojaAtiva = !m.desativado;
+    }
+    m.statusVinculo = m.statusVinculo ?? (m.desativado ? "desligado" : "ativo");
+    m.ultimaAtividadeEm = m.ultimaAtividadeEm ?? agora();
+  }
+  // Usuários da loja: só administrador é gravado como acesso. Despachante
+  // antigo é gravado desativado (auditoria); motoboy não é usuário da loja
+  // — a conta global dele vive fora do estado da loja, para a gravação de
+  // uma loja nunca tocar a conta que trabalha em outras.
   await upsertEmLote(
     tx,
     "usuarios",
     ["id", "loja_id", "nome", "login", "senha_hash", "perfil", "motoboy_id", "criado_em",
      "ativo", "desativado_em", "desativado_por", "senha_temporaria"],
-    alterados(b.usuarios, antes?.usuarios, (u) => u.id).map((u) => [
+    alterados(
+      b.usuarios.filter((u) => u.perfil !== "motoboy"),
+      antes?.usuarios,
+      (u) => u.id,
+    ).map((u) => [
       u.id, lojaId, u.nome, u.login, u.senhaHash, u.perfil, u.motoboyId ?? null, agora(),
-      u.ativo !== false, u.desativadoEm ?? null, u.desativadoPor ?? null,
+      u.perfil === "despachante" ? false : u.ativo !== false,
+      u.perfil === "despachante" ? (u.desativadoEm ?? agora()) : (u.desativadoEm ?? null),
+      u.perfil === "despachante"
+        ? "plataforma (perfil despachante eliminado)"
+        : (u.desativadoPor ?? null),
       u.senhaTemporaria === true,
     ]),
     "(id)",
@@ -883,17 +1140,30 @@ export async function salvarLoja(
     "motoboys",
     ["id", "loja_id", "nome", "telefone", "placa", "cpf_cifrado", "ativo_hoje", "status",
      "ordem_fila", "diaria", "diaria_alterada_em", "diaria_alterada_por", "localizacao",
-     "desativado", "desativado_em", "desativado_por"],
+     "desativado", "desativado_em", "desativado_por", "conta_id", "status_vinculo",
+     "convidado_por", "convidado_em", "convite_expira_em", "respondido_em",
+     "ultima_atividade_em", "desligado_em", "desligado_por", "desligamento_motivo",
+     "bloqueado_pelo_motoboy", "aviso_15_dias_em"],
     alterados(b.motoboys, antes?.motoboys, (m) => m.id).map((m) => [
       m.id, lojaId, m.nome, m.telefone, m.placa, cifrar(m.cpf), m.ativoHoje, m.status,
       m.ordemFila, m.diaria, m.diariaAlteradaEm ?? null, m.diariaAlteradaPor ?? null,
       m.localizacao ? JSON.stringify(m.localizacao) : null,
       m.desativado === true, m.desativadoEm ?? null, m.desativadoPor ?? null,
+      m.contaId ?? null, m.statusVinculo ?? (m.desativado ? "desligado" : "ativo"),
+      m.convidadoPor ?? null, m.convidadoEm ?? null, m.conviteExpiraEm ?? null,
+      m.respondidoEm ?? null, m.ultimaAtividadeEm ?? null, m.desligadoEm ?? null,
+      m.desligadoPor ?? null, m.desligamentoMotivo ?? null,
+      m.bloqueadoPeloMotoboy === true, m.aviso15DiasEm ?? null,
     ]),
     "(id)",
-    ["nome", "telefone", "placa", "cpf_cifrado", "ativo_hoje", "status", "ordem_fila",
+    // Identidade (nome/telefone/placa/cpf) NÃO é atualizada pelo estado da
+    // loja: a fonte é a conta global. Aqui só o vínculo muda.
+    ["ativo_hoje", "status", "ordem_fila",
      "diaria", "diaria_alterada_em", "diaria_alterada_por", "localizacao", "desativado",
-     "desativado_em", "desativado_por"],
+     "desativado_em", "desativado_por", "conta_id", "status_vinculo", "convidado_por",
+     "convidado_em", "convite_expira_em", "respondido_em", "ultima_atividade_em",
+     "desligado_em", "desligado_por", "desligamento_motivo", "bloqueado_pelo_motoboy",
+     "aviso_15_dias_em"],
   );
   await apagarRemovidos(tx, "motoboys", lojaId, removidos(b.motoboys, antes?.motoboys, (m) => m.id));
   await upsertEmLote(
@@ -1646,6 +1916,8 @@ export interface SessaoCriada {
 
 export interface SessaoAutenticada {
   usuario: Usuario;
+  contaMotoboyId?: string; // quando a sessão é da conta global do motoboy
+  lojaAtivaId?: string; // loja ativa resolvida no servidor (motoboy)
   sessaoId: string;
   familiaId: string;
   manterConectado: boolean;
@@ -1667,6 +1939,9 @@ export async function criarSessao(
   usuario: Usuario,
   opcoes: OpcoesNovaSessao = {},
 ): Promise<SessaoCriada> {
+  if (usuario.perfil === "motoboy" && usuario.contaMotoboyId) {
+    return criarSessaoContaMotoboy(pool, token, usuario.contaMotoboyId, opcoes);
+  }
   const manterConectado = opcoes.manterConectado !== false;
   const agoraMs = Date.now();
   const expiraEm = iso(agoraMs + prazoInatividade(manterConectado));
@@ -1686,8 +1961,36 @@ export async function criarSessao(
   return { sessaoId, familiaId: sessaoId, manterConectado, expiraEm };
 }
 
+// Sessão da conta global do motoboy: sem loja fixa — o contexto (loja
+// ativa + vínculo) é resolvido no servidor a cada requisição. Loja
+// desativada não desloga o motoboy: ele fica sem loja ativa e escolhe outra.
+export async function criarSessaoContaMotoboy(
+  pool: Consultavel,
+  token: string,
+  contaMotoboyId: string,
+  opcoes: OpcoesNovaSessao = {},
+): Promise<SessaoCriada> {
+  const manterConectado = opcoes.manterConectado !== false;
+  const agoraMs = Date.now();
+  const expiraEm = iso(agoraMs + prazoInatividade(manterConectado));
+  const sessaoId = novoId();
+  await pool.query(
+    `INSERT INTO sessoes (token_hash, usuario_id, loja_id, conta_motoboy_id,
+       criada_em, expira_em, ultimo_uso_em, id, familia_id, manter_conectado,
+       token_emitido_em, autenticado_em, aparelho_id_hash, aparelho_nome)
+     VALUES ($1,NULL,NULL,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
+    [
+      hashToken(token), contaMotoboyId, iso(agoraMs), expiraEm, iso(agoraMs),
+      sessaoId, sessaoId, manterConectado, iso(agoraMs), iso(agoraMs),
+      opcoes.aparelhoId ? hashToken(opcoes.aparelhoId) : null,
+      opcoes.aparelhoNome?.slice(0, 80) || null,
+    ],
+  );
+  return { sessaoId, familiaId: sessaoId, manterConectado, expiraEm };
+}
+
 interface LinhaSessao {
-  sessao_id: string;
+  id: string;
   familia_id: string;
   manter_conectado: boolean;
   expira_em: string;
@@ -1700,44 +2003,81 @@ interface LinhaSessao {
   anterior_valido_ate: string | null;
   token_anterior2_hash: string | null;
   anterior2_valido_ate: string | null;
-  usuario_id: string;
-  loja_id: string;
-  nome: string;
-  login: string;
-  senha_hash: string;
-  perfil: Usuario["perfil"];
-  motoboy_id: string | null;
-  ativo: boolean;
-  desativado_em: string | null;
-  desativado_por: string | null;
-  senha_temporaria: boolean;
-  loja_ativa: boolean;
+  usuario_id: string | null;
+  loja_id: string | null;
+  conta_motoboy_id: string | null;
 }
 
-const usuarioDaLinha = (r: LinhaSessao): Usuario => ({
-  id: r.usuario_id,
-  lojaId: r.loja_id,
-  nome: r.nome,
-  login: r.login,
-  senhaHash: r.senha_hash,
-  perfil: r.perfil,
-  motoboyId: r.motoboy_id ?? undefined,
-  ativo: r.ativo !== false,
-  desativadoEm: r.desativado_em ?? undefined,
-  desativadoPor: r.desativado_por ?? undefined,
-  senhaTemporaria: r.senha_temporaria === true,
-});
-
-const SQL_SESSAO = `SELECT s.id AS sessao_id, s.familia_id, s.manter_conectado, s.expira_em,
-              s.ultimo_uso_em, s.token_emitido_em, s.autenticado_em, s.revogada_em,
-              s.token_hash, s.token_anterior_hash, s.anterior_valido_ate,
-              s.token_anterior2_hash, s.anterior2_valido_ate,
-              u.id AS usuario_id, u.loja_id, u.nome, u.login, u.senha_hash,
-              u.perfil, u.motoboy_id, u.ativo, u.desativado_em, u.desativado_por,
-              u.senha_temporaria, l.ativa AS loja_ativa
-         FROM sessoes s JOIN usuarios u ON u.id = s.usuario_id
-         JOIN lojas l ON l.id = s.loja_id
-        WHERE s.token_hash = $1 OR s.token_anterior_hash = $1 OR s.token_anterior2_hash = $1`;
+// Resolve o principal da sessão: usuário da loja (só administrador —
+// despachante/motoboy antigos em `usuarios` não autenticam) ou conta
+// global do motoboy (com loja ativa e vínculo resolvidos no servidor;
+// nenhum endpoint aceita lojaId vindo do aplicativo como verdade).
+async function resolverPrincipalSessao(
+  tx: Consultavel,
+  r: LinhaSessao,
+): Promise<{ usuario: Usuario; contaMotoboyId?: string; lojaAtivaId?: string } | "revogar"> {
+  if (r.conta_motoboy_id) {
+    const conta = (
+      await tx.query("SELECT * FROM contas_motoboy WHERE id = $1", [r.conta_motoboy_id])
+    ).rows[0];
+    if (!conta || conta.ativo === false) return "revogar";
+    let lojaAtivaId: string | undefined;
+    let vinculoId: string | undefined;
+    if (conta.loja_ativa_id) {
+      const vinculo = (
+        await tx.query(
+          `SELECT m.id, m.status_vinculo, l.ativa AS loja_ativa
+             FROM motoboys m JOIN lojas l ON l.id = m.loja_id
+            WHERE m.conta_id = $1 AND m.loja_id = $2`,
+          [conta.id, conta.loja_ativa_id],
+        )
+      ).rows[0];
+      if (vinculo && vinculo.loja_ativa !== false &&
+          ["ativo", "suspenso"].includes(vinculo.status_vinculo)) {
+        lojaAtivaId = conta.loja_ativa_id;
+        vinculoId = vinculo.id;
+      }
+    }
+    return {
+      contaMotoboyId: conta.id,
+      lojaAtivaId,
+      usuario: {
+        id: conta.id,
+        lojaId: lojaAtivaId ?? "",
+        nome: conta.nome,
+        login: conta.telefone,
+        senhaHash: conta.senha_hash,
+        perfil: "motoboy",
+        motoboyId: vinculoId,
+        contaMotoboyId: conta.id,
+        ativo: true,
+        senhaTemporaria: conta.senha_temporaria === true,
+      },
+    };
+  }
+  const u = (
+    await tx.query(
+      `SELECT u.*, l.ativa AS loja_ativa FROM usuarios u
+         JOIN lojas l ON l.id = u.loja_id WHERE u.id = $1`,
+      [r.usuario_id],
+    )
+  ).rows[0];
+  if (!u || u.ativo === false || u.loja_ativa === false || u.perfil !== "administrador") {
+    return "revogar";
+  }
+  return {
+    usuario: {
+      id: u.id,
+      lojaId: u.loja_id,
+      nome: u.nome,
+      login: u.login,
+      senhaHash: u.senha_hash,
+      perfil: u.perfil,
+      ativo: true,
+      senhaTemporaria: u.senha_temporaria === true,
+    },
+  };
+}
 
 // Autentica e, de quebra, renova: desliza a expiração por inatividade e
 // gira o token 1x/dia (devolvendo o novo para o cliente guardar). Token
@@ -1750,33 +2090,41 @@ export async function autenticarSessao(
 ): Promise<SessaoAutenticada | null> {
   if (!token) return null;
   const hash = hashToken(token);
-  // Caminho rápido (o caso comum, a cada refresh de 8s): sessão válida,
-  // token atual, sem rotação devida e sem deslizar expiração ainda =
-  // UMA consulta de leitura, sem BEGIN/FOR UPDATE/COMMIT (3 RTTs viram 1).
-  // Qualquer ação (girar, deslizar, revogar, reuso) cai no caminho
-  // transacional completo abaixo, que relê com trava e decide de novo —
-  // a leitura rápida nunca autoriza o que a transação recusaria.
+  const buscar = async (tx: Consultavel): Promise<LinhaSessao | undefined> =>
+    (
+      await tx.query(
+        `SELECT * FROM sessoes
+          WHERE token_hash = $1 OR token_anterior_hash = $1 OR token_anterior2_hash = $1`,
+        [hash],
+      )
+    ).rows[0] as LinhaSessao | undefined;
+  // Caminho rápido (refresh de 8s): sessão válida, token atual, sem
+  // rotação/deslize devidos = leitura simples, sem transação. Qualquer
+  // ação cai no caminho transacional, que relê com trava e decide de novo.
   if (!opcoes.forcarRotacaoSemGraca) {
-    const { rows } = await pool.query(SQL_SESSAO, [hash]);
-    const r = rows[0] as LinhaSessao | undefined;
+    const r = await buscar(pool);
     if (!r || r.revogada_em) return null;
     const emitidoMs = Date.parse(r.token_emitido_em || r.ultimo_uso_em);
     const semAcao =
-      r.ativo !== false &&
-      r.loja_ativa !== false &&
       Date.parse(r.expira_em) > agoraMs &&
       r.token_hash === hash &&
       agoraMs - emitidoMs < POLITICA_SESSAO.rotacaoTokenMs &&
       agoraMs - Date.parse(r.ultimo_uso_em) < POLITICA_SESSAO.atualizarUsoMs;
     if (semAcao) {
-      const manterConectado = r.manter_conectado !== false;
+      const principal = await resolverPrincipalSessao(pool, r);
+      if (principal === "revogar") {
+        // Principal inválido (desativado/perfil eliminado): revoga já.
+        await pool.query(
+          "UPDATE sessoes SET revogada_em = $2, revogacao_motivo = 'principal_invalido' WHERE id = $1 AND revogada_em IS NULL",
+          [r.id, iso(agoraMs)],
+        );
+        return null;
+      }
       return {
-        usuario: usuarioDaLinha(r),
-        sessaoId: r.sessao_id,
+        ...principal,
+        sessaoId: r.id,
         familiaId: r.familia_id,
-        manterConectado,
-        // Sem deslizar nesta requisição: a expiração vigente é a do banco
-        // (o deslize acontece quando atualizarUsoMs vencer, como antes).
+        manterConectado: r.manter_conectado !== false,
         expiraEm: r.expira_em,
         ultimoUsoEm: iso(agoraMs),
         autenticadoEm: r.autenticado_em,
@@ -1784,39 +2132,29 @@ export async function autenticarSessao(
     }
   }
   return emTransacao(pool, async (tx) => {
-    // Trava só a linha da sessão (FOR UPDATE no JOIN travaria também
-    // usuário e loja, brigando com a trava do estado da loja).
     await tx.query(
       `SELECT id FROM sessoes
         WHERE token_hash = $1 OR token_anterior_hash = $1 OR token_anterior2_hash = $1
         FOR UPDATE`,
       [hash],
     );
-    const { rows } = await tx.query(SQL_SESSAO, [hash]);
-    const r = rows[0] as LinhaSessao | undefined;
+    const r = await buscar(tx);
     if (!r || r.revogada_em) return null;
-
     const revogar = async (motivo: string) => {
       await tx.query(
         "UPDATE sessoes SET revogada_em = $2, revogacao_motivo = $3 WHERE id = $1 AND revogada_em IS NULL",
-        [r.sessao_id, iso(agoraMs), motivo],
+        [r.id, iso(agoraMs), motivo],
       );
     };
-
-    if (r.ativo === false) {
-      await revogar("usuario_desativado");
-      return null;
-    }
-    if (r.loja_ativa === false) {
-      // Loja desativada pela plataforma: sessão morre na hora.
-      await revogar("loja_desativada");
+    const principal = await resolverPrincipalSessao(tx, r);
+    if (principal === "revogar") {
+      await revogar("principal_invalido");
       return null;
     }
     if (Date.parse(r.expira_em) <= agoraMs) {
       await revogar("expirada_inatividade");
       return null;
     }
-
     const ehAtual = r.token_hash === hash;
     const ehAnterior = !ehAtual && r.token_anterior_hash === hash;
     const ehAnterior2 = !ehAtual && !ehAnterior && r.token_anterior2_hash === hash;
@@ -1825,34 +2163,24 @@ export async function autenticarSessao(
       : ehAnterior2
         ? r.anterior2_valido_ate
         : null;
-    if (!ehAtual && !gracaAte) {
-      // Token invalidado de propósito (troca de senha): só recusa, sem
-      // derrubar a sessão nova de quem acabou de provar a senha.
-      return null;
-    }
+    if (!ehAtual && !gracaAte) return null;
     if (!ehAtual && Date.parse(gracaAte!) <= agoraMs) {
-      // Token antigo reutilizado fora da janela de graça: possível roubo.
-      // Derruba a família inteira — nem o token atual continua valendo.
       await revogar("reuso_token_anterior");
-      await auditar(tx, r.loja_id, r.usuario_id, "sessao.reuso_token", {
+      await auditar(tx, r.loja_id, r.usuario_id ?? r.conta_motoboy_id, "sessao.reuso_token", {
         familiaId: r.familia_id,
       });
       return null;
     }
-
     const manterConectado = r.manter_conectado !== false;
     const expiraEm = iso(agoraMs + prazoInatividade(manterConectado));
     const emitidoMs = Date.parse(r.token_emitido_em || r.ultimo_uso_em);
     const deveRotacionar =
       opcoes.forcarRotacaoSemGraca === true ||
-      !ehAtual || // cliente ficou com token anterior: entrega um novo
+      !ehAtual ||
       agoraMs - emitidoMs >= POLITICA_SESSAO.rotacaoTokenMs;
-
     let novoToken: string | undefined;
     if (deveRotacionar) {
       novoToken = novoTokenSessao();
-      // Troca de senha: graça nula = token antigo morre na hora (recusado,
-      // sem derrubar a sessão nova). Rotação normal: graça de 60s.
       const graca = opcoes.forcarRotacaoSemGraca
         ? null
         : iso(agoraMs + POLITICA_SESSAO.gracaTokenAnteriorMs);
@@ -1870,19 +2198,17 @@ export async function autenticarSessao(
                 ultimo_uso_em = $4,
                 expira_em = $5
           WHERE id = $1`,
-        [r.sessao_id, graca, hashToken(novoToken), iso(agoraMs), expiraEm, gracaAnterior2],
+        [r.id, graca, hashToken(novoToken), iso(agoraMs), expiraEm, gracaAnterior2],
       );
     } else if (agoraMs - Date.parse(r.ultimo_uso_em) >= POLITICA_SESSAO.atualizarUsoMs) {
-      // Sliding expiration: usar empurra a expiração para frente.
       await tx.query(
         "UPDATE sessoes SET ultimo_uso_em = $2, expira_em = $3 WHERE id = $1",
-        [r.sessao_id, iso(agoraMs), expiraEm],
+        [r.id, iso(agoraMs), expiraEm],
       );
     }
-
     return {
-      usuario: usuarioDaLinha(r),
-      sessaoId: r.sessao_id,
+      ...principal,
+      sessaoId: r.id,
       familiaId: r.familia_id,
       manterConectado,
       expiraEm,
@@ -1893,8 +2219,6 @@ export async function autenticarSessao(
   });
 }
 
-// Revogação é imediata e registrada (a linha fica para auditoria/reuso;
-// o expurgo apaga depois do prazo de retenção).
 export async function revogarSessaoPorToken(
   pool: Consultavel,
   token: string,
@@ -1920,13 +2244,13 @@ export async function revogarSessoesDoUsuario(
   const { rows } = opcoes.excetoFamiliaId
     ? await pool.query(
         `UPDATE sessoes SET revogada_em = $3, revogacao_motivo = $4
-          WHERE usuario_id = $1 AND familia_id <> $2 AND revogada_em IS NULL
+          WHERE (usuario_id = $1 OR conta_motoboy_id = $1) AND familia_id <> $2 AND revogada_em IS NULL
           RETURNING id`,
         [usuarioId, opcoes.excetoFamiliaId, agora(), opcoes.motivo ?? "revogada"],
       )
     : await pool.query(
         `UPDATE sessoes SET revogada_em = $2, revogacao_motivo = $3
-          WHERE usuario_id = $1 AND revogada_em IS NULL
+          WHERE (usuario_id = $1 OR conta_motoboy_id = $1) AND revogada_em IS NULL
           RETURNING id`,
         [usuarioId, agora(), opcoes.motivo ?? "revogada"],
       );
@@ -2131,6 +2455,15 @@ export async function expurgarDadosAntigos(
       [corteRevogadas],
     );
     await pool.query("DELETE FROM login_falhas WHERE atualizado_em < $1", [corteMensagens]);
+    // Convites recusados/expirados: apaga a linha do vínculo após 90 dias
+    // (nunca teve operação; vínculo que já trabalhou nunca é apagado).
+    const corteConvites = new Date(Date.now() - 90 * 24 * 3600_000).toISOString();
+    await pool.query(
+      `DELETE FROM motoboys
+        WHERE (status_vinculo = 'recusado' AND respondido_em < $1)
+           OR (status_vinculo = 'pendente' AND convite_expira_em < $1)`,
+      [corteConvites],
+    );
   }
   return { pedidosAnonimizados: anon.rows.length, mensagensApagadas: msgs.rows.length };
 }
@@ -2394,7 +2727,7 @@ export async function listarLojasPlataforma(pool: Consultavel): Promise<LojaPlat
     )
   ).rows;
   const motoboys = (
-    await pool.query("SELECT loja_id, COUNT(*) AS total FROM motoboys GROUP BY loja_id")
+    await pool.query("SELECT loja_id, COUNT(*) AS total FROM motoboys WHERE status_vinculo IN ('pendente','ativo','suspenso') GROUP BY loja_id")
   ).rows;
   const totalPorLoja = new Map(motoboys.map((m) => [m.loja_id, Number(m.total)]));
   // Erro mais recente de cada loja (indicador no painel da plataforma).
@@ -2439,8 +2772,9 @@ export async function listarLojasPlataforma(pool: Consultavel): Promise<LojaPlat
   }));
 }
 
-// Ativar/desativar loja. Desativar derruba TODAS as sessões da loja na hora
-// (administradores, despachantes e motoboys); dados ficam preservados.
+// Ativar/desativar loja. Desativar derruba as sessões da LOJA na hora;
+// motoboy NÃO desloga (conta global): quem estava com ela ativa fica sem
+// loja ativa, escolhe outra e segue; extrato dela continua consultável.
 export async function definirLojaAtiva(
   pool: PoolMinimo,
   lojaId: string,
@@ -2462,6 +2796,16 @@ export async function definirLojaAtiva(
         [lojaId, agora()],
       );
       sessoesRevogadas = rev.rows.length;
+      await tx.query(
+        `UPDATE contas_motoboy SET loja_ativa_id = NULL, loja_ativa_desde = NULL,
+           atualizado_em = $2 WHERE loja_ativa_id = $1`,
+        [lojaId, agora()],
+      );
+      await tx.query(
+        `UPDATE motoboys SET ativo_hoje = false, status = 'offline', localizacao = NULL
+          WHERE loja_id = $1`,
+        [lojaId],
+      );
     }
     await auditar(tx, lojaId, autor.id, ativa ? "plataforma.loja_reativada" : "plataforma.loja_desativada", {
       nomeLoja: rows[0].nome,

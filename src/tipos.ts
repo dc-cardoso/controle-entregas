@@ -1,7 +1,44 @@
 // Tipos centrais do sistema. Daniel: em TypeScript, `interface` descreve o
 // "formato" de um objeto — o compilador avisa se faltar ou sobrar campo.
 
+// Perfis expostos: só administrador (loja) e motoboy (conta global).
+// "despachante" foi eliminado (13/12/2026); o valor pode existir em linhas
+// antigas de `usuarios` (coluna adormecida), mas não autentica mais.
 export type Perfil = "administrador" | "despachante" | "motoboy";
+
+export type StatusVinculo = "pendente" | "ativo" | "recusado" | "suspenso" | "desligado";
+
+// Conta global do motoboy (base de motoboys da plataforma). Identificação
+// completa obrigatória no cadastro (decisão D3 alterada): CPF validado,
+// nome completo, telefone, data de nascimento, endereço completo, placa e
+// CNH — para a loja poder identificá-lo judicialmente se houver problema.
+// Dados sensíveis ficam cifrados no banco e mascarados na exibição.
+export interface ContaMotoboy {
+  id: string;
+  nome: string;
+  telefone: string; // login (só dígitos, com DDD)
+  email?: string;
+  placa: string;
+  cpf: string; // decifrado só em memória; exibição mascarada
+  dataNascimento: string; // AAAA-MM-DD (cifrado no banco)
+  endereco: {
+    logradouro: string;
+    numero: string;
+    complemento?: string;
+    bairro: string;
+    cidade: string;
+    uf: string;
+    cep: string;
+  };
+  cnh: { numero: string; categoria: string; validade: string };
+  codigoIdentificador: string; // RC-XXXX-XXXX (cifrado no banco)
+  lojaAtivaId?: string;
+  ativo: boolean;
+  identificacaoPendente: boolean; // conta migrada do modelo antigo
+  termosAceitosEm?: string;
+  termosVersao?: string;
+  criadoEm: string;
+}
 
 export interface Usuario {
   id: string;
@@ -10,7 +47,8 @@ export interface Usuario {
   login: string; // e-mail (loja) ou telefone (motoboy)
   senhaHash: string;
   perfil: Perfil;
-  motoboyId?: string; // quando perfil = motoboy
+  motoboyId?: string; // vínculo (motoboys.id) na loja ativa, quando motoboy
+  contaMotoboyId?: string; // conta global, quando perfil = motoboy
   ativo?: boolean; // false = conta desativada pelo administrador (sessões revogadas)
   senhaTemporaria?: boolean; // senha gerada pela plataforma: troca obrigatória no 1º login
   desativadoEm?: string;
@@ -35,6 +73,22 @@ export interface Motoboy {
   desativadoEm?: string;
   desativadoPor?: string;
   localizacao?: { lat: number; lng: number; em: string };
+  // ---- vínculo com a conta global (motoboy separado da loja) ----
+  // A linha em `motoboys` é o VÍNCULO conta↔loja; nome/telefone/placa/CPF
+  // vêm da conta (fonte única) via JOIN ao carregar o estado da loja.
+  contaId?: string;
+  statusVinculo?: StatusVinculo;
+  lojaAtiva?: boolean; // a loja ativa da conta é ESTA loja agora?
+  convidadoPor?: string;
+  convidadoEm?: string;
+  conviteExpiraEm?: string;
+  respondidoEm?: string;
+  ultimaAtividadeEm?: string; // base do desvinculo automático de 15 dias
+  desligadoEm?: string;
+  desligadoPor?: string; // loja | motoboy | automatico_15_dias | plataforma
+  desligamentoMotivo?: string;
+  bloqueadoPeloMotoboy?: boolean;
+  aviso15DiasEm?: string;
 }
 
 export type FormaPagamento = "online" | "dinheiro" | "maquininha";

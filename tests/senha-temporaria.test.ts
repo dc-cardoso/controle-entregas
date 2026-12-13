@@ -1,12 +1,13 @@
-// Senha temporária DIGITADA por quem cadastra (motoboy e usuários da loja):
-// formulário tem o campo, primeiro login obriga a troca, reset pelo painel
-// digita uma nova temporária e derruba as sessões. Nada de senha gerada
-// automaticamente para motoboy/usuário, nada de senha em log/auditoria.
+// Senha temporária: administrador da loja criado com temporária digitada
+// (troca obrigatória). Motoboy define a própria senha no cadastro único;
+// reset dele é só pelo suporte da plataforma (D7), com temporária gerada,
+// troca obrigatória e sessões derrubadas. Nada de senha em log/auditoria.
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { newDb } from "pg-mem";
 import * as db from "../src/db.js";
 import { criarServidor } from "../src/server.js";
+import { vincularMotoboyTeste } from "./seed.js";
 
 const memoria = newDb();
 const { Pool } = memoria.adapters.createPg();
@@ -52,116 +53,89 @@ async function chamar(
 const login = (usuario: string, senha: string) =>
   chamar("/api/login", { metodo: "POST", corpo: { login: usuario, senha } });
 
-test("cadastrar motoboy sem senha temporária: erro aponta o campo, não cria", async () => {
-  const sem = await chamar("/api/motoboys", {
+test("loja não cadastra motoboy nem define senha dele", async () => {
+  const tentativa = await chamar("/api/motoboys", {
     metodo: "POST", token: tokenAdmin,
-    corpo: { nome: "Motoboy Sem Senha", telefone: "61977770001", placa: "ABC1D23", diaria: 80 },
+    corpo: { nome: "Motoboy Sem Senha", telefone: "61977770001", placa: "ABC1D23",
+      diaria: 80, senhaTemporaria: "temporaria123" },
   });
-  assert.equal(sem.status, 400);
-  assert.match(sem.dados.erro, /senha temporária/i);
-  assert.match(sem.dados.erro, /campo "Senha temporária"/);
-
-  const fraca = await chamar("/api/motoboys", {
-    metodo: "POST", token: tokenAdmin,
-    corpo: {
-      nome: "Motoboy Senha Fraca", telefone: "61977770001", placa: "ABC1D23",
-      diaria: 80, senhaTemporaria: "abc123",
-    },
-  });
-  assert.equal(fraca.status, 400);
-  assert.match(fraca.dados.erro, /10 e 128/);
+  assert.equal(tentativa.status, 400);
+  assert.match(tentativa.dados.erro, /código identificador/);
 });
 
-test("motoboy: temporária digitada, troca obrigatória no 1º login, depois opera", async () => {
-  const criado = await chamar("/api/motoboys", {
-    metodo: "POST", token: tokenAdmin,
-    corpo: {
-      nome: "Motoboy Temp", telefone: "61977770002", placa: "XYZ9K87",
-      cpf: "11144477735", diaria: 80, senhaTemporaria: "temp-digitada-1",
-    },
+test("motoboy: senha própria no cadastro; reset só pelo suporte", async () => {
+  const moto = await vincularMotoboyTeste(chamar, tokenAdmin, {
+    nome: "Motoboy Temp", telefone: "61977770002", senha: "senha-do-motoboy-2",
+    cpfBase: "111444777", placa: "XYZ9K87", diaria: 80,
   });
-  assert.equal(criado.status, 201, JSON.stringify(criado.dados));
-  assert.equal(criado.dados.login, "61977770002");
-  // A resposta NÃO devolve senha nenhuma (quem digitou já sabe).
-  assert.ok(!JSON.stringify(criado.dados).includes("temp-digitada-1"));
-  const motoboyId = criado.dados.motoboy.id;
-
-  const primeiro = await login("61977770002", "temp-digitada-1");
+  const primeiro = await login("61977770002", "senha-do-motoboy-2");
   assert.equal(primeiro.status, 200);
-  assert.equal(primeiro.dados.trocarSenhaObrigatoria, true);
-  // Bloqueado até trocar:
-  const bloqueado = await chamar("/api/meu", { token: primeiro.dados.token });
-  assert.equal(bloqueado.status, 403);
-  assert.equal(bloqueado.dados.trocarSenhaObrigatoria, true);
-
-  const troca = await chamar("/api/minha-senha", {
-    metodo: "POST", token: primeiro.dados.token,
-    corpo: { senhaAtual: "temp-digitada-1", novaSenha: "senha-do-motoboy-2" },
+  assert.equal(primeiro.dados.trocarSenhaObrigatoria, false);
+  assert.equal((await chamar("/api/meu", { token: primeiro.dados.token })).status, 200);
+  // Loja não reseta.
+  const resetLoja = await chamar(`/api/motoboys/${moto.id}/redefinir-senha`, {
+    metodo: "POST", token: tokenAdmin, corpo: { senhaTemporaria: "nova-temp-999" },
   });
-  assert.equal(troca.status, 200);
-  const meu = await chamar("/api/meu", { token: troca.dados.token });
-  assert.equal(meu.status, 200);
-  // Temporária antiga não entra mais; a nova entra sem obrigar troca.
-  assert.equal((await login("61977770002", "temp-digitada-1")).status, 401);
-  const segundo = await login("61977770002", "senha-do-motoboy-2");
-  assert.equal(segundo.status, 200);
-  assert.equal(segundo.dados.trocarSenhaObrigatoria, false);
-
-  // Reset pelo painel: nova temporária digitada, sessões caem, troca de novo.
-  const reset = await chamar(`/api/motoboys/${motoboyId}/redefinir-senha`, {
-    metodo: "POST", token: tokenAdmin,
-    corpo: { senhaTemporaria: "nova-temp-999" },
+  assert.equal(resetLoja.status, 403);
+  // Suporte da plataforma reseta com temporária gerada (mostrada uma vez).
+  await db.garantirAdminPlataforma(pool, {
+    PLATAFORMA_ADMIN_USUARIO: "suporte@rotacerta.example",
+    PLATAFORMA_ADMIN_SENHA: "senha-suporte-123",
+    PLATAFORMA_ADMIN_NOME: "Suporte",
+  });
+  const plat = await chamar("/api/plataforma/login", {
+    metodo: "POST",
+    corpo: { login: "suporte@rotacerta.example", senha: "senha-suporte-123" },
+  });
+  const reset = await chamar(`/api/plataforma/motoboys/${moto.contaId}/redefinir-senha`, {
+    metodo: "POST", token: plat.dados.token,
+    corpo: { senhaConfirmacao: "senha-suporte-123" },
   });
   assert.equal(reset.status, 200, JSON.stringify(reset.dados));
-  assert.ok(!JSON.stringify(reset.dados).includes("nova-temp-999"));
-  assert.ok(reset.dados.revogadas >= 1);
-  assert.equal((await chamar("/api/meu", { token: segundo.dados.token })).status, 401);
-  assert.equal((await login("61977770002", "senha-do-motoboy-2")).status, 401);
-  const aposReset = await login("61977770002", "nova-temp-999");
+  assert.ok(reset.dados.senhaTemporaria);
+  assert.equal((await chamar("/api/meu", { token: primeiro.dados.token })).status, 401);
+  const aposReset = await login("61977770002", reset.dados.senhaTemporaria);
   assert.equal(aposReset.status, 200);
   assert.equal(aposReset.dados.trocarSenhaObrigatoria, true);
-
-  // Reset com temporária fraca é recusado apontando o campo.
-  const resetFraco = await chamar(`/api/motoboys/${motoboyId}/redefinir-senha`, {
-    metodo: "POST", token: tokenAdmin, corpo: { senhaTemporaria: "123" },
+  assert.equal((await chamar("/api/meu", { token: aposReset.dados.token })).status, 403);
+  const troca = await chamar("/api/motoboy/minha-senha", {
+    metodo: "POST", token: aposReset.dados.token,
+    corpo: { senhaAtual: reset.dados.senhaTemporaria, novaSenha: "senha-nova-456" },
   });
-  assert.equal(resetFraco.status, 400);
-  assert.match(resetFraco.dados.erro, /campo "Senha temporária"/);
+  assert.equal(troca.status, 200);
+  assert.equal((await chamar("/api/meu", { token: troca.dados.token })).status, 200);
 });
 
-test("usuário da loja (despachante): temporária digitada, troca e reset idem", async () => {
+test("usuário da loja (administrador): temporária digitada, troca e reset", async () => {
   const sem = await chamar("/api/usuarios", {
     metodo: "POST", token: tokenAdmin,
-    corpo: { nome: "Despacho Temp", login: "desp@senha-temp.example", perfil: "despachante" },
+    corpo: { nome: "Admin Temp", login: "extra@senha-temp.example", perfil: "administrador" },
   });
   assert.equal(sem.status, 400);
   assert.match(sem.dados.erro, /campo "Senha temporária"/);
-
   const criado = await chamar("/api/usuarios", {
     metodo: "POST", token: tokenAdmin,
     corpo: {
-      nome: "Despacho Temp", login: "desp@senha-temp.example",
-      perfil: "despachante", senhaTemporaria: "temp-desp-123",
+      nome: "Admin Temp", login: "extra@senha-temp.example",
+      perfil: "administrador", senhaTemporaria: "temp-admin-123",
     },
   });
   assert.equal(criado.status, 201, JSON.stringify(criado.dados));
-  assert.ok(!JSON.stringify(criado.dados).includes("temp-desp-123"));
-
-  const primeiro = await login("desp@senha-temp.example", "temp-desp-123");
+  assert.ok(!JSON.stringify(criado.dados).includes("temp-admin-123"));
+  const primeiro = await login("extra@senha-temp.example", "temp-admin-123");
   assert.equal(primeiro.dados.trocarSenhaObrigatoria, true);
   assert.equal((await chamar("/api/estado", { token: primeiro.dados.token })).status, 403);
   const troca = await chamar("/api/minha-senha", {
     metodo: "POST", token: primeiro.dados.token,
-    corpo: { senhaAtual: "temp-desp-123", novaSenha: "senha-desp-456" },
+    corpo: { senhaAtual: "temp-admin-123", novaSenha: "senha-admin-456" },
   });
   assert.equal((await chamar("/api/estado", { token: troca.dados.token })).status, 200);
-
   const reset = await chamar(`/api/usuarios/${criado.dados.usuario.id}/redefinir-senha`, {
-    metodo: "POST", token: tokenAdmin, corpo: { senhaTemporaria: "temp-desp-789" },
+    metodo: "POST", token: tokenAdmin, corpo: { senhaTemporaria: "temp-admin-789" },
   });
   assert.equal(reset.status, 200);
   assert.equal((await chamar("/api/estado", { token: troca.dados.token })).status, 401);
-  const aposReset = await login("desp@senha-temp.example", "temp-desp-789");
+  const aposReset = await login("extra@senha-temp.example", "temp-admin-789");
   assert.equal(aposReset.dados.trocarSenhaObrigatoria, true);
 });
 
@@ -169,11 +143,11 @@ test("auditoria nunca contém a senha temporária nem a definitiva", async () =>
   const { rows } = await pool.query("SELECT acao, detalhe FROM auditoria");
   const tudo = JSON.stringify(rows);
   for (const segredo of [
-    "temp-digitada-1", "senha-do-motoboy-2", "nova-temp-999",
-    "temp-desp-123", "senha-desp-456", "temp-desp-789",
+    "senha-do-motoboy-2", "nova-temp-999", "senha-nova-456",
+    "temp-admin-123", "senha-admin-456", "temp-admin-789",
   ]) {
     assert.ok(!tudo.includes(segredo), `auditoria vazou ${segredo}`);
   }
-  assert.ok(rows.some((r: any) => r.acao === "motoboy.senha_redefinida"));
+  assert.ok(rows.some((r: any) => r.acao === "plataforma.motoboy_senha_redefinida"));
   assert.ok(rows.some((r: any) => r.acao === "usuario.senha_redefinida"));
 });

@@ -95,6 +95,83 @@ export function bancoSeed(): Banco {
 
 export const tabelaPadrao = db.tabelaPadrao;
 
+// CPF fictício válido (dígitos verificadores) a partir de uma base de 9
+// dígitos — cada teste usa uma base própria para não colidir unicidade.
+export function cpfTeste(base9: string): string {
+  const d = base9.replace(/\D/g, "").padStart(9, "0").slice(0, 9);
+  const digito = (base: string, peso: number) => {
+    let soma = 0;
+    for (let i = 0; i < base.length; i++) soma += Number(base[i]) * (peso - i);
+    const resto = (soma * 10) % 11;
+    return resto === 10 ? 0 : resto;
+  };
+  const d1 = digito(d, 10);
+  return `${d}${d1}${digito(d + d1, 11)}`;
+}
+
+type Chamar = (
+  caminho: string,
+  opcoes?: { metodo?: string; token?: string; corpo?: unknown },
+) => Promise<{ status: number; dados: any }>;
+
+// Fluxo novo completo: motoboy cria a conta única (identificação completa),
+// a loja convida pelo código, ele aceita e seleciona a loja (entra na
+// escala). Devolve vínculo + token do motoboy já operando nesta loja.
+export async function vincularMotoboyTeste(
+  chamar: Chamar,
+  tokenLoja: string,
+  dados: {
+    nome: string; telefone: string; senha: string; cpfBase: string;
+    placa?: string; diaria?: number;
+  },
+): Promise<{ id: string; token: string; codigo: string; contaId: string }> {
+  const cadastro = await chamar("/api/motoboy/cadastro", {
+    metodo: "POST",
+    corpo: {
+      nome: dados.nome.split(/\s+/).filter((x) => x.length >= 2).length >= 2 ? dados.nome : `${dados.nome} Teste`,
+      telefone: dados.telefone,
+      cpf: cpfTeste(dados.cpfBase),
+      dataNascimento: "1995-04-12",
+      endereco: {
+        logradouro: "Rua de Teste", numero: "1", bairro: "Centro",
+        cidade: "Brasília", uf: "DF", cep: "70000000",
+      },
+      placa: dados.placa ?? "ABC1D23",
+      cnh: { numero: "12345678901", categoria: "AB", validade: "2030-01-01" },
+      senha: dados.senha,
+      aceiteTermos: true,
+    },
+  });
+  if (cadastro.status !== 201) {
+    throw new Error(`cadastro motoboy teste: ${JSON.stringify(cadastro.dados)}`);
+  }
+  const codigo = cadastro.dados.codigoIdentificador as string;
+  const convite = await chamar("/api/loja/motoboys/convidar", {
+    metodo: "POST", token: tokenLoja,
+    corpo: { codigo, diaria: dados.diaria ?? 80 },
+  });
+  if (convite.status !== 201) {
+    throw new Error(`convite motoboy teste: ${JSON.stringify(convite.dados)}`);
+  }
+  const vinculoId = convite.dados.vinculoId as string;
+  const aceite = await chamar(`/api/motoboy/convites/${vinculoId}/responder`, {
+    metodo: "POST", token: cadastro.dados.token, corpo: { aceitar: true },
+  });
+  if (aceite.status !== 200) {
+    throw new Error(`aceite motoboy teste: ${JSON.stringify(aceite.dados)}`);
+  }
+  const ativar = await chamar("/api/motoboy/loja-ativa", {
+    metodo: "POST", token: cadastro.dados.token, corpo: { vinculoId },
+  });
+  if (ativar.status !== 200) {
+    throw new Error(`loja ativa motoboy teste: ${JSON.stringify(ativar.dados)}`);
+  }
+  return {
+    id: vinculoId, token: cadastro.dados.token, codigo,
+    contaId: cadastro.dados.conta.id,
+  };
+}
+
 // Grava a loja fictícia no banco de teste (pg-mem), uma vez.
 export async function semearTeste(pool: db.PoolMinimo): Promise<boolean> {
   const { rows } = await pool.query("SELECT id FROM lojas WHERE id = $1", [LOJA_DEMO_ID]);

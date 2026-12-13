@@ -2,7 +2,7 @@
 // operação, endpoint, status HTTP e código/mensagem SANITIZADOS do iFood.
 // Provamos que token/segredo/código/dado pessoal que venham no corpo do
 // erro NUNCA chegam ao banco nem à tela, a retenção de 200 por loja, a
-// coalescência de repetições e que despachante não vê o detalhe técnico.
+// coalescência de repetições e isolamento do diagnóstico.
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { newDb } from "pg-mem";
@@ -245,37 +245,17 @@ test("retenção: mantém só os últimos 200 erros por loja", async () => {
   assert.equal(recentes[0].codigoErro, "RETENCAO_209", "os mais recentes ficam");
 });
 
-test("despachante não vê o diagnóstico técnico; verificar sincronização usa o token da loja", async () => {
-  // Cria despachante na loja e confere o estado dele.
-  const criacao = await chamar("/api/usuarios", {
-    metodo: "POST",
-    token: loja.token,
-    corpo: {
-      nome: "Despachante Diag", login: "desp@diag.example",
-      senhaTemporaria: "temp-diag-12345", perfil: "despachante",
-    },
+test("motoboy não vê diagnóstico; verificar sincronização usa o token da loja", async () => {
+  const { vincularMotoboyTeste } = await import("./seed.js");
+  const moto = await vincularMotoboyTeste(chamar, loja.token, {
+    nome: "Motoboy Diag", telefone: "61944443333", senha: "senha-forte-123",
+    cpfBase: "444555666",
   });
-  assert.ok([200, 201].includes(criacao.status), JSON.stringify(criacao.dados));
-  const loginTemp = await chamar("/api/login", {
-    metodo: "POST",
-    corpo: { login: "desp@diag.example", senha: "temp-diag-12345" },
+  assert.equal((await chamar("/api/estado", { token: moto.token })).status, 403);
+  const verificarMoto = await chamar("/api/ifood/verificar-sincronizacao", {
+    metodo: "POST", token: moto.token, corpo: {},
   });
-  assert.equal(loginTemp.status, 200, JSON.stringify(loginTemp.dados));
-  const troca = await chamar("/api/minha-senha", {
-    metodo: "POST", token: loginTemp.dados.token,
-    corpo: { senhaAtual: "temp-diag-12345", novaSenha: "senha-forte-123" },
-  });
-  const login = { dados: { token: troca.dados.token } };
-  const estadoDesp = await chamar("/api/estado", { token: login.dados.token });
-  assert.equal(
-    estadoDesp.dados.integracaoIfood, undefined,
-    "despachante sem integração/diagnóstico no estado",
-  );
-  const verificarDesp = await chamar("/api/ifood/verificar-sincronizacao", {
-    metodo: "POST", token: login.dados.token, corpo: {},
-  });
-  assert.equal(verificarDesp.status, 403, "despachante não verifica sincronização");
-
+  assert.equal(verificarMoto.status, 403);
   _limparCacheTokensLoja();
   const verificar = await chamar("/api/ifood/verificar-sincronizacao", {
     metodo: "POST", token: loja.token, corpo: {},

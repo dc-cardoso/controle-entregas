@@ -12,6 +12,7 @@ import * as dom from "../src/dominio.js";
 import { criarServidor } from "../src/server.js";
 import { criarSincronizadorIfood } from "../src/ifood/ingestao.js";
 import { _limparCacheTokensLoja } from "../src/ifood/conexao.js";
+import { vincularMotoboyTeste } from "./seed.js";
 
 process.env.DATA_ENCRYPTION_KEY = Buffer.alloc(32, 7).toString("base64");
 process.env.IFOOD_CLIENT_ID = "client-id-cancel";
@@ -139,25 +140,11 @@ test("setup: loja conectada, motoboy ativo; não existe função de cancelar", a
   });
   _limparCacheTokensLoja();
 
-  const mb = await chamar("/api/motoboys", {
-    metodo: "POST", token: loja.token,
-    corpo: {
-      nome: "Motoboy Cancel", telefone: "61988887777", placa: "ABC1D23",
-      cpf: "", diaria: 80, senhaTemporaria: "temporaria123",
-    },
+  const mb = await vincularMotoboyTeste(chamar, loja.token, {
+    nome: "Motoboy Cancel", telefone: "61988887777", senha: "senha-forte-789",
+    cpfBase: "333444555", placa: "ABC1D23", diaria: 80,
   });
-  assert.equal(mb.status, 201, JSON.stringify(mb.dados));
-  const loginTemp = await chamar("/api/login", {
-    metodo: "POST", corpo: { login: "61988887777", senha: "temporaria123" },
-  });
-  const troca = await chamar("/api/minha-senha", {
-    metodo: "POST", token: loginTemp.dados.token,
-    corpo: { senhaAtual: "temporaria123", novaSenha: "senha-forte-789" },
-  });
-  motoboy = { id: mb.dados.motoboy.id, token: troca.dados.token };
-  await chamar(`/api/motoboys/${motoboy.id}/ativo`, {
-    metodo: "POST", token: loja.token, corpo: { ativo: true },
-  });
+  motoboy = { id: mb.id, token: mb.token };
 
   // Nenhum perfil tem rota de cancelar/motivos: a função foi removida.
   const pedido = await criarPedidoIfood("order-sem-cancelar", "9100");
