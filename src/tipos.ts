@@ -129,8 +129,14 @@ export interface Pedido {
   despachadoEm?: string;
   entregueEm?: string;
   codigoClienteDigitado?: string; // prova interna registrada na confirmação
+  // Pedido manual/local: código que a loja cadastrou para o cliente
+  // informar na entrega (cifrado no banco, nunca vai para a tela).
+  // Pedido iFood NÃO usa isto — quem valida é o iFood (verifyDeliveryCode
+  // com o código digitado pelo motoboy).
+  codigoClienteEsperado?: string;
   distanciaConfirmacaoM?: number; // proximidade GPS ao ponto do cliente
-  tentativasCodigo: number;
+  tentativasCodigo: number; // códigos recusados (iFood ou conferência local)
+  codigoBloqueadoAte?: string; // bloqueio temporário após muitas tentativas
   valorRecebido?: number; // dinheiro/cartão recebido na entrega (caixa da rota)
   codigoDevolucao?: string; // gerado pela loja, só a loja vê
   pagamentoRotaCancelada?: PagamentoRotaCancelada; // só em cancelamento após despacho

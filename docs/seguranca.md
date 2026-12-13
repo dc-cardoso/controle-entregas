@@ -196,8 +196,16 @@ faturamento ou conversas das lojas.
   loja (Configurações → Diagnóstico, com copiar para o suporte) e como
   indicador resumido no painel da plataforma; despachante não vê detalhe
   técnico.
-- O localizador (código que confirma a entrega no iFood) é cifrado no
-  banco, usado só pelo servidor no `verifyDeliveryCode` e nunca exposto.
+- O localizador (`phone.localizer`, referência/0800) é cifrado no banco
+  e nunca exposto — e **nunca** é usado como código de entrega. Quem
+  valida a entrega é o iFood: enviamos ao `verifyDeliveryCode` exatamente
+  o código que o cliente informou ao motoboy; só entregamos/lançamos a
+  taxa se o iFood aceitar. Código recusado conta tentativa persistida no
+  pedido (transação própria, sem perder no rollback), bloqueia por
+  15 min após 5 erros e entra no diagnóstico sanitizado **sem** o código
+  digitado. Pedido manual com código cadastrado pela loja confere
+  localmente (código esperado cifrado, nunca vai para a tela), com o
+  mesmo limite.
 - Nada de automação do site de confirmação nem raspagem do Gestor de
   Pedidos: só API oficial.
 

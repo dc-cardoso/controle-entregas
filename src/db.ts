@@ -403,6 +403,18 @@ CREATE INDEX IF NOT EXISTS idx_mensagens_loja_criado
 CREATE INDEX IF NOT EXISTS idx_sessoes_loja ON sessoes(loja_id);
 `,
   },
+  {
+    // Confirmação de entrega: código cadastrado do pedido manual (cifrado,
+    // nunca vai para a tela) e bloqueio temporário após tentativas de
+    // código recusadas (iFood ou conferência local). tentativas_codigo já
+    // existia; agora a tentativa é gravada em transação própria para não
+    // se perder no rollback do erro.
+    versao: 10,
+    sql: `
+ALTER TABLE pedidos ADD COLUMN IF NOT EXISTS codigo_cliente_esperado_cifrado TEXT;
+ALTER TABLE pedidos ADD COLUMN IF NOT EXISTS codigo_bloqueado_ate TEXT;
+`,
+  },
 ];
 
 export async function migrar(pool: Consultavel): Promise<void> {
@@ -577,7 +589,11 @@ export async function carregarLoja(
         ? decifrar(p.codigo_cliente_cifrado)
         : undefined,
       distanciaConfirmacaoM: p.distancia_confirmacao_m ?? undefined,
+      codigoClienteEsperado: p.codigo_cliente_esperado_cifrado
+        ? decifrar(p.codigo_cliente_esperado_cifrado)
+        : undefined,
       tentativasCodigo: p.tentativas_codigo,
+      codigoBloqueadoAte: p.codigo_bloqueado_ate ?? undefined,
       valorRecebido: p.valor_recebido ?? undefined,
       codigoDevolucao: p.codigo_devolucao_cifrado
         ? decifrar(p.codigo_devolucao_cifrado)
@@ -795,7 +811,8 @@ export async function salvarLoja(
      "despachado_em", "entregue_em", "codigo_cliente_cifrado",
      "distancia_confirmacao_m", "tentativas_codigo", "valor_recebido",
      "codigo_devolucao_cifrado", "pagamento_rota_cancelada", "localizacao_errada",
-     "cancelamento_ifood", "itens_ifood", "conclusao_ifood", "ultimo_evento_ifood"],
+     "cancelamento_ifood", "itens_ifood", "conclusao_ifood", "ultimo_evento_ifood",
+     "codigo_cliente_esperado_cifrado", "codigo_bloqueado_ate"],
     alterados(b.pedidos, antes?.pedidos, (p) => p.id).map((p) => [
       p.id, lojaId, p.codigo, cifrar(p.localizador), p.ifoodOrderId ?? null, p.cliente,
       p.itensResumo, p.endereco, p.bairro, p.lat, p.lng, p.pagamento, p.trocoPara ?? null,
@@ -812,6 +829,8 @@ export async function salvarLoja(
       p.itensIfood ? JSON.stringify(p.itensIfood) : null,
       p.conclusaoIfood ? JSON.stringify(p.conclusaoIfood) : null,
       p.ultimoEventoIfood ? JSON.stringify(p.ultimoEventoIfood) : null,
+      p.codigoClienteEsperado ? cifrar(p.codigoClienteEsperado) : null,
+      p.codigoBloqueadoAte ?? null,
     ]),
     "(id)",
     ["codigo", "localizador_cifrado", "ifood_order_id", "cliente", "itens_resumo",
@@ -822,7 +841,8 @@ export async function salvarLoja(
      "entregue_em", "codigo_cliente_cifrado", "distancia_confirmacao_m",
      "tentativas_codigo", "valor_recebido", "codigo_devolucao_cifrado",
      "pagamento_rota_cancelada", "localizacao_errada", "cancelamento_ifood",
-     "itens_ifood", "conclusao_ifood", "ultimo_evento_ifood"],
+     "itens_ifood", "conclusao_ifood", "ultimo_evento_ifood",
+     "codigo_cliente_esperado_cifrado", "codigo_bloqueado_ate"],
   );
   await apagarRemovidos(tx, "pedidos", lojaId, removidos(b.pedidos, antes?.pedidos, (p) => p.id));
   // Tabelas de valores são versionadas: chave natural (loja_id, versao).
@@ -1975,7 +1995,8 @@ export async function expurgarDadosAntigos(
   const anon = await pool.query(
     `UPDATE pedidos SET cliente = '(removido)', endereco = '', bairro = '',
        itens_resumo = '', observacao_cliente = '', observacao_loja = '',
-       lat = 0, lng = 0, codigo_cliente_cifrado = NULL, localizador_cifrado = '',
+       lat = 0, lng = 0, codigo_cliente_cifrado = NULL, codigo_cliente_esperado_cifrado = NULL,
+       codigo_bloqueado_ate = NULL, localizador_cifrado = '',
        codigo_devolucao_cifrado = NULL, cancelamento_ifood = NULL,
        itens_ifood = NULL, localizacao_errada = NULL,
        anonimizado_em = $2

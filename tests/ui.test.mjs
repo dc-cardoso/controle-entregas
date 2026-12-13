@@ -687,6 +687,27 @@ for (const caminho of [join(raiz, "web", "motoboy.html"), join(apkWww, "motoboy.
   ok(d.activeElement.id === "rec-p1" && d.activeElement.value === "100",
      "valor recebido em edição mantém foco/valor no refresh");
   ok(d.getElementById("chatTexto").value === "cheguei", "chat preservado no refresh");
+  // Confirmação de entrega: código curto não envia; recusa mantém o
+  // pedido aberto e o foco no campo para conferir com o cliente.
+  ok(cod.getAttribute("minlength") === "4" && cod.getAttribute("aria-label").includes("cliente"),
+     "campo do código do cliente com mínimo e rótulo claros");
+  w.eval(`window.__confirmacoes = [];
+    api = async (caminho, metodo, corpo) => {
+      window.__confirmacoes.push({ caminho, corpo });
+      throw new Error("Código recusado pelo iFood. Confira o código com o cliente e tente novamente — o pedido continua em rota.");
+    };
+    gpsAtual = async () => undefined;`);
+  d.getElementById("cod-p1").value = "99";
+  await w.eval("confirmar('p1')");
+  ok(w.eval("window.__confirmacoes.length") === 0,
+     "código curto/vazio não é enviado");
+  d.getElementById("cod-p1").value = "1234";
+  await w.eval("confirmar('p1')");
+  ok(w.eval("window.__confirmacoes.length") === 1
+     && w.eval("window.__confirmacoes[0].corpo.codigoCliente") === "1234",
+     "confirmação envia exatamente o código digitado");
+  ok(w.eval("pedidoAbertoId") === "p1" && d.activeElement.id === "cod-p1",
+     "código recusado mantém pedido aberto e foco no campo");
   w.eval("trocarAba('faturamento')");
   ok(d.querySelector('[data-aba="faturamento"]').classList.contains("ativa") &&
      !d.querySelector('[data-aba="entregas"]').classList.contains("ativa"), "abas Entregas/Faturamento/Chat funcionam");
@@ -1117,6 +1138,16 @@ for (const [rotulo, caminho] of [
   const gerado = escJs("x');alert(1);//");
   ok(!gerado.includes("');") && gerado.includes("&quot;"),
      rotulo + ": escJs neutraliza aspas em nome malicioso");
+}
+
+// Lançamento manual: código do cliente opcional cadastrado pela loja
+for (const [rotulo, caminho] of [
+  ["web painel", join(raiz, "web", "painel.html")],
+  ["apk painel", join(apkWww, "painel.html")],
+]) {
+  const html = readFileSync(caminho, "utf8");
+  ok(html.includes('id="npCodigoCliente"') && html.includes("codigoClienteEsperado"),
+     rotulo + ": lançamento manual aceita código do cliente opcional");
 }
 
 console.log(`\nUI: ${passou} passaram, ${falhou} falharam`);

@@ -90,6 +90,7 @@ export interface NovoPedido {
   // Pedido vindo do iFood entra aguardando a confirmação que a loja já faz
   // no Gestor/PDV; lançamento manual/simulador já nasce confirmado.
   status?: Pedido["status"];
+  codigoClienteEsperado?: string; // só pedido manual/local
   criadoEm?: string;
   itensIfood?: ItemPedidoIfood[];
 }
@@ -116,6 +117,7 @@ export function criarPedido(b: Banco, dados: NovoPedido): Pedido {
     observacaoCliente: dados.observacaoCliente ?? "",
     observacaoLoja: "",
     status: dados.status ?? "confirmado",
+    codigoClienteEsperado: dados.codigoClienteEsperado?.trim() || undefined,
     tentativasCodigo: 0,
     criadoEm: dados.criadoEm ?? agora(),
     itensIfood: dados.itensIfood,
@@ -209,10 +211,87 @@ export function reordenarEntregas(b: Banco, motoboyId: string, pedidoIdsNaOrdem:
   });
 }
 
-// Confirmação de entrega: motoboy digita o código do cliente. Registramos o
-// código, o horário e a proximidade GPS; a confirmação oficial no iFood
-// (verifyDeliveryCode com o localizador) é feita pela camada src/ifood.
-export function confirmarEntrega(
+// ------------------------------------------------ confirmação de entrega
+// Quem valida o código é quem o emitiu:
+//  - pedido iFood: o próprio iFood, via verifyDeliveryCode com EXATAMENTE
+//    o código digitado pelo motoboy (o que o cliente informa na entrega).
+//    O localizador (phone.localizer) é só referência/0800 — NUNCA é o
+//    código de entrega. Só entregamos/lançamos a taxa se o iFood aceitar
+//    (camada src/server.ts + src/ifood; aqui ficam as regras locais).
+//  - pedido manual/local com código cadastrado pela loja: conferência
+//    local contra esse código. Sem código cadastrado, o digitado fica
+//    como prova interna (comportamento histórico do lançamento manual).
+// Código recusado conta tentativa PERSISTIDA no pedido; após o limite,
+// bloqueio temporário (não perde por rollback: a tentativa é gravada em
+// transação própria antes de responder o erro).
+export const LIMITE_TENTATIVAS_CODIGO = 5;
+export const BLOQUEIO_CODIGO_MS = 15 * 60_000;
+
+export function codigoEntregaValido(codigoCliente: string): string {
+  const codigo = (codigoCliente ?? "").trim();
+  if (codigo.length < 4 || codigo.length > 32 || /\s/.test(codigo)) {
+    throw new ErroDominio(
+      "Digite o código completo informado pelo cliente (mínimo de 4 caracteres, sem espaços)",
+    );
+  }
+  return codigo;
+}
+
+function pedidoEmRota(b: Banco, pedidoId: string, motoboyId: string): Pedido {
+  const p = buscarPedido(b, pedidoId);
+  if (p.status !== "despachado" || p.motoboyId !== motoboyId) {
+    throw new ErroDominio("Pedido não está em rota com este motoboy");
+  }
+  return p;
+}
+
+// Valida formato + bloqueio temporário antes de consultar o iFood ou
+// conferir localmente. Bloqueio vencido zera as tentativas (a gravação
+// acontece na transação de quem chama).
+export function prepararConfirmacaoEntrega(
+  b: Banco,
+  pedidoId: string,
+  motoboyId: string,
+  codigoCliente: string,
+  agoraMs = Date.now(),
+): { pedido: Pedido; codigo: string } {
+  const p = pedidoEmRota(b, pedidoId, motoboyId);
+  const codigo = codigoEntregaValido(codigoCliente);
+  if (p.codigoBloqueadoAte) {
+    const ate = Date.parse(p.codigoBloqueadoAte);
+    if (Number.isFinite(ate) && ate > agoraMs) {
+      const minutos = Math.max(1, Math.ceil((ate - agoraMs) / 60_000));
+      throw new ErroDominio(
+        `Muitas tentativas de código neste pedido. Aguarde ${minutos} min ou fale com a loja pelo chat.`,
+      );
+    }
+    // Bloqueio vencido: nova chance, contador zerado.
+    p.tentativasCodigo = 0;
+    p.codigoBloqueadoAte = undefined;
+  }
+  return { pedido: p, codigo };
+}
+
+// Registra um código recusado (iFood ou conferência local). Quem chama
+// grava em transação própria para a tentativa sobreviver ao erro.
+export function registrarTentativaCodigoRecusada(
+  b: Banco,
+  pedidoId: string,
+  agoraMs = Date.now(),
+): { tentativas: number; bloqueadoAte?: string } {
+  const p = buscarPedido(b, pedidoId);
+  p.tentativasCodigo += 1;
+  if (p.tentativasCodigo >= LIMITE_TENTATIVAS_CODIGO) {
+    p.codigoBloqueadoAte = new Date(agoraMs + BLOQUEIO_CODIGO_MS).toISOString();
+  }
+  return { tentativas: p.tentativasCodigo, bloqueadoAte: p.codigoBloqueadoAte };
+}
+
+// Encerra a entrega localmente DEPOIS da validação (iFood aceitou ou
+// conferência local passou): marca entregue e lança a taxa uma vez.
+// Idempotente: se já entregue (ex.: evento CONCLUDED chegou antes), não
+// lança de novo.
+export function concluirEntregaLocal(
   b: Banco,
   pedidoId: string,
   motoboyId: string,
@@ -221,20 +300,18 @@ export function confirmarEntrega(
   valorRecebido?: number,
 ) {
   const p = buscarPedido(b, pedidoId);
+  if (p.status === "entregue") return p;
   if (p.status !== "despachado" || p.motoboyId !== motoboyId) {
     throw new ErroDominio("Pedido não está em rota com este motoboy");
   }
-  if (!codigoCliente || codigoCliente.trim().length < 3) {
-    p.tentativasCodigo += 1;
-    throw new ErroDominio("Digite o código informado pelo cliente");
-  }
-  if (p.tentativasCodigo >= 5) throw new ErroDominio("Muitas tentativas: fale com a loja pelo chat");
   p.codigoClienteDigitado = codigoCliente.trim();
   p.distanciaConfirmacaoM = gps
     ? Math.round(distanciaKm(gps.lat, gps.lng, p.lat, p.lng) * 1000)
     : undefined;
   p.valorRecebido =
     valorRecebido === undefined ? undefined : Math.round(valorRecebido * 100) / 100;
+  p.tentativasCodigo = 0;
+  p.codigoBloqueadoAte = undefined;
   p.status = "entregue";
   p.entregueEm = agora();
   lancar(b, {
@@ -247,6 +324,29 @@ export function confirmarEntrega(
   });
   atualizarStatusMotoboy(b, motoboyId);
   return p;
+}
+
+// Confirmação LOCAL (pedido manual/sem iFood): confere contra o código
+// cadastrado pela loja, quando houver. Pedido do iFood não passa por
+// aqui — o servidor valida no iFood antes de concluir.
+export function confirmarEntrega(
+  b: Banco,
+  pedidoId: string,
+  motoboyId: string,
+  codigoCliente: string,
+  gps?: { lat: number; lng: number },
+  valorRecebido?: number,
+) {
+  const { pedido: p, codigo } = prepararConfirmacaoEntrega(b, pedidoId, motoboyId, codigoCliente);
+  if (p.codigoClienteEsperado && codigo !== p.codigoClienteEsperado) {
+    const { bloqueadoAte } = registrarTentativaCodigoRecusada(b, pedidoId);
+    throw new ErroDominio(
+      bloqueadoAte
+        ? "Código incorreto. Muitas tentativas neste pedido: aguarde 15 min ou fale com a loja pelo chat."
+        : "Código incorreto. Confira o código com o cliente e tente novamente.",
+    );
+  }
+  return concluirEntregaLocal(b, pedidoId, motoboyId, codigo, gps, valorRecebido);
 }
 
 function atualizarStatusMotoboy(b: Banco, motoboyId: string) {

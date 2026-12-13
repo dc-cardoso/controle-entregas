@@ -23,6 +23,7 @@ import * as db from "./db.js";
 import { bancoSeed, LOJA_DEMO_ID } from "./banco.js";
 import {
   ErroIfood,
+  erroCodigoEntregaRecusado,
   erroPedeItensCancelamento,
   ifoodLigado,
   listarLojasAutorizadasIfood,
@@ -271,13 +272,15 @@ function tokenDaRequisicao(
 // CPF completo; código de devolução só para a loja.
 const motoboyPublico = (m: Banco["motoboys"][number]) => ({ ...m, cpf: mascararCpf(m.cpf) });
 const pedidoParaLoja = (p: Banco["pedidos"][number]) => {
-  const { localizador: _l, codigoClienteDigitado: _c, ...resto } = p;
+  const {
+    localizador: _l, codigoClienteDigitado: _c, codigoClienteEsperado: _e, ...resto
+  } = p;
   return resto;
 };
 const pedidoParaMotoboy = (p: Banco["pedidos"][number]) => {
   const {
-    localizador: _l, codigoClienteDigitado: _c, codigoDevolucao: _d,
-    itensIfood: _i, ...resto
+    localizador: _l, codigoClienteDigitado: _c, codigoClienteEsperado: _e,
+    codigoDevolucao: _d, itensIfood: _i, ...resto
   } = p;
   return resto;
 };
@@ -1857,6 +1860,14 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
           max: 500,
           obrigatorio: false,
         }),
+        // Pedido manual: código que o cliente informa na entrega, se a
+        // loja quiser conferir localmente (guardado cifrado, sem tela).
+        codigoClienteEsperado:
+          c.codigoClienteEsperado === undefined || c.codigoClienteEsperado === ""
+            ? undefined
+            : dom.codigoEntregaValido(
+                textoValido(c.codigoClienteEsperado, "código do cliente", { max: 32 }),
+              ),
       });
       // Itens estruturados do pedido iFood para o cancelamento com
       // seleção: usa os guardados na ingestão; pedido antigo sem itens
@@ -2246,7 +2257,7 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
         if (usuario.perfil === "motoboy" && usuario.motoboyId) {
           const meuId = usuario.motoboyId;
           if (acao === "confirmar-entrega") {
-            const codigoCliente = textoValido(corpo.codigoCliente, "código do cliente", { max: 32 });
+            const codigoBruto = textoValido(corpo.codigoCliente, "código do cliente", { max: 32 });
             const gps =
               corpo.gps && typeof corpo.gps === "object"
                 ? {
@@ -2258,27 +2269,133 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
               corpo.valorRecebido === undefined || corpo.valorRecebido === null
                 ? undefined
                 : numeroValido(corpo.valorRecebido, "valor recebido", { min: 0, max: 100_000 });
-            const { pedido, ifoodOrderId, localizador } = await naLoja(async (b, tx) => {
-              const p = dom.confirmarEntrega(b, id, meuId, codigoCliente, gps, valorRecebido);
+
+            // 1) Prepara: pedido em rota com este motoboy, formato do
+            // código e bloqueio temporário. Grava já (ex.: bloqueio
+            // vencido zerando o contador).
+            const preparo = await naLoja((b) => {
+              const { pedido: p, codigo } = dom.prepararConfirmacaoEntrega(b, id, meuId, codigoBruto);
+              return {
+                codigo,
+                ifoodOrderId: p.ifoodOrderId,
+                codigoEsperado: p.codigoClienteEsperado,
+              };
+            });
+            const { codigo } = preparo;
+
+            // Tentativa recusada: grava em transação PRÓPRIA (não se perde
+            // no rollback do erro) e audita sem o código digitado.
+            const registrarRecusa = async (origem: "ifood" | "local") =>
+              naLoja(async (b, tx) => {
+                const r = dom.registrarTentativaCodigoRecusada(b, id);
+                const p = b.pedidos.find((x) => x.id === id)!;
+                await db.auditar(tx, lojaId, usuario.id, "pedido.codigo_entrega_recusado", {
+                  codigo: p.codigo, origem, tentativas: r.tentativas,
+                  bloqueado: Boolean(r.bloqueadoAte),
+                });
+                return r;
+              });
+            const mensagemRecusa = (origem: "ifood" | "local", bloqueadoAte?: string) =>
+              bloqueadoAte
+                ? "Código recusado. Muitas tentativas neste pedido: aguarde 15 min ou fale com a loja pelo chat."
+                : origem === "ifood"
+                  ? "Código recusado pelo iFood. Confira o código com o cliente e tente novamente — o pedido continua em rota."
+                  : "Código incorreto. Confira o código com o cliente e tente novamente — o pedido continua em rota.";
+
+            // 2) Quem valida: pedido iFood -> o iFood, com EXATAMENTE o
+            // código digitado (nunca o localizador). Só entrega/lança a
+            // taxa se o iFood aceitar. Manual com código cadastrado ->
+            // conferência local. Manual sem código -> prova interna.
+            if (preparo.ifoodOrderId) {
+              if (!ifoodLigado()) {
+                return responder(res, 503, {
+                  erro: "A integração com o iFood está desligada no servidor, então não consigo validar o código agora. O pedido continua em rota — fale com a loja.",
+                });
+              }
+              try {
+                await confirmarEntregaDaLoja(pool, lojaId, preparo.ifoodOrderId, codigo);
+              } catch (e) {
+                if (erroCodigoEntregaRecusado(e)) {
+                  const r = await registrarRecusa("ifood");
+                  await registrarErroIfood(pool, e, {
+                    lojaId, tentativa: r.tentativas,
+                    contexto: { origem: "confirmar_entrega", tentativas: r.tentativas },
+                  });
+                  return responder(res, 422, {
+                    erro: mensagemRecusa("ifood", r.bloqueadoAte),
+                    tentativasCodigo: r.tentativas,
+                    ...(r.bloqueadoAte ? { bloqueadoAte: r.bloqueadoAte } : {}),
+                  });
+                }
+                // Pedido já concluído por outro caminho (ex.: confirmação
+                // no Gestor/Portal ou timeout do iFood): reconcilia sem
+                // duplicar a taxa, em vez de travar o motoboy.
+                if (e instanceof ErroIfood && [404, 409, 412].includes(e.status ?? 0)) {
+                  let jaConcluido = false;
+                  try {
+                    const detalhes = (await detalhesPedidoDaLoja(
+                      pool, lojaId, preparo.ifoodOrderId,
+                    )) as Record<string, unknown> | null;
+                    const st = String(
+                      detalhes?.status ?? detalhes?.orderStatus ?? detalhes?.state ?? "",
+                    ).toUpperCase();
+                    jaConcluido = st === "CONCLUDED" || st === "DELIVERED";
+                  } catch { /* mantém o erro original abaixo */ }
+                  if (jaConcluido) {
+                    const pedido = await naLoja(async (b, tx) => {
+                      const p = dom.concluirPedidoIfood(b, id);
+                      if (!p.codigoClienteDigitado) p.codigoClienteDigitado = codigo;
+                      if (valorRecebido !== undefined && p.valorRecebido === undefined)
+                        p.valorRecebido = Math.round(valorRecebido * 100) / 100;
+                      await db.auditar(tx, lojaId, usuario.id, "pedido.entregue", {
+                        codigo: p.codigo, reconciliadoIfood: true,
+                      });
+                      return pedidoParaMotoboy(p);
+                    });
+                    await db.auditar(pool, lojaId, usuario.id, "ifood.verify_delivery_code", {
+                      ok: true, reconciliado: true,
+                    }).catch(() => {});
+                    return responder(res, 200, { pedido, ifoodAvisado: true, jaConcluidoNoIfood: true });
+                  }
+                }
+                // API fora/token/estado inválido: NÃO entrega, NÃO conta
+                // como código errado. Diagnóstico sanitizado + mensagem
+                // específica para o motoboy tentar de novo/falar com a loja.
+                await registrarErroIfood(pool, e, {
+                  lojaId, contexto: { origem: "confirmar_entrega" },
+                });
+                await db.auditar(pool, lojaId, usuario.id, "ifood.verify_delivery_code", {
+                  ok: false,
+                }).catch(() => {});
+                return responder(res, 502, {
+                  erro: `${mensagemSimplesErroIfood(e)} O pedido continua em rota — tente novamente ou fale com a loja pelo chat.`,
+                });
+              }
+              await db.auditar(pool, lojaId, usuario.id, "ifood.verify_delivery_code", {
+                ok: true,
+              }).catch(() => {});
+            } else if (preparo.codigoEsperado && codigo !== preparo.codigoEsperado) {
+              const r = await registrarRecusa("local");
+              return responder(res, 422, {
+                erro: mensagemRecusa("local", r.bloqueadoAte),
+                tentativasCodigo: r.tentativas,
+                ...(r.bloqueadoAte ? { bloqueadoAte: r.bloqueadoAte } : {}),
+              });
+            }
+
+            // 3) Validado: conclui localmente e lança a taxa uma vez.
+            // Se o evento CONCLUDED chegou no meio, concluirEntregaLocal
+            // é idempotente (já entregue = não lança de novo).
+            const pedido = await naLoja(async (b, tx) => {
+              const p = dom.concluirEntregaLocal(b, id, meuId, codigo, gps, valorRecebido);
               await db.auditar(tx, lojaId, usuario.id, "pedido.entregue", {
                 codigo: p.codigo,
                 distanciaM: p.distanciaConfirmacaoM ?? null,
+                validacao: preparo.ifoodOrderId ? "ifood" : "local",
               });
-              return {
-                pedido: pedidoParaMotoboy(p),
-                ifoodOrderId: p.ifoodOrderId,
-                localizador: p.localizador,
-              };
+              return pedidoParaMotoboy(p);
             });
-            // Confirmação oficial: verifyDeliveryCode com o localizador,
-            // usando o token da loja. O localizador nunca sai do servidor.
-            const ifoodAvisado =
-              ifoodOrderId && localizador
-                ? await avisarIfood("verify_delivery_code", () =>
-                    confirmarEntregaDaLoja(pool, lojaId, ifoodOrderId, localizador),
-                  )
-                : false;
-            return responder(res, 200, { pedido, ifoodAvisado });
+            return responder(res, 200, { pedido, ifoodAvisado: Boolean(preparo.ifoodOrderId) });
           }
           if (acao === "confirmar-devolucao") {
             if (!limiteCodigoDevolucao.permitir(`${usuario.id}:${id}`))

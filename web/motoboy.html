@@ -647,7 +647,7 @@ function render(){
         <div class="confirmar">
           <label for="cod-${p.id}">Código do cliente (ele informa na entrega)</label>
           <div class="campos">
-            <input id="cod-${p.id}" class="codigo-cliente" placeholder="····" size="14" inputmode="numeric" autocomplete="off" aria-label="····">
+            <input id="cod-${p.id}" class="codigo-cliente" placeholder="····" size="14" inputmode="numeric" autocomplete="one-time-code" minlength="4" maxlength="32" aria-label="Código informado pelo cliente">
             ${p.pagamento!=='online'?`<input id="rec-${p.id}" placeholder="valor recebido R$" size="13" inputmode="decimal" aria-label="Valor recebido R$">`:''}
             <button class="primario" onclick="confirmar('${p.id}')">Confirmar entrega</button>
           </div>
@@ -738,14 +738,27 @@ function gpsAtual(){
   });
 }
 async function confirmar(id){
+  const campo = $('cod-'+id);
+  const codigo = (campo.value||'').trim();
+  // Não envia vazio/curto: o código do cliente tem no mínimo 4 caracteres.
+  if(codigo.length < 4 || /\s/.test(codigo)){
+    toast('Digite o código completo informado pelo cliente (mínimo de 4 caracteres).',true);
+    campo.focus(); campo.select(); return;
+  }
   try{
     const gps = await gpsAtual();
     const rec = document.getElementById('rec-'+id);
     await api(`/api/pedidos/${id}/confirmar-entrega`,'POST',{
-      codigoCliente:$('cod-'+id).value, gps,
+      codigoCliente:codigo, gps,
       valorRecebido: rec && rec.value ? Number(String(rec.value).replace(',', '.')) : undefined});
     recarregar(); toast('Entrega confirmada. Boa rota!');
-  }catch(e){ toast(e.message,true); }
+  }catch(e){
+    // Código recusado/erro: mantém o pedido aberto e o foco no campo
+    // para conferir com o cliente e tentar de novo, sem perder a tela.
+    toast(e.message,true);
+    const c = document.getElementById('cod-'+id);
+    if(c){ c.focus(); c.select(); }
+  }
 }
 async function devolver(id){
   try{ await api(`/api/pedidos/${id}/confirmar-devolucao`,'POST',{codigo:$('dev-'+id).value});

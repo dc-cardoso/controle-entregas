@@ -60,9 +60,9 @@ Estados do pedido: novo → confirmado → pronto → despachado → entregue / 
 - Ao abrir um pedido, duas opções: **Iniciar rota** ou **Digitar código**.
   - **Iniciar rota** abre o app de mapas que ele usa (Waze, Google Maps ou outro) já com a localização do cliente.
   - Chegando, volta ao nosso app e digita **só o código do cliente**.
-- **Confirmação de entrega:** nossa API registra o código digitado, horário e proximidade do GPS ao ponto do cliente (prova de entrega) e confirma oficialmente no iFood pelo endpoint `verifyDeliveryCode`, usando o localizador que já está atrelado ao pedido. Ninguém abre o site de confirmação do iFood e ninguém procura código em nota.
-  - Ressalva: a API do iFood não expõe o código do cliente para conferência; a prova é o registro do código digitado + GPS + auditoria da loja. Validar no sandbox/homologação.
-  - Limite de tentativas de código; alerta se confirmar longe do ponto; foto opcional quando o cliente não tem o código.
+- **Confirmação de entrega:** o motoboy digita o código que o cliente informa na entrega e nossa API envia **exatamente esse código** ao endpoint oficial `verifyDeliveryCode` — quem valida é o iFood (confirmado em teste real no Portal do Parceiro: só o código correto é aceito; código errado retorna erro). Só marcamos entregue e lançamos a taxa se o iFood aceitar; código recusado mantém o pedido em rota, conta tentativa persistida e bloqueia temporariamente após 5 erros. O localizador (`phone.localizer`) é só referência/0800, guardado cifrado e nunca usado como código de entrega nem exibido. Ninguém abre o site de confirmação do iFood.
+  - Pedido manual/local: a loja pode cadastrar um código do cliente no lançamento e a conferência é local, com o mesmo erro/limite; sem código cadastrado, o digitado fica como prova interna.
+  - Registramos horário e proximidade do GPS ao ponto do cliente como prova complementar.
   - Pagamento na entrega: ao confirmar, registra **quanto recebeu** (dinheiro/troco ou cartão), fechando o caixa da rota.
 - Pedido concluído some da tela do motoboy e aparece **entregue** na tela da loja.
 - **Chat loja ↔ motoboy** no app, com push e mensagens rápidas.

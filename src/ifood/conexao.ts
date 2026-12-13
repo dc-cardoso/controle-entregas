@@ -170,12 +170,14 @@ export const despacharDaLoja = async (
   orderId: string,
 ) => despacharIfood(orderId, await tokenParaLoja(pool, lojaId));
 
+// codigoCliente = código digitado pelo motoboy (informado pelo cliente
+// na entrega). Nunca o localizador.
 export const confirmarEntregaDaLoja = async (
   pool: db.PoolMinimo,
   lojaId: string,
   orderId: string,
-  localizador: string,
-) => confirmarEntregaIfood(orderId, localizador, await tokenParaLoja(pool, lojaId));
+  codigoCliente: string,
+) => confirmarEntregaIfood(orderId, codigoCliente, await tokenParaLoja(pool, lojaId));
 
 // Motivos de cancelamento eram buscados 2x por cancelamento (abrir o
 // modal + validar no servidor ao confirmar). Cache de 60s por

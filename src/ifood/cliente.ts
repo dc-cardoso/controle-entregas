@@ -16,7 +16,8 @@
 // Módulos usados (categoria Logística): Autenticação, Ordem, Eventos, Comerciante.
 // A confirmação do pedido no iFood continua como a loja já faz hoje; aqui só
 // cuidamos de logística: eventos, detalhes, pronto, despacho e confirmação
-// de entrega (verifyDeliveryCode com o localizador).
+// de entrega (verifyDeliveryCode com o código que o cliente informa
+// ao motoboy — quem valida é o iFood; o localizador nunca é esse código).
 
 const BASE = "https://merchant-api.ifood.com.br";
 
@@ -541,10 +542,63 @@ export const marcarProntoIfood = (orderId: string, tokenDaLoja?: string) =>
 export const despacharIfood = (orderId: string, tokenDaLoja?: string) =>
   chamar(`/order/v1.0/orders/${encodeURIComponent(orderId)}/dispatch`, "POST", { deliveredBy: "MERCHANT" }, tokenDaLoja, undefined, "dispatch");
 
-// Confirmar entrega oficialmente: código = localizador do pedido.
-// O código do cliente digitado no app do motoboy fica como prova interna.
-export const confirmarEntregaIfood = (orderId: string, localizador: string, tokenDaLoja?: string) =>
-  chamar(`/order/v1.0/orders/${encodeURIComponent(orderId)}/verifyDeliveryCode`, "POST", { code: localizador }, tokenDaLoja, undefined, "verify_delivery_code");
+// Confirmar entrega oficialmente: envia EXATAMENTE o código que o
+// motoboy digitou (o código que o cliente informa na entrega). Quem
+// valida é o iFood: código certo -> 200 {valid:true} e o pedido é
+// concluído; código errado -> erro (400/422) e nada é concluído.
+// O localizador (phone.localizer) é só referência/0800 e NUNCA vai aqui.
+// Fontes oficiais em docs/ifood-sandbox.md ("Confirmação de entrega").
+export async function confirmarEntregaIfood(
+  orderId: string,
+  codigoCliente: string,
+  tokenDaLoja?: string,
+): Promise<unknown> {
+  try {
+    const dados = await chamar(
+      `/order/v1.0/orders/${encodeURIComponent(orderId)}/verifyDeliveryCode`,
+      "POST", { code: codigoCliente }, tokenDaLoja, undefined, "verify_delivery_code",
+    );
+    // Defesa: 200 com {valid:false} também é código recusado.
+    if (dados && typeof dados === "object" && (dados as { valid?: unknown }).valid === false) {
+      throw new ErroIfood("api", 422, undefined, {
+        operacao: "verify_delivery_code",
+        endpoint: "/order/v1.0/orders/{id}/verifyDeliveryCode",
+        metodo: "POST",
+        codigoErro: "confirmation_code_invalid",
+        mensagemIfood: "Confirmation code is invalid",
+      });
+    }
+    return dados;
+  } catch (e) {
+    // O código digitado nunca pode vazar para diagnóstico/log, mesmo se
+    // a API ecoar o valor na mensagem de erro.
+    if (e instanceof ErroIfood && codigoCliente) {
+      const apagar = (t: string | null) =>
+        t ? t.split(codigoCliente).join("[código removido]") : t;
+      e.mensagemIfood = apagar(e.mensagemIfood);
+      e.codigoErro = apagar(e.codigoErro);
+      for (const [k, v] of Object.entries(e.contexto)) {
+        if (typeof v === "string") e.contexto[k] = apagar(v) ?? v;
+      }
+    }
+    throw e;
+  }
+}
+
+// O erro do verifyDeliveryCode é "código recusado" (conta tentativa) ou
+// outra coisa (API fora, token, estado do pedido — não conta)?
+// Documentação oficial: código inválido = 400, código que não confere =
+// 422. 404/409/412 = pedido inelegível/estado inválido (ex.: já
+// concluído por outro caminho), tratado à parte pelo servidor.
+export function erroCodigoEntregaRecusado(e: unknown): boolean {
+  if (!(e instanceof ErroIfood) || e.operacao !== "verify_delivery_code") return false;
+  if (e.status === 422) return true;
+  if (e.status !== 400) return false;
+  const texto = `${e.codigoErro ?? ""} ${e.mensagemIfood ?? ""}`.toLowerCase();
+  // 400 genérico de payload não é culpa do código; só conta quando a
+  // resposta fala do código de confirmação/entrega.
+  return /code|código|codigo|confirmation|delivery/.test(texto);
+}
 
 // ------------------------------------------------------- cancelamento
 // Fluxo oficial (Order cancellation): GET cancellationReasons devolve os

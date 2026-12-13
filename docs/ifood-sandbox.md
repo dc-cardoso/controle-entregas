@@ -57,7 +57,7 @@
 6. Chamadas da loja (eventos/polling, detalhes, `readyToPickup`,
    `dispatch`, `verifyDeliveryCode`) usam o token **daquela loja**; loja
    sem autorização distribuída segue no modo centralizado atual.
-   Pronto/despacho/confirmação de entrega já avisam o iFood em melhor
+   Pronto/despacho avisam o iFood em melhor
    esforço quando o pedido tem `ifoodOrderId` (falha fica na auditoria e
    não desfaz a operação local).
    A **ingestão de pedidos** está ligada (`src/ifood/ingestao.ts`): com as
@@ -300,6 +300,44 @@
   código de confirmação do cliente separado — só o localizador do 0800
   (`customer.phone.localizer`), guardado cifrado e nunca exibido; nada é
   inventado.
+
+## Confirmação de entrega (verifyDeliveryCode)
+
+Quem valida o código é o iFood. O motoboy digita o código que o cliente
+informa na entrega e o servidor envia **exatamente esse código**:
+
+`POST /order/v1.0/orders/{id}/verifyDeliveryCode` com `{ "code": "..." }`
+e o token da loja (distribuído) ou do aplicativo (centralizado).
+
+- Código certo: `200 { "valid": true }`, o iFood conclui o pedido e só
+  então marcamos entregue e lançamos a taxa da rota (uma vez).
+- Código errado: erro do iFood (400/422 — confirmado em teste real no
+  Portal do Parceiro em 12/12/2026: só o código correto, no teste 9999,
+  é aceito). O pedido continua em rota, o motoboy vê "código recusado
+  pelo iFood, confira com o cliente", a tentativa fica persistida no
+  pedido e após 5 erros há bloqueio temporário de 15 min com orientação
+  de falar com a loja. A recusa entra no log de diagnóstico sanitizado,
+  **sem** gravar o código digitado.
+- API fora/token/estado inválido (404/409/412/5xx): não entrega e não
+  conta como código errado. Se os detalhes mostrarem o pedido já
+  `CONCLUDED` por outro caminho, reconciliamos sem duplicar a taxa.
+- O localizador (`customer.phone.localizer`) é só referência/0800:
+  guardado cifrado, nunca exibido e **nunca** enviado como código de
+  entrega.
+- Pedido manual/local: a loja pode cadastrar um código do cliente no
+  lançamento; a conferência é local, com o mesmo erro/limite. Sem código
+  cadastrado, o digitado fica como prova interna.
+
+Fontes oficiais consultadas em 12/12/2026:
+- https://developer.ifood.com.br/en-US/docs/food/guides/modules/order/workflow
+  (seção "Confirm delivery": `verifyDeliveryCode` com `{code}`, resposta
+  `200 {valid:true}`, conclusão automática após validar; localizador é
+  referência para imprimir na nota)
+- https://developer.ifood.com.br/pt-BR/docs/guides/modules/logistics/best-practices-troubleshooting.md
+  (código inválido 400 / não confere 422; pedir o código de novo ao cliente)
+- https://developer.ifood.com.br/en-US/docs/guides/modules/logistics/introduction
+  (tabela de erros: 409 estado inválido, 412 pedido inelegível, 422
+  código incorreto)
 
 ## Regras que não quebramos
 

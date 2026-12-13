@@ -75,6 +75,10 @@ export function mensagemSimplesErroIfood(e: unknown): string {
     return "O iFood não encontrou este pedido para cancelar (404). Ele pode já ter sido concluído/cancelado; atualize os pedidos e confira.";
   if (e.operacao === "solicitar_cancelamento" && erroPedeItensCancelamento(e))
     return "O iFood exige selecionar os itens do pedido para este motivo de cancelamento (400). Marque os itens no modal de cancelamento e solicite de novo.";
+  if (e.operacao === "verify_delivery_code" && (status === 400 || status === 422))
+    return `O iFood recusou o código de entrega informado pelo cliente (${status}): confira o código com o cliente e tente novamente. O pedido continua em rota.`;
+  if (e.operacao === "verify_delivery_code" && (status === 404 || status === 409 || status === 412))
+    return `O iFood não aceitou confirmar a entrega agora (${status}): o pedido pode já ter sido concluído ou não estar elegível. Atualize os pedidos e confira; se repetir, trate pelo Gestor.`;
   if (status === 400 && e.operacao === "solicitar_cancelamento")
     return `O iFood recusou a solicitação de cancelamento (400)${e.codigoErro ? ` — código ${e.codigoErro}` : ""}. Confira o motivo e os itens selecionados; se repetir, trate pelo Gestor e veja o detalhe técnico no diagnóstico.`;
   if (status === 400)

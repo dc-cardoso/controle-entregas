@@ -64,8 +64,11 @@ Eventos e Comerciante). Base: `docs/seguranca.md` e `docs/ifood-sandbox.md`.
    painel da loja certa, com o token daquela loja.
 2. Despacho na nossa aplicação avisa o iFood (pronto + dispatch oficiais,
    com o token da loja autorizada).
-3. Motoboy confirma com o código do cliente; servidor chama
-   `verifyDeliveryCode` com o localizador.
+3. Motoboy confirma com o código que o cliente informa na entrega;
+   servidor chama `verifyDeliveryCode` com **exatamente esse código**
+   (quem valida é o iFood; o localizador nunca é o código). Código
+   errado não entrega nem lança taxa, conta tentativa e bloqueia após
+   5 erros; código certo conclui e lança a taxa uma vez.
 4. Cancelamento chega por evento/webhook, vira devolução com código e
    decisão de pagamento da loja (integral/parcial/nenhum).
 5. Faturamento do motoboy confere com as rotas (diária + taxas).
