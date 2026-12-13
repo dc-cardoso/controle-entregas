@@ -252,15 +252,20 @@ test("despachante não vê o diagnóstico técnico; verificar sincronização us
     token: loja.token,
     corpo: {
       nome: "Despachante Diag", login: "desp@diag.example",
-      senha: "senha-forte-123", perfil: "despachante",
+      senhaTemporaria: "temp-diag-12345", perfil: "despachante",
     },
   });
   assert.ok([200, 201].includes(criacao.status), JSON.stringify(criacao.dados));
-  const login = await chamar("/api/login", {
+  const loginTemp = await chamar("/api/login", {
     metodo: "POST",
-    corpo: { login: "desp@diag.example", senha: "senha-forte-123" },
+    corpo: { login: "desp@diag.example", senha: "temp-diag-12345" },
   });
-  assert.equal(login.status, 200, JSON.stringify(login.dados));
+  assert.equal(loginTemp.status, 200, JSON.stringify(loginTemp.dados));
+  const troca = await chamar("/api/minha-senha", {
+    metodo: "POST", token: loginTemp.dados.token,
+    corpo: { senhaAtual: "temp-diag-12345", novaSenha: "senha-forte-123" },
+  });
+  const login = { dados: { token: troca.dados.token } };
   const estadoDesp = await chamar("/api/estado", { token: login.dados.token });
   assert.deepEqual(
     estadoDesp.dados.integracaoIfood.diagnostico, [],

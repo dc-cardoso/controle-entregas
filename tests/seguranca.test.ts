@@ -284,7 +284,7 @@ test("fluxo completo hospedado: despachar e confirmar persiste no PostgreSQL", a
       placa: "BRA2E19",
       cpf: "11144477735",
       diaria: 90,
-      senha: "senha-motoboy-789",
+      senhaTemporaria: "temp-motoboy-789",
     },
   });
   assert.equal(criado.status, 201);
@@ -314,7 +314,14 @@ test("fluxo completo hospedado: despachar e confirmar persiste no PostgreSQL", a
     corpo: { pedidoIds: [pedido.dados.pedido.id], motoboyId },
   });
   assert.equal(despacho.status, 200);
-  const motoboy = await login("61988887777", "senha-motoboy-789");
+  const motoboyTemp = await login("61988887777", "temp-motoboy-789");
+  assert.equal(motoboyTemp.dados.trocarSenhaObrigatoria, true);
+  const trocaMb = await chamar("/api/minha-senha", {
+    metodo: "POST", token: motoboyTemp.dados.token,
+    corpo: { senhaAtual: "temp-motoboy-789", novaSenha: "senha-motoboy-789" },
+  });
+  assert.equal(trocaMb.status, 200);
+  const motoboy = { dados: { token: trocaMb.dados.token } };
   const meu = await chamar("/api/meu", { token: motoboy.dados.token });
   assert.equal(meu.dados.pedidos.length, 1);
   assert.ok(!JSON.stringify(meu.dados).includes("localizador"));
@@ -365,9 +372,15 @@ test("configurações: admin salva nome e merchantId; despachante só consulta s
   await chamar("/api/usuarios", {
     metodo: "POST", token,
     corpo: { nome: "Despacho Config", login: "despacho@loja-config.example",
-             senha: "despacho-forte-111", perfil: "despachante" },
+             senhaTemporaria: "temp-despacho-111", perfil: "despachante" },
   });
-  const despacho = await login("despacho@loja-config.example", "despacho-forte-111");
+  const despachoTemp = await login("despacho@loja-config.example", "temp-despacho-111");
+  assert.equal(despachoTemp.dados.trocarSenhaObrigatoria, true);
+  const trocaDesp = await chamar("/api/minha-senha", {
+    metodo: "POST", token: despachoTemp.dados.token,
+    corpo: { senhaAtual: "temp-despacho-111", novaSenha: "despacho-forte-111" },
+  });
+  const despacho = { dados: { token: trocaDesp.dados.token } };
   assert.equal(
     (await chamar("/api/loja/configuracoes", {
       metodo: "POST", token: despacho.dados.token, corpo: { ifoodMerchantId: "merchant-x" },

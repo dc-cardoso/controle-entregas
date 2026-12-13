@@ -191,6 +191,19 @@ const pedidoParaMotoboy = (p: Banco["pedidos"][number]) => {
   const { localizador: _l, codigoClienteDigitado: _c, codigoDevolucao: _d, ...resto } = p;
   return resto;
 };
+// Senha temporária DIGITADA por quem cadastra/reseta (motoboy e usuários da
+// loja): validada com mensagem que aponta o campo exato da tela. Nunca vai
+// para log/auditoria; troca obrigatória no primeiro login.
+function senhaTemporariaDigitada(valor: unknown): string {
+  const erro = senhaAceitavel(valor);
+  if (erro) {
+    throw new ErroValidacao(
+      erro.replace("A senha", "A senha temporária") +
+        " — confira o campo \"Senha temporária\" do formulário",
+    );
+  }
+  return String(valor);
+}
 const usuarioPublico = (u: Usuario) => ({
   id: u.id,
   nome: u.nome,
@@ -1239,8 +1252,9 @@ export function criarServidor({ pool }: OpcoesServidor) {
       }
       if (metodo === "POST" && caminho === "/api/usuarios") {
         if (!ehAdmin) return responder(res, 403, { erro: "Só administrador" });
-        const senhaErro = senhaAceitavel(corpo.senha);
-        if (senhaErro) throw new ErroValidacao(senhaErro);
+        // Senha temporária digitada por quem cadastra (campo no formulário);
+        // troca obrigatória no 1º login.
+        const senhaTemporaria = senhaTemporariaDigitada(corpo.senhaTemporaria);
         const perfil = opcaoValida(corpo.perfil, "perfil", ["administrador", "despachante"] as const);
         const login = textoValido(corpo.login, "login", { max: 160 }).toLowerCase();
         if (
@@ -1255,15 +1269,19 @@ export function criarServidor({ pool }: OpcoesServidor) {
             lojaId,
             nome: textoValido(corpo.nome, "nome", { max: 120 }),
             login,
-            senhaHash: hashSenha(String(corpo.senha)),
+            senhaHash: hashSenha(senhaTemporaria),
             perfil,
             ativo: true,
+            senhaTemporaria: true,
           };
           b.usuarios.push(u);
           await db.auditar(tx, lojaId, usuario.id, "usuario.criado", { perfil });
           return usuarioPublico(u);
         });
-        return responder(res, 201, { usuario: novo });
+        return responder(res, 201, {
+          usuario: novo,
+          aviso: "Usuário criado com a senha temporária digitada; a pessoa troca no primeiro login.",
+        });
       }
 
       // ---- sessões e contas (administrador) ----
@@ -1292,7 +1310,7 @@ export function criarServidor({ pool }: OpcoesServidor) {
         });
       }
       const rotaUsuarioAdmin = caminho.match(
-        /^\/api\/usuarios\/([^/]+)\/(desativar|reativar|sessoes\/encerrar)$/,
+        /^\/api\/usuarios\/([^/]+)\/(desativar|reativar|redefinir-senha|sessoes\/encerrar)$/,
       );
       if (metodo === "POST" && rotaUsuarioAdmin) {
         if (!ehAdmin) return responder(res, 403, { erro: "Só administrador" });
@@ -1301,6 +1319,27 @@ export function criarServidor({ pool }: OpcoesServidor) {
         const resultado = await naLoja(async (b, tx) => {
           const alvo = b.usuarios.find((x) => x.id === alvoId);
           if (!alvo) throw new dom.ErroDominio("Usuário não encontrado");
+          if (acao === "redefinir-senha") {
+            if (alvo.id === usuario.id) {
+              throw new dom.ErroDominio("Para trocar a sua própria senha, use a troca de senha da sua conta");
+            }
+            const senhaTemporaria = senhaTemporariaDigitada(corpo.senhaTemporaria);
+            alvo.senhaHash = hashSenha(senhaTemporaria);
+            alvo.senhaTemporaria = true;
+            const revogadas = await db.revogarSessoesDoUsuario(tx, alvo.id, {
+              motivo: "senha_redefinida_admin",
+            });
+            await db.auditar(tx, lojaId, usuario.id, "usuario.senha_redefinida", {
+              usuarioId: alvo.id,
+              perfil: alvo.perfil,
+              revogadas,
+            });
+            return {
+              usuario: usuarioPublico(alvo),
+              revogadas,
+              aviso: "Senha resetada para a temporária digitada; as sessões caíram e a pessoa troca no próximo login.",
+            };
+          }
           if (acao === "desativar") {
             if (alvo.id === usuario.id) {
               throw new dom.ErroDominio("Você não pode desativar a própria conta");
@@ -1368,7 +1407,7 @@ export function criarServidor({ pool }: OpcoesServidor) {
         return responder(res, 200, { ok: true, ...resultado });
       }
       const rotaMotoboyAdmin = caminho.match(
-        /^\/api\/motoboys\/([^/]+)\/(desativar|reativar|sessoes\/encerrar)$/,
+        /^\/api\/motoboys\/([^/]+)\/(desativar|reativar|redefinir-senha|sessoes\/encerrar)$/,
       );
       if (metodo === "POST" && rotaMotoboyAdmin) {
         if (!ehAdmin) return responder(res, 403, { erro: "Só administrador" });
@@ -1378,6 +1417,25 @@ export function criarServidor({ pool }: OpcoesServidor) {
           const m = b.motoboys.find((x) => x.id === motoboyId);
           if (!m) throw new dom.ErroDominio("Motoboy não encontrado");
           const alvo = b.usuarios.find((x) => x.motoboyId === motoboyId);
+          if (acao === "redefinir-senha") {
+            if (!alvo) throw new dom.ErroDominio("Este motoboy não tem conta de acesso para redefinir");
+            const senhaTemporaria = senhaTemporariaDigitada(corpo.senhaTemporaria);
+            alvo.senhaHash = hashSenha(senhaTemporaria);
+            alvo.senhaTemporaria = true;
+            const revogadas = await db.revogarSessoesDoUsuario(tx, alvo.id, {
+              motivo: "senha_redefinida_admin",
+            });
+            await db.auditar(tx, lojaId, usuario.id, "motoboy.senha_redefinida", {
+              motoboyId,
+              revogadas,
+            });
+            return {
+              motoboy: motoboyPublico(m),
+              login: alvo.login,
+              revogadas,
+              aviso: "Senha resetada para a temporária digitada; as sessões caíram e o motoboy troca no próximo login.",
+            };
+          }
           if (acao === "desativar") {
             m.desativado = true;
             m.desativadoEm = agora();
@@ -1431,19 +1489,22 @@ export function criarServidor({ pool }: OpcoesServidor) {
       // ---- motoboys ----
       if (metodo === "POST" && caminho === "/api/motoboys") {
         if (!ehAdmin) return responder(res, 403, { erro: "Só administrador" });
-        const senhaErro = senhaAceitavel(corpo.senha);
-        if (senhaErro) throw new ErroValidacao(senhaErro);
-        const telefone = textoValido(corpo.telefone, "telefone", { max: 20 }).replace(/\D/g, "");
-        if (telefone.length < 10 || telefone.length > 13) throw new ErroValidacao("Telefone inválido");
+        // Senha temporária digitada por quem cadastra (campo "Senha
+        // temporária" no formulário); o motoboy troca pela dele no 1º login.
+        const senhaTemporaria = senhaTemporariaDigitada(corpo.senhaTemporaria);
+        const telefone = textoValido(corpo.telefone, "telefone (login do motoboy)", { max: 20 }).replace(/\D/g, "");
+        if (telefone.length < 10 || telefone.length > 13) {
+          throw new ErroValidacao("Telefone inválido: digite o telefone do motoboy com DDD (é o login dele no app)");
+        }
         const cpf = String(corpo.cpf ?? "").replace(/\D/g, "");
-        if (cpf && cpf.length !== 11) throw new ErroValidacao("CPF inválido");
+        if (cpf && cpf.length !== 11) throw new ErroValidacao("CPF inválido: confira o campo CPF (11 dígitos) ou deixe em branco");
         if (await db.buscarUsuarioPorLogin(pool, telefone)) {
           return responder(res, 409, { erro: "Já existe conta com este telefone" });
         }
         const motoboy = await naLoja(async (b, tx) => {
           const m: Banco["motoboys"][number] = {
             id: novoId(),
-            nome: textoValido(corpo.nome, "nome", { max: 120 }),
+            nome: textoValido(corpo.nome, "nome do motoboy", { max: 120 }),
             telefone,
             placa: textoValido(corpo.placa, "placa", { max: 10, obrigatorio: false }).toUpperCase(),
             cpf,
@@ -1458,15 +1519,20 @@ export function criarServidor({ pool }: OpcoesServidor) {
             lojaId,
             nome: m.nome,
             login: telefone,
-            senhaHash: hashSenha(String(corpo.senha)),
+            senhaHash: hashSenha(senhaTemporaria),
             perfil: "motoboy",
             motoboyId: m.id,
             ativo: true,
+            senhaTemporaria: true,
           });
           await db.auditar(tx, lojaId, usuario.id, "motoboy.criado", { motoboyId: m.id });
           return motoboyPublico(m);
         });
-        return responder(res, 201, { motoboy });
+        return responder(res, 201, {
+          motoboy,
+          login: telefone,
+          aviso: "Motoboy cadastrado com a senha temporária digitada; ele troca no primeiro login.",
+        });
       }
       const rotaAtivo = caminho.match(/^\/api\/motoboys\/([^/]+)\/ativo$/);
       if (metodo === "POST" && rotaAtivo) {

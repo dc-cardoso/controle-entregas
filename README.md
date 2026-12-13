@@ -137,9 +137,12 @@ de migração.
    digitadas para ajuste fino. Depois, o administrador pode corrigir o
    ponto em **Configurações → Localização da loja**.
 3. Você já entra logado como administrador (sem precisar relogar ao
-   recarregar). Cadastre despachante e motoboys (cada
-   motoboy ganha login pelo telefone + senha forte que você define e passa
-   para ele), ajuste a tabela de valores com a loja fechada e abra a loja.
+   recarregar). Cadastre despachante e motoboys digitando uma **senha
+   temporária** para cada um (10+ caracteres, letras e números; motoboy entra
+   pelo telefone) e repasse — no primeiro login cada um troca pela própria
+   senha. Esqueceu? **Resetar senha** no card da pessoa digita uma nova
+   temporária e derruba as sessões. Ajuste a tabela de valores com a loja
+   fechada e abra a loja.
 4. No APK, card **Servidor de teste**: cole a URL do Render e salve. Painel
    e motoboy passam a usar a API hospedada, com login digitado.
 

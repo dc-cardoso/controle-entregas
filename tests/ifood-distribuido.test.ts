@@ -158,9 +158,14 @@ test("fluxo distribuído: userCode, autorização, vínculo automático e segred
   await chamar("/api/usuarios", {
     metodo: "POST", token: lojaA.token,
     corpo: { nome: "Despacho A", login: "despacho@loja-a-dist.example",
-             senha: "despacho-forte-123", perfil: "despachante" },
+             senhaTemporaria: "temp-despacho-123", perfil: "despachante" },
   });
-  const despacho = await login("despacho@loja-a-dist.example", "despacho-forte-123");
+  const despachoTemp = await login("despacho@loja-a-dist.example", "temp-despacho-123");
+  const trocaDesp = await chamar("/api/minha-senha", {
+    metodo: "POST", token: despachoTemp.dados.token,
+    corpo: { senhaAtual: "temp-despacho-123", novaSenha: "despacho-forte-123" },
+  });
+  const despacho = { dados: { token: trocaDesp.dados.token } };
   for (const rota of [
     "/api/ifood/conectar/iniciar",
     "/api/ifood/conectar/concluir",

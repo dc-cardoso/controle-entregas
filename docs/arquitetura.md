@@ -89,7 +89,10 @@ bloqueia o uso até a troca (`trocarSenhaObrigatoria`).
 | `POST /api/logout` | logado | invalida a sessão no servidor |
 | `POST /api/logout/todos` | logado | sair de todos os aparelhos (revoga todas as sessões) |
 | `POST /api/minha-senha` | logado | troca a própria senha, derruba outras sessões e gira a atual |
-| `POST /api/usuarios` | admin | cria despachante/administrador da loja |
+| `POST /api/usuarios` | admin | cria despachante/administrador com senha temporária digitada (troca no 1º login) |
+| `POST /api/usuarios/:id/redefinir-senha` | admin | reseta p/ nova temporária digitada; sessões caem |
+| `POST /api/motoboys` | admin | cadastra motoboy com senha temporária digitada (troca no 1º login) |
+| `POST /api/motoboys/:id/redefinir-senha` | admin | reseta p/ nova temporária digitada; sessões caem |
 | `GET /api/usuarios` | admin | usuários da loja + sessões ativas (sem tokens) |
 | `POST /api/usuarios/:id/sessoes/encerrar` | admin | encerra as sessões do usuário |
 | `POST /api/usuarios/:id/desativar` / `reativar` | admin | desativa (confirma senha; bloqueia login e revoga) / reativa |

@@ -275,6 +275,12 @@
   .diaria-editor label{font-weight:800}
   .diaria-editor input{width:112px;padding:9px 11px;font-weight:750}
   .diaria-editor .nota{flex-basis:100%;color:var(--suave);font-size:12.5px}
+  .campo-senha{position:relative;flex:1;min-width:200px}
+  .campo-senha input{width:100%;padding-right:86px}
+  .campo-senha .mostrar-senha{position:absolute;right:6px;top:50%;transform:translateY(-50%);
+    background:transparent;border:0;color:var(--rota-escuro);font-weight:800;font-size:13px;
+    cursor:pointer;padding:6px 8px}
+  .dica-campo{flex-basis:100%;color:var(--suave);font-size:12.5px;margin:0}
 
   /* ---- faturamento ---- */
   .fin{border:1.5px solid var(--linha);border-radius:var(--raio);padding:15px 16px;margin:10px 0}
@@ -556,13 +562,39 @@
     <h3>Cadastrar motoboy</h3>
     <div class="linha-form">
       <input id="mbNome" placeholder="nome completo" style="flex:1">
-      <input id="mbTelefone" placeholder="telefone (login)" style="flex:1">
+      <input id="mbTelefone" placeholder="telefone (login)" style="flex:1" inputmode="tel">
     </div>
     <div class="linha-form" style="margin-top:8px">
       <input id="mbPlaca" placeholder="placa" size="9">
       <input id="mbCpf" placeholder="CPF" size="14">
       <input id="mbDiaria" placeholder="diária R$" size="8" value="80">
+    </div>
+    <div class="linha-form" style="margin-top:8px">
+      <span class="campo-senha">
+        <input id="mbSenhaTemporaria" type="password" placeholder="Senha temporária (você digita e repassa)"
+          autocomplete="new-password" aria-label="Senha temporária do motoboy">
+        <button type="button" class="mostrar-senha" onclick="alternarMostrarSenha('mbSenhaTemporaria',this)">Mostrar</button>
+      </span>
       <button class="btn" onclick="cadastrarMotoboy()">Cadastrar</button>
+      <p class="dica-campo">Senha temporária: 10 a 128 caracteres, com letras e números. Você digita, repassa ao motoboy e ele troca pela senha dele no primeiro login.</p>
+    </div>
+    <h3>Cadastrar usuário da loja</h3>
+    <div class="linha-form">
+      <input id="usNome" placeholder="nome completo" style="flex:1">
+      <input id="usLogin" placeholder="e-mail (login)" style="flex:1" autocomplete="email">
+      <select id="usPerfil" aria-label="Perfil do usuário">
+        <option value="despachante">Despachante</option>
+        <option value="administrador">Administrador</option>
+      </select>
+    </div>
+    <div class="linha-form" style="margin-top:8px">
+      <span class="campo-senha">
+        <input id="usSenhaTemporaria" type="password" placeholder="Senha temporária (você digita e repassa)"
+          autocomplete="new-password" aria-label="Senha temporária do usuário">
+        <button type="button" class="mostrar-senha" onclick="alternarMostrarSenha('usSenhaTemporaria',this)">Mostrar</button>
+      </span>
+      <button class="btn" onclick="cadastrarUsuario()">Cadastrar</button>
+      <p class="dica-campo">Senha temporária: 10 a 128 caracteres, com letras e números. A pessoa troca pela senha dela no primeiro login.</p>
     </div>
   </section>
 
@@ -756,6 +788,22 @@
     <button class="primario" style="width:100%;padding:13px;font-size:16px" onclick="confirmarTrocaSenha()">Salvar nova senha e entrar</button>
     <p id="trocaSenhaErro" style="color:var(--alerta);font-weight:600;min-height:1.2em"></p>
     <button class="sec" style="width:100%" onclick="sair()">Sair</button>
+  </div>
+</div>
+<div id="resetSenha" style="display:none;position:fixed;inset:0;background:rgba(14,27,24,.72);z-index:60;padding:20px;overflow:auto">
+  <div style="max-width:400px;margin:9vh auto;background:var(--cartao);padding:30px 28px;border-radius:20px;box-shadow:var(--sombra);border:1px solid var(--linha)">
+    <h2 style="margin:0 0 4px">Resetar senha</h2>
+    <p class="muted" id="resetSenhaTexto">Digite a nova senha temporária.</p>
+    <span class="campo-senha" style="display:block">
+      <input id="resetSenhaNova" type="password" placeholder="Nova senha temporária"
+        autocomplete="new-password" aria-label="Nova senha temporária"
+        onkeydown="if(event.key==='Enter')confirmarResetSenha()">
+      <button type="button" class="mostrar-senha" onclick="alternarMostrarSenha('resetSenhaNova',this)">Mostrar</button>
+    </span>
+    <p class="dica-campo" style="margin-top:8px">10 a 128 caracteres, com letras e números. As sessões atuais caem e a pessoa troca pela senha dela no próximo login.</p>
+    <button class="primario" style="width:100%;padding:13px;font-size:16px;margin-top:12px" onclick="confirmarResetSenha()">Resetar senha</button>
+    <p id="resetSenhaErro" style="color:var(--alerta);font-weight:600;min-height:1.2em"></p>
+    <button class="sec" style="width:100%" onclick="fecharResetSenha()">Cancelar</button>
   </div>
 </div>
 <div id="toast" role="status"></div>
@@ -1341,6 +1389,7 @@ function render(){
       </div>
       ${estado.eu && estado.eu.perfil==='administrador' ? `<div class="rodape">
         <button class="sec mini" onclick="encerrarSessoesMotoboy('${m.id}')">Encerrar sessões</button>
+        <button class="sec mini" onclick="abrirResetSenha('motoboy','${m.id}','${esc(m.nome).replace(/'/g,"\\'")}')">Resetar senha</button>
         ${m.desativado
           ? `<button class="btn mini" onclick="alternarMotoboyAtivo('${m.id}',true)">Reativar acesso</button>`
           : `<button class="perigo mini" onclick="alternarMotoboyAtivo('${m.id}',false)">Desativar acesso</button>`}
@@ -1358,6 +1407,8 @@ function render(){
       <span class="muted">${esc(u.login)}</span></div>
       <div class="rodape">
         <button class="sec mini" onclick="encerrarSessoesUsuario('${u.id}')">Encerrar sessões</button>
+        ${u.id===estado.eu.id ? '' : `<button class="sec mini" onclick="abrirResetSenha('usuario','${u.id}','${esc(u.nome).replace(/'/g,"\\'")}')">Resetar senha</button>`}
+        ${u.senhaTemporaria ? '<span class="muted">senha temporária pendente</span>' : ''}
         ${u.id===estado.eu.id ? '<span class="muted">você</span>' : (u.ativo===false
           ? `<button class="btn mini" onclick="alternarUsuarioAtivo('${u.id}',true)">Reativar acesso</button>`
           : `<button class="perigo mini" onclick="alternarUsuarioAtivo('${u.id}',false)">Desativar acesso</button>`)}
@@ -1964,12 +2015,85 @@ async function alternarMotoboyAtivo(id,ativo){
   try{ await api(`/api/motoboys/${id}/${ativo?'reativar':'desativar'}`,'POST',corpo); toast(ativo?'Motoboy reativado.':'Motoboy desativado e sessões encerradas.'); recarregar(); }
   catch(e){ toast(e.message,true); }
 }
+function alternarMostrarSenha(id, btn){
+  const campo = $(id);
+  const mostrar = campo.type === 'password';
+  campo.type = mostrar ? 'text' : 'password';
+  btn.textContent = mostrar ? 'Ocultar' : 'Mostrar';
+  campo.focus();
+}
+// Validação na tela, apontando o campo exato, antes de enviar.
+function senhaTemporariaValida(id){
+  const campo = $(id);
+  const valor = campo.value;
+  if(valor.length < 10 || valor.length > 128){
+    toast('Senha temporária: precisa ter entre 10 e 128 caracteres.', true);
+    campo.focus(); return null;
+  }
+  if(!/[A-Za-zÀ-ÿ]/.test(valor) || !/[0-9]/.test(valor)){
+    toast('Senha temporária: precisa misturar letras e números.', true);
+    campo.focus(); return null;
+  }
+  return valor;
+}
 async function cadastrarMotoboy(){
+  if(!$('mbNome').value.trim()){ toast('Nome do motoboy: campo obrigatório.', true); $('mbNome').focus(); return; }
+  const telefone = $('mbTelefone').value.replace(/\D/g,'');
+  if(telefone.length < 10 || telefone.length > 13){
+    toast('Telefone (login): digite o telefone do motoboy com DDD.', true);
+    $('mbTelefone').focus(); return;
+  }
+  const senhaTemporaria = senhaTemporariaValida('mbSenhaTemporaria');
+  if(senhaTemporaria === null) return;
   try{
-    await api('/api/motoboys','POST',{nome:$('mbNome').value,telefone:$('mbTelefone').value,placa:$('mbPlaca').value,
-      cpf:$('mbCpf').value,diaria:parseNumero($('mbDiaria').value||80)});
-    recarregar(); toast('Motoboy cadastrado.');
+    const d = await api('/api/motoboys','POST',{nome:$('mbNome').value,telefone:$('mbTelefone').value,placa:$('mbPlaca').value,
+      cpf:$('mbCpf').value,diaria:parseNumero($('mbDiaria').value||80),senhaTemporaria});
+    $('mbNome').value=''; $('mbTelefone').value=''; $('mbPlaca').value='';
+    $('mbCpf').value=''; $('mbSenhaTemporaria').value='';
+    recarregar(); toast(d.aviso || 'Motoboy cadastrado.');
   }catch(e){ toast(e.message,true); }
+}
+async function cadastrarUsuario(){
+  if(!$('usNome').value.trim()){ toast('Nome do usuário: campo obrigatório.', true); $('usNome').focus(); return; }
+  if(!$('usLogin').value.trim()){ toast('E-mail (login): campo obrigatório.', true); $('usLogin').focus(); return; }
+  const senhaTemporaria = senhaTemporariaValida('usSenhaTemporaria');
+  if(senhaTemporaria === null) return;
+  try{
+    const d = await api('/api/usuarios','POST',{nome:$('usNome').value,login:$('usLogin').value,
+      perfil:$('usPerfil').value,senhaTemporaria});
+    $('usNome').value=''; $('usLogin').value=''; $('usSenhaTemporaria').value='';
+    recarregar(); toast(d.aviso || 'Usuário cadastrado.');
+  }catch(e){ toast(e.message,true); }
+}
+let resetSenhaAlvo = null;
+function abrirResetSenha(tipo, id, nome){
+  resetSenhaAlvo = { tipo, id };
+  $('resetSenhaTexto').textContent =
+    'Digite a nova senha temporária de ' + nome + ' e repasse para ' +
+    (tipo === 'motoboy' ? 'ele' : 'a pessoa') + '.';
+  $('resetSenhaNova').value = '';
+  $('resetSenhaNova').type = 'password';
+  $('resetSenhaErro').textContent = '';
+  $('resetSenha').style.display = 'block';
+  setTimeout(()=>$('resetSenhaNova').focus(), 60);
+}
+function fecharResetSenha(){
+  $('resetSenha').style.display = 'none';
+  $('resetSenhaNova').value = '';
+  resetSenhaAlvo = null;
+}
+async function confirmarResetSenha(){
+  if(!resetSenhaAlvo) return;
+  const senhaTemporaria = senhaTemporariaValida('resetSenhaNova');
+  if(senhaTemporaria === null) return;
+  const rota = resetSenhaAlvo.tipo === 'motoboy'
+    ? '/api/motoboys/' + resetSenhaAlvo.id + '/redefinir-senha'
+    : '/api/usuarios/' + resetSenhaAlvo.id + '/redefinir-senha';
+  try{
+    const d = await api(rota,'POST',{senhaTemporaria});
+    fecharResetSenha();
+    recarregar(); toast(d.aviso || 'Senha resetada.');
+  }catch(e){ $('resetSenhaErro').textContent = e.message; }
 }
 async function solicitarFinanceiro(){
   try{

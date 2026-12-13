@@ -906,6 +906,62 @@ ok(mainTs.includes("env(safe-area-inset-top"), "barra de troca de papel respeita
   }
 }
 
+
+// ===== Senha temporária digitada (motoboy/usuário): sem campo fantasma =====
+{
+  console.log("Senha temporária digitada (painel web + APK, motoboy):");
+  const dormirS = ms => new Promise(r => setTimeout(r, ms));
+  for (const [rotulo, caminho] of [
+    ["web", join(raiz, "web", "painel.html")],
+    ["apk", join(apkWww, "painel.html")],
+  ]) {
+    const html = readFileSync(caminho, "utf8");
+    ok(html.includes('id="mbSenhaTemporaria"') && html.includes('id="usSenhaTemporaria"')
+       && html.includes("Senha temporária (você digita e repassa)")
+       && html.includes("alternarMostrarSenha") && html.includes('id="resetSenha"')
+       && html.includes("abrirResetSenha('motoboy'") && html.includes("confirmarResetSenha"),
+       rotulo + ": formulário tem campo Senha temporária, mostrar/ocultar e reset");
+    const chamadas = [];
+    const w = abrirPainel(html, chamadas);
+    await dormirS(80);
+    const d = w.document;
+    // Senha fraca: valida na tela e NÃO envia
+    d.getElementById("mbNome").value = "Motoboy Teste";
+    d.getElementById("mbTelefone").value = "61977770009";
+    d.getElementById("mbSenhaTemporaria").value = "abc123";
+    await w.eval("cadastrarMotoboy()");
+    ok(!chamadas.some(c => c.caminho === "/api/motoboys"),
+       rotulo + ": senha temporária fraca é barrada na tela, sem enviar");
+    // Senha válida digitada vai no corpo
+    d.getElementById("mbSenhaTemporaria").value = "temp-digitada-9";
+    await w.eval("cadastrarMotoboy()");
+    const post = chamadas.find(c => c.caminho === "/api/motoboys");
+    ok(post && post.corpo.senhaTemporaria === "temp-digitada-9"
+       && d.getElementById("mbSenhaTemporaria").value === "",
+       rotulo + ": cadastrar motoboy envia a temporária digitada e limpa o campo");
+    // Reset: digita nova temporária no modal e confirma
+    w.eval("abrirResetSenha('motoboy','m1','Carlos')");
+    ok(d.getElementById("resetSenha").style.display === "block",
+       rotulo + ": modal Resetar senha abre");
+    d.getElementById("resetSenhaNova").value = "nova-temp-888";
+    await w.eval("confirmarResetSenha()");
+    const reset = chamadas.find(c => c.caminho === "/api/motoboys/m1/redefinir-senha");
+    ok(reset && reset.corpo.senhaTemporaria === "nova-temp-888"
+       && d.getElementById("resetSenha").style.display === "none",
+       rotulo + ": reset envia a nova temporária digitada e fecha o modal");
+    w.close();
+  }
+  for (const [rotulo, caminho] of [
+    ["web", join(raiz, "web", "motoboy.html")],
+    ["apk", join(apkWww, "motoboy.html")],
+  ]) {
+    const html = readFileSync(caminho, "utf8");
+    ok(html.includes('id="trocaSenhaObrigatoria"') && html.includes("confirmarTrocaSenha")
+       && html.includes("trocarSenhaObrigatoria") && html.includes("/api/minha-senha"),
+       rotulo + " motoboy: troca obrigatória no primeiro login presente");
+  }
+}
+
 // Estrutura HTML íntegra: um único <style> e </head> antes do <body> (regressão /plataforma)
 for (const arq of ["painel.html", "motoboy.html", "plataforma.html"]) {
   const h = readFileSync(join(raiz, "web", arq), "utf8");

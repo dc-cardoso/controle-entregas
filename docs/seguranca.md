@@ -30,6 +30,15 @@ operação (contas Render/Neon, segredos, backups).
   rate limiting adicional por IP. A resposta não revela se o login existe e
   o tempo de verificação é constante.
 - Troca de senha exige a senha atual e **derruba as outras sessões**.
+- **Senha temporária digitada por quem cadastra**: ao cadastrar motoboy ou
+  usuário da loja (despachante/administrador), quem cadastra digita a senha
+  temporária no formulário (10–128 caracteres, letras e números) e repassa;
+  no primeiro login a pessoa é **obrigada a trocar** pela senha dela antes de
+  qualquer uso. **Resetar senha** no painel digita uma nova temporária,
+  derruba as sessões e obriga a troca no próximo login. Nada de senha
+  gerada automaticamente para motoboy/usuário, e a temporária nunca vai para
+  log nem auditoria. (Administrador de loja criado pela plataforma segue o
+  padrão próprio: temporária gerada, mostrada uma única vez.)
 
 ## Sessões — ninguém reloga no uso normal
 

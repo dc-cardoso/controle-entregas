@@ -367,6 +367,18 @@
   <button class="sec sair" onclick="sair()">Sair</button>
   <button class="sec sair" onclick="sairTodos()">Sair de todos os aparelhos</button>
 </main>
+<div id="trocaSenhaObrigatoria" style="display:none;position:fixed;inset:0;background:rgba(14,27,24,.72);z-index:60;padding:20px;overflow:auto">
+  <div style="max-width:400px;margin:9vh auto;background:var(--cartao);padding:30px 28px;border-radius:20px;box-shadow:var(--sombra);border:1px solid var(--linha)">
+    <h2 style="margin:0 0 4px">Troque sua senha</h2>
+    <p class="muted">Você entrou com uma senha temporária. Defina a sua senha para continuar — 10+ caracteres, com letras e números.</p>
+    <input id="trocaSenhaAtual" type="password" placeholder="senha temporária atual" autocomplete="current-password" style="width:100%;margin:0 0 10px">
+    <input id="trocaSenhaNova" type="password" placeholder="sua nova senha" autocomplete="new-password" style="width:100%;margin:0 0 10px"
+      onkeydown="if(event.key==='Enter')confirmarTrocaSenha()">
+    <button class="primario" style="width:100%;padding:13px;font-size:16px" onclick="confirmarTrocaSenha()">Salvar minha senha e entrar</button>
+    <p id="trocaSenhaErro" style="color:var(--alerta);font-weight:600;min-height:1.2em"></p>
+    <button class="sec" style="width:100%" onclick="sair()">Sair</button>
+  </div>
+</div>
 <div id="toast" role="status"></div>
 
 <script>
@@ -489,8 +501,31 @@ async function api(caminho, metodo='GET', corpo){
     token=''; localStorage.removeItem('rotacerta_logado');
     mostrarLoginLimpo();
   }
-  if(!r.ok) throw new Error(d.erro||('HTTP '+r.status));
+  if(!r.ok){ const e = new Error(d.erro||('HTTP '+r.status)); e.dados = d; throw e; }
   return d;
+}
+function mostrarTrocaSenhaObrigatoria(senhaAtual){
+  $('loginErro').textContent=''; $('carregandoSessao').style.display='none';
+  $('login').style.display='none'; $('app').style.display='none';
+  const topo = $('topo'); if(topo) topo.style.display='none';
+  $('trocaSenhaObrigatoria').style.display='block';
+  if(senhaAtual) $('trocaSenhaAtual').value = senhaAtual;
+  setTimeout(()=>$('trocaSenhaNova').focus(), 60);
+}
+async function confirmarTrocaSenha(){
+  const nova = $('trocaSenhaNova').value;
+  if(nova.length < 10 || nova.length > 128 || !/[A-Za-zÀ-ÿ]/.test(nova) || !/[0-9]/.test(nova)){
+    $('trocaSenhaErro').textContent = 'Sua nova senha precisa ter 10+ caracteres, com letras e números.';
+    $('trocaSenhaNova').focus(); return;
+  }
+  try{
+    await api('/api/minha-senha','POST',{senhaAtual:$('trocaSenhaAtual').value,novaSenha:nova});
+    $('trocaSenhaObrigatoria').style.display='none';
+    $('trocaSenhaAtual').value=''; $('trocaSenhaNova').value='';
+    toast('Senha alterada. Bem-vindo ao RotaCerta!');
+    mostrarCarregandoSessao();
+    await carregar();
+  }catch(e){ $('trocaSenhaErro').textContent = e.message; }
 }
 async function entrar(){
   if(entrando) return; entrando = true;
@@ -500,6 +535,11 @@ async function entrar(){
     if(d.usuario.perfil!=='motoboy'){
       try{ await api('/api/logout','POST',{}); }catch(_){}
       throw new Error('Use o painel da loja para este login');
+    }
+    if(d.trocarSenhaObrigatoria){
+      token = 'cookie'; localStorage.setItem('rotacerta_logado','1');
+      mostrarTrocaSenhaObrigatoria($('loginSenha').value);
+      return;
     }
     token = 'cookie'; localStorage.setItem('rotacerta_logado','1');
     mostrarCarregandoSessao();
@@ -517,7 +557,9 @@ async function carregar(){
   try{ dados = await api('/api/meu'); token='cookie';
     localStorage.setItem('rotacerta_logado','1'); restaurandoSessao=false;
     mostrarApp(); render(); }
-  catch(e){ restaurandoSessao=false; if(!dados){ token=''; mostrarLoginLimpo(); } }
+  catch(e){ restaurandoSessao=false;
+    if(e.dados && e.dados.trocarSenhaObrigatoria){ mostrarTrocaSenhaObrigatoria(''); return; }
+    if(!dados){ token=''; mostrarLoginLimpo(); } }
 }
 async function recarregar(){ dados = await api('/api/meu'); render(); }
 const ICO = {
