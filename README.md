@@ -81,7 +81,8 @@ npm test          # domínio + segurança/multi-loja (integração HTTP real)
 npm run test:ui   # interface (jsdom)
 npm run bench     # benchmark local de performance (fictício, sem rede)
 npm run typecheck
-npm run build     # compila para dist/ (start de produção: npm start)
+npm run build     # emite dist/server.js via esbuild (start: npm start)
+                  # build não checa tipos: rode typecheck + testes antes
 ```
 
 ## Hospedar para teste (Render + Neon) — passo a passo

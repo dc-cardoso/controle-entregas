@@ -9,7 +9,11 @@ services:
     name: rotacerta-teste
     runtime: node
     plan: free
-    buildCommand: npm install --include=dev && npm run build
+    # Build enxuto para o plano free (512 MB): só dependências de
+    # produção (pg + esbuild) e emissão via esbuild (~25 MB), sem o
+    # tsc (~360 MB de RSS, builds falhando de forma intermitente).
+    # Tipos são validados localmente com `npm run typecheck`.
+    buildCommand: npm ci --omit=dev && npm run build
     startCommand: npm start
     healthCheckPath: /api/saude
     envVars:
