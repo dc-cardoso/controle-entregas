@@ -5,6 +5,9 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>RotaCerta — Painel da loja</title>
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<script>/* tema sem flash: aplica antes do CSS pintar (v1.13) */
+try{var __t=localStorage.getItem('rotacerta-tema')||'automatico';
+document.documentElement.dataset.tema=__t;}catch(e){}</script>
 <style>
   /* ===== RotaCerta · design system "asfalto e sinalização" ===== */
   :root{
@@ -535,6 +538,35 @@
     #chatPainel{bottom:calc(162px + env(safe-area-inset-bottom,0px))}
     #toast{bottom:calc(96px + env(safe-area-inset-bottom,0px))}
   }
+
+  /* ===== v1.13: tema claro/escuro/automático + polimento ===== */
+  html[data-tema="escuro"]{--papel:#0b1512;--cartao:#13211d;--linha:#24382f;--texto:#e8f0ec;--suave:#93a89e;
+    --rota-claro:#12352a;--sinal-fundo:#3a2d08;--sinal-texto:#ffd97a;--alerta-fundo:#3a1712;
+    --maquininha-fundo:#16294f;--bebida-fundo:#3a1226;
+    --sombra:0 1px 2px rgba(0,0,0,.4),0 10px 26px -14px rgba(0,0,0,.65);color-scheme:dark}
+  html[data-tema="claro"]{--papel:#eef2ef;--cartao:#ffffff;--linha:#d8e0da;--texto:#14211d;--suave:#5c6f68;
+    --rota-claro:#e2f2ec;--sinal-fundo:#fdf0d3;--sinal-texto:#6b4a00;--alerta-fundo:#fdecea;
+    --maquininha-fundo:#e4ebfc;--bebida-fundo:#fbe7f1;
+    --sombra:0 1px 2px rgba(14,27,24,.06),0 10px 26px -14px rgba(14,27,24,.22);color-scheme:light}
+  html[data-tema="automatico"]{color-scheme:light dark}
+  .tema-opcoes{display:flex;gap:6px;background:var(--papel);border:1px solid var(--linha);
+    border-radius:14px;padding:5px;max-width:430px}
+  .tema-opcoes button{flex:1;border:0;background:transparent;color:var(--suave);font-weight:750;
+    padding:10px 6px;border-radius:10px;font-size:14px;transition:background .18s,color .18s}
+  .tema-opcoes button[aria-pressed="true"]{background:var(--rota);color:#fff;
+    box-shadow:0 6px 16px -8px rgba(11,122,92,.8)}
+  button{transition:transform .12s ease,filter .15s ease,background .15s ease}
+  button:active{transform:scale(.975)}
+  .btn:hover,.primario:hover{filter:brightness(1.07)}
+  section.bloco{transition:box-shadow .2s ease}
+  input,select,textarea{transition:border-color .15s ease,box-shadow .15s ease}
+  input:focus,select:focus,textarea:focus{border-color:var(--rota)!important;
+    box-shadow:0 0 0 3px var(--rota-claro);outline:none}
+  .pagamento-destaque{border:1.5px solid var(--rota);background:var(--rota-claro);
+    border-radius:16px;padding:14px;margin:12px 0}
+  .pagamento-destaque h3{margin:0 0 4px}
+  .btn-pagar-motoboy{background:var(--rota);color:#fff;border:0;font-weight:800;
+    border-radius:11px;padding:10px 16px;font-size:14.5px}
 </style>
 </head>
 <body>
@@ -745,6 +777,14 @@
   <section class="bloco" data-aba="config">
     <h2>Configurações da loja</h2>
     <p class="desc">Dados da loja, turnos e ligação com o iFood. Só o administrador acessa.</p>
+    <h3>Aparência</h3>
+    <p class="desc">Tema do aplicativo neste aparelho.</p>
+    <div class="tema-opcoes" role="group" aria-label="Tema: claro, escuro ou automático">
+      <button type="button" data-tema-opcao="claro" onclick="definirTema('claro')">Claro</button>
+      <button type="button" data-tema-opcao="escuro" onclick="definirTema('escuro')">Escuro</button>
+      <button type="button" data-tema-opcao="automatico" onclick="definirTema('automatico')">Automático</button>
+    </div>
+
     <h3>Dados da loja</h3>
     <div class="linha-form">
       <input id="cfgNomeLoja" placeholder="nome da loja" style="flex:1"
@@ -897,6 +937,16 @@
   <section class="bloco" data-aba="faturamento">
     <h2>Faturamento</h2>
     <p class="desc">Diária + taxas de cada motoboy, com extrato completo — inclusive motoboys desligados com acerto aberto. Pagamento e vale só valem depois que ele confirma no app.</p>
+    <div class="pagamento-destaque" id="blocoPagamentoMotoboy">
+      <h3>Registrar pagamento ao motoboy</h3>
+      <p class="desc" style="margin:0 0 10px">Pague o saldo (ou um vale) e registre aqui — vale também para motoboy desligado com acerto aberto. O motoboy confirma o recebimento no aplicativo dele e o saldo atualiza dos dois lados.</p>
+      <div class="linha-form" style="flex-wrap:wrap">
+        <select id="finMotoboy" style="flex:1;min-width:170px" aria-label="Motoboy do pagamento ou vale"></select>
+        <select id="finTipo" aria-label="Tipo: pagamento ou vale"><option value="pagamento">pagamento</option><option value="vale">vale</option></select>
+        <input id="finValor" placeholder="valor R$" size="9" inputmode="decimal" aria-label="Valor R$">
+        <button class="btn-pagar-motoboy" onclick="solicitarFinanceiro()">Registrar pagamento</button>
+      </div>
+    </div>
     <div id="faturamento"></div>
     <h3>Extrato geral de entregas</h3>
     <p class="desc">Consulte as entregas concluídas do período — número do pedido, hora de despacho, hora de entrega, motoboy que saiu (inclusive já desligado) e forma de pagamento. O PDF é opcional, pelo botão.</p>
@@ -908,14 +958,6 @@
       <button class="sec" onclick="emitirExtratoPdf()">Emitir PDF</button>
     </div>
     <div id="extratoGeral"></div>
-    <h3>Pagamento / vale</h3>
-    <div class="linha-form">
-      <select id="finMotoboy" style="flex:1" aria-label="Motoboy do pagamento ou vale"></select>
-      <select id="finTipo" aria-label="Tipo: pagamento ou vale"><option value="pagamento">pagamento</option><option value="vale">vale</option></select>
-      <input id="finValor" placeholder="valor R$" size="9" inputmode="decimal" aria-label="Valor R$">
-      <button class="btn" onclick="solicitarFinanceiro()">Solicitar</button>
-    </div>
-    <p class="muted">O motoboy confirma o recebimento (ou aceita o vale) no aplicativo dele.</p>
   </section>
 
 </main>
@@ -1680,6 +1722,7 @@ function render(){
         ${m.statusVinculo==='desligado'?'<span class="selo desligado">Desligado — acerto aberto</span>':''}
         <span class="saldo ${saldo<0?'neg':''}">${brl(saldo)}</span></div>
       <div class="meta">${rotas} entregas · caixa a devolver ${brl(caixa)}</div>
+      <div style="margin:8px 0 2px"><button class="btn-pagar-motoboy" onclick="prepararPagamento('${m.id}',${saldo})">Pagar ${esc(m.nome.split(' ')[0])}${saldo>0?' · '+brl(saldo):''}</button></div>
       <div class="lancamentos">${ls.slice(-8).reverse().map(l=>`
         <div class="lanc"><span class="quando">${new Date(l.criadoEm).toLocaleString('pt-BR',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})}</span>
         <span class="desc-l">${esc(l.descricao)}</span>
@@ -2490,6 +2533,13 @@ async function emitirExtratoPdf(){
   }catch(e){ toast(e.message); }
 }
 
+function prepararPagamento(motoboyId, saldo){
+  $('finMotoboy').value = motoboyId;
+  $('finTipo').value = 'pagamento';
+  if(saldo > 0) $('finValor').value = saldo.toFixed(2).replace('.',',');
+  $('blocoPagamentoMotoboy').scrollIntoView({behavior:'smooth',block:'center'});
+  setTimeout(()=>$('finValor').focus(), 350);
+}
 async function solicitarFinanceiro(){
   try{
     await api('/api/financeiro/solicitar','POST',{motoboyId:$('finMotoboy').value,tipo:$('finTipo').value,valor:parseNumero($('finValor').value)});
@@ -2682,6 +2732,52 @@ async function salvarTabela(){
 // "manter conectado"), não uma flag local: tenta restaurar sempre. Sem
 // sessão válida, o servidor responde 401 e a tela de login aparece.
 token = 'cookie'; carregar(); conferirCadastroPublico();
+
+/* ===== v1.13: tema claro/escuro/automático (persistido no aparelho) ===== */
+function temaAtual(){ try{return localStorage.getItem('rotacerta-tema')||'automatico';}catch(e){return 'automatico';} }
+function definirTema(t){
+  try{localStorage.setItem('rotacerta-tema',t);}catch(e){}
+  document.documentElement.dataset.tema=t; marcarTema();
+  if(typeof toast==='function') toast(t==='automatico'?'Tema automático (segue o aparelho).':('Tema '+t+' ativado.'));
+}
+function marcarTema(){
+  const t=temaAtual();
+  document.querySelectorAll('[data-tema-opcao]').forEach(b=>
+    b.setAttribute('aria-pressed', String(b.dataset.temaOpcao===t)));
+}
+marcarTema();
+
+/* ===== v1.13: eventos em tempo real (chat/despacho/pedido na hora) =====
+   Long-poll: o servidor responde no instante do evento — sem esperar o
+   polling de 8s. O polling continua como rede de segurança. */
+let seqEventos = -1, eventosRodando = false;
+async function aguardarEventosTempoReal(){
+  if(eventosRodando) return; eventosRodando = true;
+  while(true){
+    if(!token){ await new Promise(r=>setTimeout(r,2000)); continue; }
+    try{
+      const d = await api('/api/eventos/aguardar?desde='+seqEventos+'&espera=20');
+      if(typeof d.seq==='number') seqEventos = d.seq;
+      for(const ev of (d.eventos||[])){
+        if(ev.tipo==='chat' && document.querySelector('#chatPainel.aberto, #chatPainel[style*="block"]')){
+          /* conversa aberta: só recarrega, sem toast duplicado */
+        } else {
+          toast(ev.titulo + (ev.texto ? ' — ' + ev.texto : ''));
+          if(navigator.vibrate) navigator.vibrate([120,60,120]);
+          if(document.hidden && 'Notification' in window && Notification.permission==='granted'){
+            try{ new Notification(ev.titulo,{body:ev.texto||'',tag:'rotacerta-'+ev.seq}); }catch(e){}
+          }
+        }
+      }
+      if((d.eventos||[]).length) recarregar().catch(()=>{});
+      else await new Promise(r=>setTimeout(r,1000)); // nunca girar em loop apertado
+    }catch(e){
+      await new Promise(r=>setTimeout(r,3000)); // rede/servidor: tenta de novo
+    }
+  }
+}
+aguardarEventosTempoReal();
+
 setInterval(()=>{
   if(!token || !estado) return;
   if(document.hidden) return; // aba oculta não gasta rede/servidor

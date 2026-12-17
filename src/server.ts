@@ -52,6 +52,7 @@ import {
   registrarErroManualIfood,
 } from "./ifood/diagnostico.js";
 import type { Banco, Usuario } from "./tipos.js";
+import { aguardarEventos, publicarEvento } from "./eventos.js";
 import { agora, mascararCpf, novoId } from "./util.js";
 import {
   ErroValidacao,
@@ -1259,7 +1260,7 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
         usuario.perfil === "motoboy" && !lojaId &&
         !rota.startsWith("/api/motoboy/") &&
         !["/api/meu", "/api/logout", "/api/logout/todos", "/api/minha-senha",
-          "/api/chat", "/api/chat/marcar-lido"].includes(rota) &&
+          "/api/chat", "/api/chat/marcar-lido", "/api/eventos/aguardar"].includes(rota) &&
         !/^\/api\/financeiro\/[^/]+\/resolver$/.test(rota)
       ) {
         return responder(res, 409, {
@@ -1307,6 +1308,29 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
         });
       };
 
+      // ---- eventos em tempo real (long-poll, v1.13) ----
+      // Responde na hora quando surge chat/despacho/pedido/financeiro
+      // para este usuário; sem evento, segura até `espera` segundos
+      // (máx. 25) e devolve vazio. desde=0 = linha de base (sem passado).
+      if (metodo === "GET" && rota === "/api/eventos/aguardar") {
+        const desde = Number(url.searchParams.get("desde") ?? 0);
+        const esperaSeg = Math.min(25, Math.max(0,
+          Number(url.searchParams.get("espera") ?? 20) || 0));
+        let filtro: (ev: import("./eventos.js").EventoTempoReal) => boolean;
+        if (ehLoja) {
+          filtro = (ev) => ev.lojaId === lojaId && ev.destino === "loja";
+        } else {
+          const vinculos = contaMotoboyId
+            ? await mb.vinculosDaConta(pool, contaMotoboyId).catch(() => [])
+            : [];
+          const meus = new Set(vinculos.map((v) => v.vinculoId));
+          if (usuario.motoboyId) meus.add(usuario.motoboyId);
+          filtro = (ev) => ev.destino === "motoboy" &&
+            !!ev.motoboyId && meus.has(ev.motoboyId);
+        }
+        const resultado = await aguardarEventos(filtro, desde, esperaSeg * 1000);
+        return responder(res, 200, resultado);
+      }
       if (metodo === "POST" && rota === "/api/logout") {
         await db.revogarSessaoPorToken(pool, tokenAtual, "logout");
         limparCookieSessao(res);
@@ -2405,6 +2429,14 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
             despacharDaLoja(pool, lojaId, orderId),
           );
         }
+        publicarEvento({
+          tipo: "despacho", lojaId, destino: "motoboy", motoboyId,
+          titulo: pedidos.length > 1
+            ? `${pedidos.length} pedidos despachados para você`
+            : "Novo despacho para você",
+          texto: pedidos.map((p) => `#${p.codigo}`).join(", "),
+          pedidoCodigo: pedidos[0]?.codigo,
+        });
         return responder(res, 200, {
           pedidos,
           ifoodAviso: !orderIdsIfood.length
@@ -3283,6 +3315,12 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
           b.mensagens.push(msg);
           return msg;
         });
+        publicarEvento({
+          tipo: "chat", lojaId: lojaChat,
+          destino: ehLoja ? "motoboy" : "loja", motoboyId,
+          titulo: ehLoja ? "Mensagem da loja" : `Mensagem de ${usuario.nome}`,
+          texto: texto.slice(0, 120),
+        });
         return responder(res, 201, { mensagem });
       }
 
@@ -3384,6 +3422,11 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
           await db.auditar(tx, lojaId, usuario.id, `financeiro.${tipo}_solicitado`, { motoboyId, valor });
           return s;
         });
+        publicarEvento({
+          tipo: "pagamento_solicitado", lojaId, destino: "motoboy", motoboyId,
+          titulo: tipo === "pagamento" ? "Pagamento registrado pela loja" : "Vale registrado pela loja",
+          texto: "Confirme o recebimento no app para valer no seu saldo.",
+        });
         return responder(res, 201, { solicitacao });
       }
       const rotaFin = rota.match(/^\/api\/financeiro\/([^/]+)\/resolver$/);
@@ -3403,6 +3446,13 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
           const s = dom.resolverFinanceiro(b, rotaFin[1], vinculoFin!, corpo.aceitar === true, usuario.nome);
           await db.auditar(tx, lojaFin, usuario.id, `financeiro.${s.tipo}_${s.status}`, { valor: s.valor });
           return { solicitacao: s, saldo: dom.saldoMotoboy(b, vinculoFin!) };
+        });
+        publicarEvento({
+          tipo: "pagamento_resolvido", lojaId: lojaFin, destino: "loja",
+          motoboyId: vinculoFin ?? undefined,
+          titulo: resultado.solicitacao.status === "confirmada"
+            ? "Motoboy confirmou o recebimento" : "Motoboy recusou a solicitação",
+          texto: `${usuario.nome} respondeu à solicitação de ${resultado.solicitacao.tipo}.`,
         });
         return responder(res, 200, resultado);
       }

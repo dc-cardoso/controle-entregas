@@ -5,6 +5,9 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>RotaCerta — Administração da plataforma</title>
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<script>/* tema sem flash: aplica antes do CSS pintar (v1.13) */
+try{var __t=localStorage.getItem('rotacerta-tema')||'automatico';
+document.documentElement.dataset.tema=__t;}catch(e){}</script>
 <style>
   /* ===== RotaCerta · design system "asfalto e sinalização" ===== */
   :root{
@@ -281,6 +284,35 @@
     #chatPainel{bottom:calc(162px + env(safe-area-inset-bottom,0px))}
     #toast{bottom:calc(96px + env(safe-area-inset-bottom,0px))}
   }
+
+  /* ===== v1.13: tema claro/escuro/automático + polimento ===== */
+  html[data-tema="escuro"]{--papel:#0b1512;--cartao:#13211d;--linha:#24382f;--texto:#e8f0ec;--suave:#93a89e;
+    --rota-claro:#12352a;--sinal-fundo:#3a2d08;--sinal-texto:#ffd97a;--alerta-fundo:#3a1712;
+    --maquininha-fundo:#16294f;--bebida-fundo:#3a1226;
+    --sombra:0 1px 2px rgba(0,0,0,.4),0 10px 26px -14px rgba(0,0,0,.65);color-scheme:dark}
+  html[data-tema="claro"]{--papel:#eef2ef;--cartao:#ffffff;--linha:#d8e0da;--texto:#14211d;--suave:#5c6f68;
+    --rota-claro:#e2f2ec;--sinal-fundo:#fdf0d3;--sinal-texto:#6b4a00;--alerta-fundo:#fdecea;
+    --maquininha-fundo:#e4ebfc;--bebida-fundo:#fbe7f1;
+    --sombra:0 1px 2px rgba(14,27,24,.06),0 10px 26px -14px rgba(14,27,24,.22);color-scheme:light}
+  html[data-tema="automatico"]{color-scheme:light dark}
+  .tema-opcoes{display:flex;gap:6px;background:var(--papel);border:1px solid var(--linha);
+    border-radius:14px;padding:5px;max-width:430px}
+  .tema-opcoes button{flex:1;border:0;background:transparent;color:var(--suave);font-weight:750;
+    padding:10px 6px;border-radius:10px;font-size:14px;transition:background .18s,color .18s}
+  .tema-opcoes button[aria-pressed="true"]{background:var(--rota);color:#fff;
+    box-shadow:0 6px 16px -8px rgba(11,122,92,.8)}
+  button{transition:transform .12s ease,filter .15s ease,background .15s ease}
+  button:active{transform:scale(.975)}
+  .btn:hover,.primario:hover{filter:brightness(1.07)}
+  section.bloco{transition:box-shadow .2s ease}
+  input,select,textarea{transition:border-color .15s ease,box-shadow .15s ease}
+  input:focus,select:focus,textarea:focus{border-color:var(--rota)!important;
+    box-shadow:0 0 0 3px var(--rota-claro);outline:none}
+  .pagamento-destaque{border:1.5px solid var(--rota);background:var(--rota-claro);
+    border-radius:16px;padding:14px;margin:12px 0}
+  .pagamento-destaque h3{margin:0 0 4px}
+  .btn-pagar-motoboy{background:var(--rota);color:#fff;border:0;font-weight:800;
+    border-radius:11px;padding:10px 16px;font-size:14.5px}
 </style>
 </head>
 <body>

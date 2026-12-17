@@ -24,6 +24,7 @@
 //  - erro/429: backoff exponencial (com Retry-After quando o iFood manda),
 //    sem martelar a API e sem travar a subida do servidor.
 import * as db from "../db.js";
+import { publicarEvento } from "../eventos.js";
 import * as dom from "../dominio.js";
 import type { Banco, ItemPedidoIfood, Pedido } from "../tipos.js";
 import { dinheiro, sugereBebida } from "../util.js";
@@ -556,6 +557,12 @@ export async function processarEventoIfood(
           orderId: evento.orderId,
           pedidoCodigo: pedido.codigo,
           status: pedido.status,
+        });
+        publicarEvento({
+          tipo: "pedido_novo", lojaId: loja!.id, destino: "loja",
+          titulo: "Pedido novo no iFood",
+          texto: `Pedido #${pedido.codigo} chegou para a loja.`,
+          pedidoCodigo: pedido.codigo,
         });
         return {
           resultado: "criado" as const,

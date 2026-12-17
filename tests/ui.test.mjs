@@ -600,6 +600,33 @@ for (const [rotulo, caminho] of [
 }
 
 // Visão do motoboy: abas + campo digitado preservado + safe-area
+// v1.13: botão de pagamento visível no topo do Faturamento + tema + eventos
+for (const [rotulo, caminho] of [
+  ["web painel", join(raiz, "web", "painel.html")],
+  ["apk painel", join(apkWww, "painel.html")],
+]) {
+  const html = readFileSync(caminho, "utf8");
+  ok(html.includes("Registrar pagamento ao motoboy")
+     && html.includes('id="blocoPagamentoMotoboy"')
+     && html.indexOf('id="blocoPagamentoMotoboy"') < html.indexOf('id="faturamento"')
+     && html.includes("prepararPagamento("),
+     rotulo + ": pagamento ao motoboy em destaque no topo do Faturamento, com botão por card");
+  ok(html.includes("data-tema-opcao=\"claro\"") && html.includes("data-tema-opcao=\"escuro\"")
+     && html.includes("data-tema-opcao=\"automatico\"") && html.includes("rotacerta-tema"),
+     rotulo + ": tema claro/escuro/automático nas Configurações, persistido");
+  ok(html.includes("/api/eventos/aguardar") && html.includes("aguardarEventosTempoReal"),
+     rotulo + ": eventos em tempo real (long-poll) ligados");
+}
+for (const [rotulo, caminho] of [
+  ["web motoboy", join(raiz, "web", "motoboy.html")],
+  ["apk motoboy", join(apkWww, "motoboy.html")],
+]) {
+  const html = readFileSync(caminho, "utf8");
+  ok(html.includes("data-tema-opcao=\"escuro\"") && html.includes("definirTema(")
+     && html.includes("/api/eventos/aguardar"),
+     rotulo + ": tema nas Configurações + eventos em tempo real");
+}
+
 console.log("Motoboy (web + apk):");
 for (const caminho of [join(raiz, "web", "motoboy.html"), join(apkWww, "motoboy.html")]) {
   const html = readFileSync(caminho, "utf8");
