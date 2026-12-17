@@ -244,6 +244,12 @@ export interface VinculoResumo {
   totalADevolver: number;
   rotas: number;
   pendenciaFinanceira: boolean;
+  // Já trabalhou nesta loja (tem lançamento/acerto): saldo e histórico
+  // aparecem em QUALQUER status do vínculo (pendente/recusado inclusive).
+  temHistorico: boolean;
+  // IDs de todas as linhas do vínculo nesta loja (duplicadas antigas são
+  // consolidadas na leitura, sem apagar nada).
+  historicoIds: string[];
 }
 
 const arredonda = (v: number) => Math.round(v * 100) / 100;
@@ -301,6 +307,7 @@ export async function vinculosDaConta(
     return mapa;
   };
   const brutoPor = somaPor(lanc.rows);
+  const lancPor = contaPor(lanc.rows);
   const devolverPor = somaPor(saldos.rows);
   const rotasPor = contaPor(lanc.rows, (x) => x.tipo === "taxa_entrega");
   const solicPor = contaPor(solic.rows);
@@ -309,7 +316,7 @@ export async function vinculosDaConta(
       ? JSON.parse(x.pagamento_rota_cancelada) : x.pagamento_rota_cancelada;
     return prc?.status === "pendente";
   });
-  return rows.map((r) => {
+  const porLinha = rows.map((r) => {
     const saldoBruto = arredonda(brutoPor.get(r.vinculo_id) ?? 0);
     const totalADevolver = arredonda(devolverPor.get(r.vinculo_id) ?? 0);
     const saldo = arredonda(saldoBruto - totalADevolver);
@@ -338,6 +345,43 @@ export async function vinculosDaConta(
       pendenciaFinanceira:
         saldo !== 0 || totalADevolver > 0 ||
         (solicPor.get(r.vinculo_id) ?? 0) > 0 || (decisoesPor.get(r.vinculo_id) ?? 0) > 0,
+      temHistorico:
+        (lancPor.get(r.vinculo_id) ?? 0) > 0 || totalADevolver > 0 ||
+        (solicPor.get(r.vinculo_id) ?? 0) > 0 || (decisoesPor.get(r.vinculo_id) ?? 0) > 0,
+      historicoIds: [r.vinculo_id],
+    };
+  });
+  // Consolida linhas duplicadas da mesma loja (legado/bug): uma loja só na
+  // lista, saldos somados, extrato de todas as linhas — nada é apagado.
+  const prioridade: Record<string, number> = {
+    ativo: 0, suspenso: 1, pendente: 2, desligado: 3, recusado: 4,
+  };
+  const porLoja = new Map<string, typeof porLinha>();
+  for (const v of porLinha) {
+    const grupo = porLoja.get(v.lojaId) ?? [];
+    grupo.push(v);
+    porLoja.set(v.lojaId, grupo);
+  }
+  return [...porLoja.values()].map((grupo) => {
+    if (grupo.length === 1) return grupo[0];
+    const ordenado = [...grupo].sort(
+      (a, b) => (prioridade[a.statusVinculo] ?? 9) - (prioridade[b.statusVinculo] ?? 9),
+    );
+    const rep = ordenado[0];
+    const saldoBruto = arredonda(grupo.reduce((a, v) => a + v.saldoBruto, 0));
+    const totalADevolver = arredonda(grupo.reduce((a, v) => a + v.totalADevolver, 0));
+    return {
+      ...rep,
+      saldoBruto, totalADevolver,
+      saldo: arredonda(saldoBruto - totalADevolver),
+      rotas: grupo.reduce((a, v) => a + v.rotas, 0),
+      pendenciaFinanceira: grupo.some((v) => v.pendenciaFinanceira),
+      temHistorico: grupo.some((v) => v.temHistorico),
+      historicoIds: grupo.flatMap((v) => v.historicoIds),
+      desligadoEm: rep.desligadoEm ?? grupo.find((v) => v.desligadoEm)?.desligadoEm,
+      desligadoPor: rep.desligadoPor ?? grupo.find((v) => v.desligadoPor)?.desligadoPor,
+      convidadoEm: grupo.find((v) => v.statusVinculo === "pendente")?.convidadoEm ?? rep.convidadoEm,
+      conviteExpiraEm: grupo.find((v) => v.statusVinculo === "pendente")?.conviteExpiraEm ?? rep.conviteExpiraEm,
     };
   });
 }
@@ -350,34 +394,38 @@ export async function extratoVinculo(
   pool: db.Consultavel, contaId: string, vinculoId: string,
 ) {
   const vinculos = await vinculosDaConta(pool, contaId);
-  const vinculo = vinculos.find((v) => v.vinculoId === vinculoId);
+  const vinculo = vinculos.find(
+    (v) => v.vinculoId === vinculoId || v.historicoIds.includes(vinculoId),
+  );
   if (!vinculo) return null;
+  const ids = vinculo.historicoIds.length ? vinculo.historicoIds : [vinculoId];
+  const marcadores = ids.map((_, i) => `$${i + 2}`).join(",");
   const [lanc, saldos, solic, mensagens] = await Promise.all([
     pool.query(
       `SELECT id, tipo, valor, descricao, pedido_codigo, criado_em, autor,
               turno_id, turno_data
-         FROM lancamentos WHERE loja_id = $1 AND motoboy_id = $2
+         FROM lancamentos WHERE loja_id = $1 AND motoboy_id IN (${marcadores})
         ORDER BY criado_em`,
-      [vinculo.lojaId, vinculoId],
+      [vinculo.lojaId, ...ids],
     ),
     pool.query(
       `SELECT id, pedido_codigo, valor, forma, status, criado_em,
               confirmado_por, confirmado_em
-         FROM saldos_a_devolver WHERE loja_id = $1 AND motoboy_id = $2
+         FROM saldos_a_devolver WHERE loja_id = $1 AND motoboy_id IN (${marcadores})
         ORDER BY criado_em`,
-      [vinculo.lojaId, vinculoId],
+      [vinculo.lojaId, ...ids],
     ),
     pool.query(
       `SELECT id, tipo, valor, status, criado_em, resolvido_em
-         FROM solicitacoes WHERE loja_id = $1 AND motoboy_id = $2
+         FROM solicitacoes WHERE loja_id = $1 AND motoboy_id IN (${marcadores})
         ORDER BY criado_em`,
-      [vinculo.lojaId, vinculoId],
+      [vinculo.lojaId, ...ids],
     ),
     pool.query(
       `SELECT id, de, autor_nome, texto, criado_em, lida_loja_em, lida_motoboy_em
-         FROM mensagens WHERE loja_id = $1 AND motoboy_id = $2
+         FROM mensagens WHERE loja_id = $1 AND motoboy_id IN (${marcadores})
         ORDER BY criado_em`,
-      [vinculo.lojaId, vinculoId],
+      [vinculo.lojaId, ...ids],
     ),
   ]);
   return {
@@ -415,14 +463,16 @@ export async function extratoVinculo(
 // dos dois lados até zerar.
 export async function pendenciasDaConta(pool: db.Consultavel, contaId: string) {
   const vinculos = await vinculosDaConta(pool, contaId);
-  const relevantes = vinculos.filter((v) =>
-    ["ativo", "suspenso", "desligado"].includes(v.statusVinculo));
+  // Qualquer status: convite pendente/recusado de quem já trabalhou não
+  // esconde saldo a devolver nem solicitação aguardando confirmação.
+  const relevantes = vinculos;
   if (!relevantes.length) {
     return { saldosADevolver: [], solicitacoes: [], totalADevolver: 0 };
   }
-  const ids = relevantes.map((v) => v.vinculoId);
+  const ids = relevantes.flatMap((v) => v.historicoIds.length ? v.historicoIds : [v.vinculoId]);
   const marcadores = ids.map((_, i) => `$${i + 1}`).join(",");
-  const porVinculo = new Map(relevantes.map((v) => [v.vinculoId, v]));
+  const porVinculo = new Map(relevantes.flatMap((v) =>
+    (v.historicoIds.length ? v.historicoIds : [v.vinculoId]).map((id) => [id, v] as const)));
   const [saldos, solic] = await Promise.all([
     pool.query(
       `SELECT id, loja_id, motoboy_id, pedido_codigo, valor, forma, status,

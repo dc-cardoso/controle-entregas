@@ -2456,12 +2456,19 @@ export async function expurgarDadosAntigos(
     );
     await pool.query("DELETE FROM login_falhas WHERE atualizado_em < $1", [corteMensagens]);
     // Convites recusados/expirados: apaga a linha do vínculo após 90 dias
-    // (nunca teve operação; vínculo que já trabalhou nunca é apagado).
+    // SOMENTE se nunca teve operação — vínculo com lançamento, pedido,
+    // saldo a devolver, solicitação ou mensagem NUNCA é apagado
+    // (saldo/histórico não somem; bug 17/12/2026).
     const corteConvites = new Date(Date.now() - 90 * 24 * 3600_000).toISOString();
     await pool.query(
       `DELETE FROM motoboys
-        WHERE (status_vinculo = 'recusado' AND respondido_em < $1)
-           OR (status_vinculo = 'pendente' AND convite_expira_em < $1)`,
+        WHERE ((status_vinculo = 'recusado' AND respondido_em < $1)
+           OR (status_vinculo = 'pendente' AND convite_expira_em < $1))
+          AND id NOT IN (SELECT motoboy_id FROM lancamentos)
+          AND id NOT IN (SELECT motoboy_id FROM pedidos)
+          AND id NOT IN (SELECT motoboy_id FROM saldos_a_devolver)
+          AND id NOT IN (SELECT motoboy_id FROM solicitacoes)
+          AND id NOT IN (SELECT motoboy_id FROM mensagens)`,
       [corteConvites],
     );
   }

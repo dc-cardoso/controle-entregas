@@ -1606,15 +1606,21 @@ function render(){
   if(motoboyDespachoSel && ativos.some(m=>m.id===motoboyDespachoSel))
     $('motoboyDespacho').value = motoboyDespachoSel;
   else motoboyDespachoSel = $('motoboyDespacho').value;
+  // Saldo/histórico não somem por status: convite pendente/recusado de
+  // quem já trabalhou continua no faturamento/acerto (bug 17/12/2026).
+  const comHistoricoLoja = m => ['ativo','suspenso','desligado'].includes(m.statusVinculo)
+    || (estado.lancamentos||[]).some(l=>l.motoboyId===m.id)
+    || (estado.saldosADevolver||[]).some(x=>x.motoboyId===m.id)
+    || (estado.resumo?.saldoPorMotoboy?.[m.id] ?? 0) !== 0;
   if($('finMotoboy')){
     const selFin = $('finMotoboy').value;
-    $('finMotoboy').innerHTML = estado.motoboys.filter(m=>['ativo','suspenso','desligado'].includes(m.statusVinculo)).map(m=>`<option value="${m.id}">${esc(m.nome)}${m.statusVinculo==='desligado'?' (desligado)':''}</option>`).join('');
+    $('finMotoboy').innerHTML = estado.motoboys.filter(comHistoricoLoja).map(m=>`<option value="${m.id}">${esc(m.nome)}${m.statusVinculo==='desligado'?' (desligado)':m.statusVinculo==='pendente'?' (convite pendente)':''}</option>`).join('');
     const selExtrato = $('extratoMotoboy');
     if(selExtrato){
       const atual = selExtrato.value;
       selExtrato.innerHTML = '<option value="">Todos os motoboys</option>' +
-        estado.motoboys.filter(m=>['ativo','suspenso','desligado'].includes(m.statusVinculo))
-          .map(m=>`<option value="${m.id}">${esc(m.nome)}${m.statusVinculo==='desligado'?' (desligado)':''}</option>`).join('');
+        estado.motoboys.filter(comHistoricoLoja)
+          .map(m=>`<option value="${m.id}">${esc(m.nome)}${m.statusVinculo==='desligado'?' (desligado)':m.statusVinculo==='pendente'?' (convite pendente)':''}</option>`).join('');
       selExtrato.value = atual;
       const hoje = new Date().toLocaleDateString('en-CA');
       if(!$('extratoFim').value) $('extratoFim').value = hoje;
@@ -1712,14 +1718,14 @@ function render(){
           : `<button class="perigo mini" onclick="alternarUsuarioAtivo('${u.id}',false)">Desativar acesso</button>`)}
       </div></div>`).join('')}` : '';
 
-  $('faturamento').innerHTML = estado.motoboys.filter(m=>['ativo','suspenso','desligado'].includes(m.statusVinculo)).map(m=>{
+  $('faturamento').innerHTML = estado.motoboys.filter(comHistoricoLoja).map(m=>{
     const ls = (estado.lancamentos||[]).filter(l=>l.motoboyId===m.id);
     const saldo = estado.resumo?.saldoPorMotoboy?.[m.id] ?? ls.reduce((s,l)=>s+l.valor,0);
     const rotas = estado.resumo?.rotasPorMotoboy?.[m.id] ?? ls.filter(l=>l.tipo==='taxa_entrega').length;
     const caixa = estado.resumo?.caixaPorMotoboy?.[m.id] ?? estado.pedidos.filter(p=>p.motoboyId===m.id&&p.valorRecebido).reduce((s,p)=>s+p.valorRecebido,0);
     return `<div class="fin">
       <div class="cab"><span class="nome">${esc(m.nome)}</span>
-        ${m.statusVinculo==='desligado'?'<span class="selo desligado">Desligado — acerto aberto</span>':''}
+        ${m.statusVinculo==='desligado'?'<span class="selo desligado">Desligado — acerto aberto</span>':m.statusVinculo==='pendente'?'<span class="selo convite">Convite pendente — acerto aberto</span>':m.statusVinculo==='recusado'?'<span class="selo desligado">Convite recusado — acerto aberto</span>':''}
         <span class="saldo ${saldo<0?'neg':''}">${brl(saldo)}</span></div>
       <div class="meta">${rotas} entregas · caixa a devolver ${brl(caixa)}</div>
       <div style="margin:8px 0 2px"><button class="btn-pagar-motoboy" onclick="prepararPagamento('${m.id}',${saldo})">Pagar ${esc(m.nome.split(' ')[0])}${saldo>0?' · '+brl(saldo):''}</button></div>
@@ -2589,7 +2595,9 @@ function renderChatFlutuante(){
     $('chatVoltar').style.display = 'none';
     contatos.style.display = 'block';
     conversa.classList.remove('aberta');
-    const ativos = estado.motoboys.filter(m=>['ativo','suspenso','desligado'].includes(m.statusVinculo));
+    const ativos = estado.motoboys.filter(m=>['ativo','suspenso','desligado'].includes(m.statusVinculo)
+      || (estado.saldosADevolver||[]).some(x=>x.motoboyId===m.id && x.status==='pendente')
+      || (estado.resumo?.saldoPorMotoboy?.[m.id] ?? 0) !== 0);
     contatos.innerHTML = ativos.map(m=>{
       const naoLidas = estado.chatNaoLidasPorMotoboy?.[m.id] || 0;
       return `<button class="contato-chat" onclick="selecionarContatoChat('${m.id}')">

@@ -1204,6 +1204,8 @@ function renderLojas(){
   const rotuloSaldo = v => (v.saldoLiquido ?? v.saldo) > 0 ? 'a receber da loja'
     : (v.saldoLiquido ?? v.saldo) < 0 ? 'você deve à loja' : 'zerado';
   const selo = v => v.lojaAtiva || v.ehLojaAtiva ? '<span class="selo ativa">Trabalhando aqui</span>'
+    : v.statusVinculo==='pendente' ? '<span class="selo convite">Convite pendente</span>'
+    : v.statusVinculo==='recusado' ? '<span class="selo desligado">Convite recusado</span>'
     : v.statusVinculo==='desligado' ? '<span class="selo desligado">Desligado</span>'
     : v.statusVinculo==='suspenso' ? '<span class="selo desligado">Suspenso</span>'
     : '<span class="selo vinculado">Vinculado</span>';
@@ -1277,7 +1279,7 @@ function renderLojas(){
 }
 async function responderConvite(id, resposta){
   try{
-    const d = await api('/api/motoboy/convites/'+id+'/responder','POST',{resposta});
+    const d = await api('/api/motoboy/convites/'+id+'/responder','POST',{resposta, aceitar:resposta==='aceitar', bloquear:resposta==='bloquear'});
     toast(d.aviso || 'Feito.'); recarregar();
   }catch(e){ toast(e.message,true); }
 }

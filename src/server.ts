@@ -271,6 +271,17 @@ function tokenDaRequisicao(
 
 // Visões seguras: nunca expor senhaHash, localizador, código do cliente nem
 // CPF completo; código de devolução só para a loja.
+// Saldo/histórico NUNCA somem por status do vínculo: quem já trabalhou
+// na loja continua vendo extrato/acerto mesmo com convite pendente ou
+// recusado (bug 17/12/2026).
+const comHistorico = (v: { statusVinculo: string; temHistorico?: boolean; pendenciaFinanceira?: boolean }) =>
+  ["ativo", "suspenso", "desligado"].includes(v.statusVinculo) ||
+  v.temHistorico === true || v.pendenciaFinanceira === true;
+const lojaTrabalhada = (v: { statusVinculo: string; temHistorico?: boolean; pendenciaFinanceira?: boolean }) =>
+  v.statusVinculo === "desligado" ||
+  (["pendente", "recusado"].includes(v.statusVinculo) &&
+    (v.temHistorico === true || v.pendenciaFinanceira === true));
+
 const motoboyPublico = (m: Banco["motoboys"][number]) => ({ ...m, cpf: mascararCpf(m.cpf) });
 const pedidoParaLoja = (p: Banco["pedidos"][number]) => {
   const {
@@ -2125,7 +2136,7 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
           if (acao === "cancelar-convite") {
             if (m.statusVinculo !== "pendente")
               throw new dom.ErroDominio("Não há convite pendente para este motoboy");
-            m.statusVinculo = "recusado";
+            m.statusVinculo = m.desligadoEm ? "desligado" : "recusado";
             m.respondidoEm = agora();
             m.ativoHoje = false;
             m.status = "offline";
@@ -2237,28 +2248,38 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
         }
         const resultado = await db.emTransacao(pool, async (tx) => {
           await tx.query("SELECT id FROM lojas WHERE id = $1 FOR UPDATE", [lojaId]);
-          const existente = (
+          const linhas = (
             await tx.query(
               "SELECT * FROM motoboys WHERE loja_id = $1 AND conta_id = $2",
               [lojaId, conta.id],
             )
-          ).rows[0];
-          if (existente?.bloqueado_pelo_motoboy) {
+          ).rows;
+          if (linhas.length > 1) {
+            const comLanc = new Set((
+              await tx.query(
+                `SELECT DISTINCT motoboy_id FROM lancamentos
+                  WHERE motoboy_id IN (${linhas.map((_, i) => `$${i + 1}`).join(",")})`,
+                linhas.map((l) => l.id),
+              )
+            ).rows.map((r) => r.motoboy_id));
+            for (const l of linhas) l.tem_historico = comLanc.has(l.id);
+          }
+          // Reaproveita a linha com histórico (saldo/extrato ficam nela);
+          // duplicadas antigas são consolidadas na leitura, nunca apagadas.
+          const existente = [...linhas].sort((a, b) =>
+            Number(b.tem_historico === true) - Number(a.tem_historico === true))[0];
+          if (linhas.some((l) => l.bloqueado_pelo_motoboy)) {
             throw new dom.ErroDominio("Este motoboy não aceita convites desta loja.");
           }
-          if (existente && ["ativo", "suspenso"].includes(existente.status_vinculo)) {
+          if (linhas.some((l) => ["ativo", "suspenso"].includes(l.status_vinculo))) {
             throw new dom.ErroDominio("Este motoboy já está vinculado a esta loja.");
           }
-          if (existente?.status_vinculo === "pendente" &&
-              existente.convite_expira_em > agora()) {
+          if (linhas.some((l) => l.status_vinculo === "pendente" &&
+              l.convite_expira_em > agora())) {
             throw new dom.ErroDominio("Já há um convite pendente para este motoboy.");
           }
-          if (existente?.status_vinculo === "recusado" && existente.respondido_em &&
-              Date.parse(existente.respondido_em) > Date.now() - 30 * 24 * 3600_000) {
-            throw new dom.ErroDominio(
-              "Ele recusou um convite recente desta loja. Aguarde 30 dias para convidar de novo.",
-            );
-          }
+          // Sem quarentena: recusou ou foi desligado, a loja pode
+          // convidar de novo a qualquer momento (decisão 17/12/2026).
           const pendentesLoja = Number((
             await tx.query(
               `SELECT COUNT(*) AS total FROM motoboys
@@ -2288,8 +2309,7 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
                  ativo_hoje = false, status = 'offline', diaria = $2,
                  diaria_alterada_em = $3, diaria_alterada_por = $4,
                  convidado_por = $4, convidado_em = $3, convite_expira_em = $5,
-                 respondido_em = NULL, desligado_em = NULL, desligado_por = NULL,
-                 desligamento_motivo = NULL
+                 respondido_em = NULL
                WHERE id = $1`,
               [vinculoId, diaria, agora(), usuario.nome, expira],
             );
@@ -2856,7 +2876,7 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
                 (!v.conviteExpiraEm || v.conviteExpiraEm > agoraIso),
             ),
             lojasTrabalhadas: vinculos
-              .filter((v) => v.statusVinculo === "desligado")
+              .filter(lojaTrabalhada)
               .map((v) => ({ ...v, saldoFinal: mb.classificarSaldoFinal(v.saldo) })),
           };
         };
@@ -2952,8 +2972,15 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
         }
         const rotaConvite = rota.match(/^\/api\/motoboy\/convites\/([^/]+)\/responder$/);
         if (metodo === "POST" && rotaConvite) {
-          const aceitar = corpo.aceitar === true;
-          const bloquear = corpo.bloquear === true;
+          // O app envia {resposta:"aceitar"|"recusar"|"bloquear"}; o
+          // formato antigo {aceitar:boolean} continua aceito. (Bug
+          // 17/12: servidor só lia `aceitar` e todo aceite virava recusa.)
+          const resposta = typeof corpo.resposta === "string" ? corpo.resposta : undefined;
+          if (resposta !== undefined && !["aceitar", "recusar", "bloquear"].includes(resposta)) {
+            return responder(res, 400, { erro: "Resposta ao convite inválida" });
+          }
+          const aceitar = corpo.aceitar === true || resposta === "aceitar";
+          const bloquear = corpo.bloquear === true || resposta === "bloquear";
           const conta = await contaAtual();
           if (aceitar && conta.identificacao_pendente) {
             return responder(res, 400, {
@@ -2974,18 +3001,22 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
                 (vinculo.convite_expira_em && vinculo.convite_expira_em <= agora())) {
               throw new dom.ErroDominio("Convite não encontrado ou expirado");
             }
+            // Recusar convite de loja onde já trabalhou volta o vínculo
+            // para "desligado" (histórico/saldo intactos), não apaga nada.
+            const statusFinal = aceitar ? "ativo"
+              : vinculo.desligado_em ? "desligado" : "recusado";
             await tx.query(
               `UPDATE motoboys SET status_vinculo = $2, respondido_em = $3,
                  bloqueado_pelo_motoboy = $4, desativado = $5,
                  ativo_hoje = false, status = 'offline',
                  ultima_atividade_em = CASE WHEN $2 = 'ativo' THEN $3
                                             ELSE ultima_atividade_em END,
-                 aviso_15_dias_em = NULL
+                 aviso_15_dias_em = NULL,
+                 desligado_em = CASE WHEN $2 = 'ativo' THEN NULL ELSE desligado_em END,
+                 desligado_por = CASE WHEN $2 = 'ativo' THEN NULL ELSE desligado_por END,
+                 desligamento_motivo = CASE WHEN $2 = 'ativo' THEN NULL ELSE desligamento_motivo END
                WHERE id = $1`,
-              [
-                vinculo.id, aceitar ? "ativo" : "recusado", agora(),
-                bloquear, !aceitar,
-              ],
+              [vinculo.id, statusFinal, agora(), bloquear, !aceitar],
             );
             await db.auditar(tx, vinculo.loja_id, contaMotoboyId,
               aceitar ? "vinculo.convite_aceito" : "vinculo.convite_recusado",
@@ -3130,12 +3161,8 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
             desligadoEm: v.desligadoEm,
           });
           return responder(res, 200, {
-            lojas: vinculos
-              .filter((v) => ["ativo", "suspenso", "desligado"].includes(v.statusVinculo))
-              .map(resumoLoja),
-            lojasTrabalhadas: vinculos
-              .filter((v) => v.statusVinculo === "desligado")
-              .map(resumoLoja),
+            lojas: vinculos.filter(comHistorico).map(resumoLoja),
+            lojasTrabalhadas: vinculos.filter(lojaTrabalhada).map(resumoLoja),
           });
         }
         const rotaExtrato = rota.match(/^\/api\/motoboy\/faturamento\/([^/]+)$/);
@@ -3156,7 +3183,7 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
           const vinculos = await mb.vinculosDaConta(pool, contaMotoboyId);
           const pendencias = await mb.pendenciasDaConta(pool, contaMotoboyId);
           const saldoTodas = Math.round(vinculos
-            .filter((v) => ["ativo", "suspenso", "desligado"].includes(v.statusVinculo))
+            .filter(comHistorico)
             .reduce((a, v) => a + v.saldo, 0) * 100) / 100;
           return responder(res, 200, {
             semLojaAtiva: true,
@@ -3167,7 +3194,7 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
             vinculos: vinculos.filter((v) => ["ativo", "suspenso"].includes(v.statusVinculo)),
             convites: vinculos.filter((v) => v.statusVinculo === "pendente"),
             lojasTrabalhadas: vinculos
-              .filter((v) => v.statusVinculo === "desligado")
+              .filter(lojaTrabalhada)
               .map((v) => ({ ...v, saldoFinal: mb.classificarSaldoFinal(v.saldo) })),
             pedidos: [], lancamentos: [],
             // Acerto de todas as lojas (inclusive desligadas) continua aqui.
@@ -3242,7 +3269,7 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
           vinculos: vinculosMeu.filter((v) => ["ativo", "suspenso"].includes(v.statusVinculo)),
           convites: vinculosMeu.filter((v) => v.statusVinculo === "pendente"),
           lojasTrabalhadas: vinculosMeu
-            .filter((v) => v.statusVinculo === "desligado")
+            .filter(lojaTrabalhada)
             .map((v) => ({ ...v, saldoFinal: mb.classificarSaldoFinal(v.saldo) })),
         });
       }
@@ -3297,7 +3324,8 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
         const mensagem = await db.comLoja(pool, lojaChat, (b) => {
           const vinculo = b.motoboys.find((m) => m.id === motoboyId);
           if (!vinculo) throw new dom.ErroDominio("Motoboy não encontrado");
-          if (vinculo.statusVinculo === "pendente" || vinculo.statusVinculo === "recusado") {
+          if ((vinculo.statusVinculo === "pendente" || vinculo.statusVinculo === "recusado") &&
+              !pendenciaNoEstado(b, motoboyId)) {
             throw new dom.ErroDominio("Convite ainda não aceito: chat abre após o aceite");
           }
           if (vinculo.statusVinculo !== "ativo" && !pendenciaNoEstado(b, motoboyId)) {
