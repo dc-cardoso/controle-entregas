@@ -1,0 +1,16 @@
+# Gitleaks (camada de scanners v1.16): dist/ é saída de build
+# (gitignored, fora do snapshot publicado) e node_modules/ é código de
+# terceiros instalado — segredo de verdade só pode estar no fonte.
+# O único achado da varredura de 17/12/2026 foi falso positivo em
+# dist/server.js ("token: token2", variável de sessão, sem valor).
+title = "RotaCerta"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Saída de build e dependências instaladas não são fonte"
+paths = [
+  '''(^|/)dist/.*''',
+  '''(^|/)node_modules/.*''',
+]

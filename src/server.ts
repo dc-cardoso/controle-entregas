@@ -131,8 +131,11 @@ function aplicarHeadersSeguranca(req: IncomingMessage, res: ServerResponse): voi
     res.setHeader("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
   }
   // CORS restrito: só origens da lista (APK Capacitor + painel). Sem "*".
+  // Falso positivo do Semgrep (v1.16): a origem refletida já passou pela
+  // lista de permissões acima; não é reflexão livre de qualquer Origin.
   const origem = req.headers.origin;
   if (origem && origensPermitidas().includes(origem)) {
+    // nosemgrep: javascript.express.security.cors-misconfiguration.cors-misconfiguration
     res.setHeader("Access-Control-Allow-Origin", origem);
     res.setHeader("Access-Control-Allow-Credentials", "true");
     res.setHeader("Vary", "Origin");
@@ -462,9 +465,9 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
         // testa o banco, para diagnóstico manual.
         if (url.searchParams.get("detalhe") === "1") {
           await pool.query("SELECT 1");
-          return responder(res, 200, { ok: true, banco: true, ifoodLigado: ifoodLigado(), em: agora() });
+          return responder(res, 200, { ok: true, versao: "1.16", banco: true, ifoodLigado: ifoodLigado(), em: agora() });
         }
-        return responder(res, 200, { ok: true, ifoodLigado: ifoodLigado(), em: agora() });
+        return responder(res, 200, { ok: true, versao: "1.16", ifoodLigado: ifoodLigado(), em: agora() });
       }
 
       // ---- webhook iFood (assinatura HMAC; sem segredo = desligado) ----

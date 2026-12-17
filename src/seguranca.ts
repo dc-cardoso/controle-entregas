@@ -165,10 +165,19 @@ export function _resetChaveDados(): void {
   chaveCache = null;
 }
 
+// Tag GCM sempre com 16 bytes (128 bits), explícita dos dois lados
+// (Semgrep gcm-no-tag-length, v1.16): sem fixar, o decifrar aceita tag
+// truncada gravada no banco, o que enfraquece a autenticação. Registros
+// antigos já têm tag de 16 bytes (padrão do Node ao cifrar), então a
+// mudança é compatível com o que está gravado.
+const TAMANHO_TAG_GCM = 16;
+
 export function cifrar(texto: string): string {
   if (!texto) return "";
   const iv = randomBytes(12);
-  const cipher = createCipheriv("aes-256-gcm", chaveDados(), iv);
+  const cipher = createCipheriv("aes-256-gcm", chaveDados(), iv, {
+    authTagLength: TAMANHO_TAG_GCM,
+  });
   const dados = Buffer.concat([cipher.update(texto, "utf8"), cipher.final()]);
   const tag = cipher.getAuthTag();
   return ["v1", iv.toString("base64"), tag.toString("base64"), dados.toString("base64")].join(".");
@@ -196,9 +205,16 @@ export function decifrar(guardado: string | null | undefined): string {
     logarFalhaDecifrar("formato inválido");
     return "";
   }
+  const tag = Buffer.from(tagB64, "base64");
+  if (tag.length !== TAMANHO_TAG_GCM) {
+    logarFalhaDecifrar("tag GCM com tamanho inválido");
+    return "";
+  }
   try {
-    const decipher = createDecipheriv("aes-256-gcm", chaveDados(), Buffer.from(ivB64, "base64"));
-    decipher.setAuthTag(Buffer.from(tagB64, "base64"));
+    const decipher = createDecipheriv("aes-256-gcm", chaveDados(), Buffer.from(ivB64, "base64"), {
+      authTagLength: TAMANHO_TAG_GCM,
+    });
+    decipher.setAuthTag(tag);
     return Buffer.concat([
       decipher.update(Buffer.from(dadosB64, "base64")),
       decipher.final(),
