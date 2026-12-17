@@ -152,7 +152,7 @@ test("auditoria: senha temporária não pode virar a definitiva igual", async ()
     metodo: "POST", token: admin.dados.token,
     corpo: {
       nome: "Admin Auditoria", login: "extra@auditoria.example",
-      perfil: "administrador", senhaTemporaria: "temporaria123",
+      perfil: "administrador", senhaTemporaria: "temporaria123", senhaConfirmacao: "admin123",
     },
   });
   assert.equal(criado.status, 201, JSON.stringify(criado.dados));

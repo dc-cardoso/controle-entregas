@@ -49,6 +49,11 @@ export function totaisExtrato(linhas: LinhaExtratoGeral[]) {
     f.valorRotas += l.valorRota;
   }
   const arredonda = (v: number) => Math.round(v * 100) / 100;
+  // Totais por forma também a centavos (soma de doubles não vaza resíduo
+  // para o rodapé nem para quem consome totaisExtrato).
+  for (const forma of Object.values(porForma)) {
+    forma.valorRotas = arredonda(forma.valorRotas);
+  }
   return {
     entregas: linhas.length,
     valorRotas: arredonda(valorRotas),

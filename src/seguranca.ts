@@ -126,14 +126,34 @@ export function gerarSenhaTemporaria(): string {
 // devolução) são guardados cifrados com AES-256-GCM. A chave vem da variável
 // DATA_ENCRYPTION_KEY (32 bytes em base64). Sem ela, deriva de SESSION_SECRET;
 // em produção as duas são obrigatórias (o servidor recusa subir sem).
+
+/**
+ * Valida a DATA_ENCRYPTION_KEY para a subida do servidor (produção):
+ * devolve a mensagem do problema, ou null se estiver válida (base64 que
+ * decodifica para exatamente 32 bytes = AES-256). Ausente/vazia também é
+ * problema AQUI — quem chama em produção trata como falta; em dev/teste a
+ * ausência continua permitida (chave derivada de SESSION_SECRET) e esta
+ * função simplesmente não é chamada como exigência.
+ */
+export function erroDataEncryptionKey(
+  valor: string | undefined = process.env.DATA_ENCRYPTION_KEY,
+): string | null {
+  const bruta = (valor ?? "").trim();
+  if (!bruta) return "DATA_ENCRYPTION_KEY (32 bytes base64)";
+  if (!/^[A-Za-z0-9+/=_-]+$/.test(bruta) || Buffer.from(bruta, "base64").length !== 32) {
+    return "DATA_ENCRYPTION_KEY inválida (precisa decodificar para 32 bytes)";
+  }
+  return null;
+}
+
 let chaveCache: Buffer | null = null;
 function chaveDados(): Buffer {
   if (chaveCache) return chaveCache;
   const bruta = process.env.DATA_ENCRYPTION_KEY;
   if (bruta) {
-    const buf = Buffer.from(bruta, "base64");
-    if (buf.length !== 32) throw new Error("DATA_ENCRYPTION_KEY deve ser 32 bytes em base64");
-    chaveCache = buf;
+    const erro = erroDataEncryptionKey(bruta);
+    if (erro) throw new Error(erro);
+    chaveCache = Buffer.from(bruta.trim(), "base64");
   } else {
     const segredo = process.env.SESSION_SECRET ?? "dev-apenas-nao-usar-em-producao";
     chaveCache = createHash("sha256").update(`rotacerta-dados:${segredo}`).digest();
@@ -154,11 +174,29 @@ export function cifrar(texto: string): string {
   return ["v1", iv.toString("base64"), tag.toString("base64"), dados.toString("base64")].join(".");
 }
 
+// Falha ao decifrar NÃO pode ser silêncio total (chave trocada em produção
+// esvaziaria CPF/localizador/códigos sem ninguém perceber), mas também não
+// pode inundar o log a cada carregamento de tela: registra no máximo
+// 1x/min por motivo, só o motivo — nunca o conteúdo cifrado nem o claro.
+const ultimoLogDecifrar = new Map<string, number>();
+function logarFalhaDecifrar(motivo: string): void {
+  const agoraMs = Date.now();
+  if (agoraMs - (ultimoLogDecifrar.get(motivo) ?? 0) < 60_000) return;
+  ultimoLogDecifrar.set(motivo, agoraMs);
+  console.error(
+    `[seguranca] decifrar falhou (${motivo}): campo cifrado tratado como vazio. ` +
+      "Confira se a DATA_ENCRYPTION_KEY é a mesma usada ao gravar.",
+  );
+}
+
 export function decifrar(guardado: string | null | undefined): string {
   if (!guardado) return "";
+  const [versao, ivB64, tagB64, dadosB64] = guardado.split(".");
+  if (versao !== "v1" || !ivB64 || !tagB64 || !dadosB64) {
+    logarFalhaDecifrar("formato inválido");
+    return "";
+  }
   try {
-    const [versao, ivB64, tagB64, dadosB64] = guardado.split(".");
-    if (versao !== "v1" || !ivB64 || !tagB64 || !dadosB64) return "";
     const decipher = createDecipheriv("aes-256-gcm", chaveDados(), Buffer.from(ivB64, "base64"));
     decipher.setAuthTag(Buffer.from(tagB64, "base64"));
     return Buffer.concat([
@@ -167,7 +205,8 @@ export function decifrar(guardado: string | null | undefined): string {
     ]).toString("utf8");
   } catch {
     // Registro corrompido/chave trocada: campo ilegível vira vazio em vez
-    // de derrubar a loja inteira com 500 a cada carregamento.
+    // de derrubar a loja inteira com 500 a cada carregamento — mas loga.
+    logarFalhaDecifrar("autenticação GCM/chave");
     return "";
   }
 }

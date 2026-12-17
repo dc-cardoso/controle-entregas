@@ -157,7 +157,7 @@ test("tabela de valores só muda com loja fechada e versiona", () => {
   assert.equal(nova.versao, 2);
 });
 
-test("localização errada aprovada gera ajuste de valor", () => {
+test("localização errada aprovada antes da entrega não duplica o ajuste (A1)", () => {
   const { b, carlos } = cenario();
   const [p] = dom.despachar(b, [b.pedidos[0].id], carlos.id); // Ceilândia, perto
   const valorAntes = p.valorRota ?? 0;
@@ -165,8 +165,9 @@ test("localização errada aprovada gera ajuste de valor", () => {
   dom.relatarLocalizacaoErrada(b, p.id, carlos.id, -15.842, -48.028);
   dom.aprovarLocalizacaoErrada(b, p.id, true, "loja");
   assert.equal(p.valorRota, 15);
+  // Antes da entrega não lança ajuste: a taxa nasce com o valor novo.
   const ajuste = b.lancamentos.find((l) => l.tipo === "ajuste_localizacao");
-  assert.equal(ajuste?.valor, 15 - valorAntes);
+  assert.equal(ajuste, undefined);
 });
 
 test("diária editável vale para próximos lançamentos, sem retroagir o extrato", () => {

@@ -88,6 +88,8 @@ export function conferirAmbienteProducao(): void {
   if (!process.env.SESSION_SECRET || process.env.SESSION_SECRET.length < 32)
     faltas.push("SESSION_SECRET (mín. 32 caracteres)");
   if (!process.env.DATA_ENCRYPTION_KEY) faltas.push("DATA_ENCRYPTION_KEY (32 bytes base64)");
+  else if (Buffer.from(process.env.DATA_ENCRYPTION_KEY, "base64").length !== 32)
+    faltas.push("DATA_ENCRYPTION_KEY inválida (precisa decodificar para 32 bytes)");
   if (faltas.length) throw new Error(`Ambiente de produção incompleto: ${faltas.join(", ")}`);
 }
 
@@ -630,7 +632,7 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
             perfil: "motoboy", contaMotoboyId: conta.id, ativo: true,
             senhaTemporaria: false,
           },
-          conta: mb.contaCompleta(conta),
+          conta: mb.contaMascarada(conta),
           codigoIdentificador: decifrar(conta.codigo_cifrado),
           aviso:
             "Conta criada. Informe seu código identificador à loja onde você " +
@@ -646,7 +648,8 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
         const senha = typeof corpo.senha === "string" ? corpo.senha : "";
         // Consultas independentes em paralelo (banco remoto: cada ida é um
         // RTT) e scrypt assíncrono (não trava as outras requisições).
-        const telefoneLogin = login.replace(/\D/g, "");
+        const telefoneBruto = login.replace(/\D/g, "");
+        const telefoneLogin = telefoneBruto.startsWith("55") && telefoneBruto.length > 11 ? telefoneBruto.slice(2) : telefoneBruto;
         const [bloqueado, u, contaMotoboy] = await Promise.all([
           db.loginBloqueado(pool, login, ip),
           db.buscarUsuarioPorLogin(pool, login),
@@ -926,6 +929,7 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
         // Provisionamento: criar loja já com administrador inicial e senha
         // temporária (mostrada uma única vez, troca obrigatória no 1º login).
         if (metodo === "POST" && caminho === "/api/plataforma/lojas") {
+          await confirmarSenhaPlataforma();
           const email = await validarEmailAdminLoja(corpo.emailAdmin);
           const merchantId = await validarMerchantId(corpo.ifoodMerchantId);
           const senhaTemporaria = gerarSenhaTemporaria();
@@ -970,6 +974,7 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
           return responder(res, 200, { administradores: loja.administradores });
         }
         if (metodo === "POST" && rotaAdminsPlat) {
+          await confirmarSenhaPlataforma();
           const lojaAlvoId = rotaAdminsPlat[1];
           const { rows: lojaRows } = await pool.query("SELECT id FROM lojas WHERE id = $1", [lojaAlvoId]);
           if (!lojaRows.length) return responder(res, 404, { erro: "Loja não encontrada" });
@@ -1007,6 +1012,7 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
         );
         if (metodo === "POST" && rotaAdminPlat) {
           const [, lojaAlvoId, usuarioAlvoId, acao] = rotaAdminPlat;
+          if (acao !== "reativar") await confirmarSenhaPlataforma();
           const resultado = await db.emTransacao(pool, async (tx) => {
             const { rows } = await tx.query(
               `SELECT id, nome, login, ativo FROM usuarios
@@ -1595,6 +1601,7 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
       }
       if (metodo === "POST" && rota === "/api/ifood/testar-conexao") {
         if (!ehAdmin) return responder(res, 403, { erro: "Só administrador" });
+        if (!limiteIfoodIniciar.permitir(lojaId)) return responder(res, 429, { erro: "Muitos testes de conexão. Tente em alguns minutos." });
         const resultado = await testarConexaoIfood();
         if (!resultado.ok && resultado.diagnostico) {
           await registrarErroManualIfood(pool, {
@@ -1632,6 +1639,7 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
       // Confirma token válido + merchantId entre as lojas autorizadas.
       if (metodo === "POST" && rota === "/api/ifood/verificar-sincronizacao") {
         if (!ehAdmin) return responder(res, 403, { erro: "Só administrador" });
+        if (!limiteAtualizarPedidos.permitir(lojaId)) return responder(res, 429, { erro: "Muitas verificações. Tente em 1 minuto." });
         const conexao = await db.statusConexaoIfoodLoja(pool, lojaId);
         if (!conexao.conectado && !conexao.precisaReconectar)
           return responder(res, 400, {
@@ -1902,6 +1910,10 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
       }
       if (metodo === "POST" && rota === "/api/ifood/desconectar") {
         if (!ehAdmin) return responder(res, 403, { erro: "Só administrador" });
+        if (!limiteConfirmacaoSenha.permitir(`usuario:${usuario.id}`))
+          return responder(res, 429, { erro: "Muitas tentativas de confirmação de senha. Tente em 15 minutos." });
+        if (!(await verificarSenhaAsync(String(corpo.senhaConfirmacao ?? ""), usuario.senhaHash)))
+          return responder(res, 401, { erro: "Confirme sua senha para desconectar o iFood" });
         const existia = await db.apagarConexaoIfood(pool, lojaId);
         esquecerTokenLoja(lojaId);
         await db.auditar(pool, lojaId, usuario.id, "ifood.desconectado", { existia });
@@ -1930,6 +1942,10 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
       }
       if (metodo === "POST" && rota === "/api/usuarios") {
         if (!ehAdmin) return responder(res, 403, { erro: "Só administrador" });
+        if (!limiteConfirmacaoSenha.permitir(`usuario:${usuario.id}`))
+          return responder(res, 429, { erro: "Muitas tentativas de confirmação de senha. Tente em 15 minutos." });
+        if (!(await verificarSenhaAsync(String(corpo.senhaConfirmacao ?? ""), usuario.senhaHash)))
+          return responder(res, 401, { erro: "Confirme sua senha para criar usuário" });
         // Senha temporária digitada por quem cadastra (campo no formulário);
         // troca obrigatória no 1º login.
         const senhaTemporaria = senhaTemporariaDigitada(corpo.senhaTemporaria);
@@ -2002,7 +2018,7 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
       if (metodo === "POST" && rotaUsuarioAdmin) {
         if (!ehAdmin) return responder(res, 403, { erro: "Só administrador" });
         const [, alvoId, acao] = rotaUsuarioAdmin;
-        if (acao === "desativar") await confirmarSenhaAdmin();
+        if (acao === "desativar" || acao === "redefinir-senha") await confirmarSenhaAdmin();
         const resultado = await naLoja(async (b, tx) => {
           const alvo = b.usuarios.find((x) => x.id === alvoId);
           if (!alvo) throw new dom.ErroDominio("Usuário não encontrado");
@@ -2231,8 +2247,18 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
         const previaNome = `${partes[0]} ${partes.length > 1 ? partes[partes.length - 1][0] + "." : ""}`.trim();
         const placaMascarada = conta.placa
           ? `${conta.placa.slice(0, 3)}•${conta.placa.slice(4)}` : "";
+        const { rows: vinculosPrevios } = await pool.query(
+          "SELECT status_vinculo, convite_expira_em FROM motoboys WHERE loja_id = $1 AND conta_id = $2",
+          [lojaId, conta.id],
+        );
         return responder(res, 200, {
-          previa: { nome: previaNome, placa: placaMascarada },
+          previa: {
+            nome: previaNome, placa: placaMascarada,
+            jaVinculado: vinculosPrevios.some((v) => ["ativo", "suspenso"].includes(v.status_vinculo)),
+            convitePendente: vinculosPrevios.some((v) =>
+              v.status_vinculo === "pendente" && v.convite_expira_em > agora()),
+            identificacaoPendente: conta.identificacao_pendente === true,
+          },
           aviso: "Confira com o motoboy se é ele mesmo antes de enviar o convite.",
         });
       }
@@ -2338,6 +2364,11 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
             vinculoId, diaria,
           });
           return { vinculoId, expiraEm: expira };
+        });
+        publicarEvento({
+          tipo: "atualizar", lojaId, destino: "motoboy", motoboyId: resultado.vinculoId,
+          titulo: "Convite de loja para você",
+          texto: "Uma loja te convidou para trabalhar. Abra o aplicativo para aceitar ou recusar.",
         });
         return responder(res, 201, {
           ok: true, ...resultado,
@@ -2866,7 +2897,7 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
           const vinculos = await mb.vinculosDaConta(pool, contaMotoboyId);
           const agoraIso = agora();
           return {
-            conta: mb.contaCompleta(conta),
+            conta: mb.contaMascarada(conta),
             codigoIdentificador: decifrar(conta.codigo_cifrado),
             finalidadeCadastro: mb.FINALIDADE_CADASTRO,
             lojaAtivaId: conta.loja_ativa_id ?? undefined,
@@ -2890,12 +2921,31 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
             extratos.push(await mb.extratoVinculo(pool, contaMotoboyId, v.vinculoId));
           }
           await db.auditar(pool, null, contaMotoboyId, "motoboy.dados_exportados", {});
-          return responder(res, 200, { exportadoEm: agora(), ...resumo, extratos });
+          // Exportação é o único lugar com os dados completos do próprio
+          // motoboy; respostas rotineiras vão mascaradas (M3).
+          const contaPropria = await contaAtual();
+          return responder(res, 200, {
+            exportadoEm: agora(), ...resumo,
+            conta: mb.contaCompleta(contaPropria), extratos,
+          });
         }
         if (metodo === "POST" && rota === "/api/motoboy/conta/completar-identificacao") {
           // Conta migrada do modelo antigo completa a identificação (D3).
+          // Nome/CPF já guardados valem se o formulário não os enviar
+          // (v1.15: o formulário não tinha esses campos e o servidor os
+          // exigia — beco sem saída). Se enviar, o enviado prevalece,
+          // pois a conta antiga pode ter só o primeiro nome.
           const conta = await contaAtual();
-          const dados = mb.validarIdentificacao({ ...corpo, telefone: conta.telefone });
+          if (corpo.aceiteTermos !== true) {
+            return responder(res, 400, { erro: "É preciso aceitar os termos para completar a identificação." });
+          }
+          const cpfGuardado = decifrar(conta.cpf_cifrado);
+          const dados = mb.validarIdentificacao({
+            ...corpo,
+            nome: (typeof corpo.nome === "string" && corpo.nome.trim()) ? corpo.nome : conta.nome,
+            cpf: (typeof corpo.cpf === "string" && corpo.cpf.replace(/\D/g, "")) ? corpo.cpf : cpfGuardado,
+            telefone: conta.telefone,
+          });
           const jaCpf = await pool.query(
             "SELECT id FROM contas_motoboy WHERE cpf_hash = $1 AND id <> $2",
             [hashSensivel(dados.cpf, "cpf"), contaMotoboyId],
@@ -3022,6 +3072,11 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
               aceitar ? "vinculo.convite_aceito" : "vinculo.convite_recusado",
               { vinculoId: vinculo.id, bloquear });
             return { lojaNome: vinculo.loja_nome, lojaId: vinculo.loja_id };
+          });
+          publicarEvento({
+            tipo: "atualizar", lojaId: resultado.lojaId, destino: "loja",
+            titulo: aceitar ? "Convite aceito" : "Convite recusado",
+            texto: aceitar ? "Um motoboy aceitou o convite da loja." : "Um motoboy recusou o convite da loja.",
           });
           return responder(res, 200, {
             ok: true, ...resultado,
@@ -3192,7 +3247,7 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
             codigoIdentificador: conta ? decifrar(conta.codigo_cifrado) : "",
             identificacaoPendente: conta?.identificacao_pendente === true,
             vinculos: vinculos.filter((v) => ["ativo", "suspenso"].includes(v.statusVinculo)),
-            convites: vinculos.filter((v) => v.statusVinculo === "pendente"),
+            convites: vinculos.filter((v) => v.statusVinculo === "pendente" && (!v.conviteExpiraEm || v.conviteExpiraEm > agora())),
             lojasTrabalhadas: vinculos
               .filter(lojaTrabalhada)
               .map((v) => ({ ...v, saldoFinal: mb.classificarSaldoFinal(v.saldo) })),
@@ -3267,7 +3322,7 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
           codigoIdentificador: contaMeu ? decifrar(contaMeu.codigo_cifrado) : "",
           identificacaoPendente: contaMeu?.identificacao_pendente === true,
           vinculos: vinculosMeu.filter((v) => ["ativo", "suspenso"].includes(v.statusVinculo)),
-          convites: vinculosMeu.filter((v) => v.statusVinculo === "pendente"),
+          convites: vinculosMeu.filter((v) => v.statusVinculo === "pendente" && (!v.conviteExpiraEm || v.conviteExpiraEm > agora())),
           lojasTrabalhadas: vinculosMeu
             .filter(lojaTrabalhada)
             .map((v) => ({ ...v, saldoFinal: mb.classificarSaldoFinal(v.saldo) })),
@@ -3462,16 +3517,22 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
         if (!contaMotoboyId) return responder(res, 403, { erro: "Só o motoboy confirma/aceita" });
         let lojaFin = lojaId;
         let vinculoFin = usuario.motoboyId;
+        let historicoFin: string[] = [];
         if (typeof corpo.vinculoId === "string" && corpo.vinculoId) {
           const vinculos = await mb.vinculosDaConta(pool, contaMotoboyId);
           const v = vinculos.find((x) => x.vinculoId === corpo.vinculoId);
           if (!v) return responder(res, 404, { erro: "Loja não encontrada no seu cadastro" });
           lojaFin = v.lojaId;
           vinculoFin = v.vinculoId;
+          historicoFin = v.historicoIds ?? [];
         }
         if (!lojaFin || !vinculoFin) return responder(res, 409, { erro: "Escolha a loja do acerto" });
         const resultado = await db.comLoja(pool, lojaFin, async (b, tx) => {
-          const s = dom.resolverFinanceiro(b, rotaFin[1], vinculoFin!, corpo.aceitar === true, usuario.nome);
+          // Solicitação antiga pode estar numa linha duplicada do vínculo
+          // consolidado: resolve pelo id dono da solicitação (D9).
+          const sol = b.solicitacoes.find((x) => x.id === rotaFin[1]);
+          const dono = sol && historicoFin.includes(sol.motoboyId) ? sol.motoboyId : vinculoFin!;
+          const s = dom.resolverFinanceiro(b, rotaFin[1], dono, corpo.aceitar === true, usuario.nome);
           await db.auditar(tx, lojaFin, usuario.id, `financeiro.${s.tipo}_${s.status}`, { valor: s.valor });
           return { solicitacao: s, saldo: dom.saldoMotoboy(b, vinculoFin!) };
         });
@@ -3514,6 +3575,7 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
       }
       if (metodo === "POST" && rota === "/api/admin/expurgo") {
         if (!ehAdmin) return responder(res, 403, { erro: "Só administrador" });
+        await confirmarSenhaAdmin();
         const resultado = await db.expurgarDadosAntigos(pool, 90, 180, lojaId);
         await db.auditar(pool, lojaId, usuario.id, "lgpd.expurgo", { ...resultado });
         return responder(res, 200, resultado);

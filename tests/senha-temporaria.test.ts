@@ -109,7 +109,7 @@ test("motoboy: senha própria no cadastro; reset só pelo suporte", async () => 
 test("usuário da loja (administrador): temporária digitada, troca e reset", async () => {
   const sem = await chamar("/api/usuarios", {
     metodo: "POST", token: tokenAdmin,
-    corpo: { nome: "Admin Temp", login: "extra@senha-temp.example", perfil: "administrador" },
+    corpo: { nome: "Admin Temp", login: "extra@senha-temp.example", perfil: "administrador", senhaConfirmacao: "senha-forte-123" },
   });
   assert.equal(sem.status, 400);
   assert.match(sem.dados.erro, /campo "Senha temporária"/);
@@ -117,7 +117,7 @@ test("usuário da loja (administrador): temporária digitada, troca e reset", as
     metodo: "POST", token: tokenAdmin,
     corpo: {
       nome: "Admin Temp", login: "extra@senha-temp.example",
-      perfil: "administrador", senhaTemporaria: "temp-admin-123",
+      perfil: "administrador", senhaTemporaria: "temp-admin-123", senhaConfirmacao: "senha-forte-123",
     },
   });
   assert.equal(criado.status, 201, JSON.stringify(criado.dados));
@@ -131,7 +131,7 @@ test("usuário da loja (administrador): temporária digitada, troca e reset", as
   });
   assert.equal((await chamar("/api/estado", { token: troca.dados.token })).status, 200);
   const reset = await chamar(`/api/usuarios/${criado.dados.usuario.id}/redefinir-senha`, {
-    metodo: "POST", token: tokenAdmin, corpo: { senhaTemporaria: "temp-admin-789" },
+    metodo: "POST", token: tokenAdmin, corpo: { senhaTemporaria: "temp-admin-789", senhaConfirmacao: "senha-forte-123" },
   });
   assert.equal(reset.status, 200);
   assert.equal((await chamar("/api/estado", { token: troca.dados.token })).status, 401);

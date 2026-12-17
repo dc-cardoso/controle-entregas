@@ -24,7 +24,7 @@ document.documentElement.dataset.tema=__t;}catch(e){}</script>
     --mono:ui-monospace,"SF Mono","Roboto Mono",Consolas,monospace;
   }
   @media (prefers-color-scheme:dark){
-    :root{--papel:#0b1512;--cartao:#13211d;--linha:#24382f;--texto:#e8f0ec;--suave:#93a89e;
+    html[data-tema="automatico"],html:not([data-tema]){--papel:#0b1512;--cartao:#13211d;--linha:#24382f;--texto:#e8f0ec;--suave:#93a89e;
       --rota-claro:#12352a;--sinal-fundo:#3a2d08;--sinal-texto:#ffd97a;
       --alerta-fundo:#3a1712;--maquininha-fundo:#16294f;--bebida-fundo:#3a1226;
       --sombra:0 1px 2px rgba(0,0,0,.4),0 8px 24px -12px rgba(0,0,0,.6)}
@@ -156,7 +156,6 @@ document.documentElement.dataset.tema=__t;}catch(e){}</script>
     text-align:center}
   #toast.mostra{opacity:1;transform:translate(-50%,0)}
   #toast.erro{background:var(--alerta);color:#fff}
-  @media(max-width:560px){
   #login.com-cadastro{max-width:560px}
   .rotulo-local{font-weight:800;display:block;margin:14px 0 2px}
   .dica-local{margin:0 0 8px}
@@ -208,7 +207,7 @@ document.documentElement.dataset.tema=__t;}catch(e){}</script>
     --sombra:0 1px 0 rgba(11,23,19,.05),0 12px 28px -18px rgba(11,23,19,.35);
   }
   @media (prefers-color-scheme:dark){
-    :root{--papel:#0a120f;--cartao:#121e19;--linha:#22332b;--texto:#e9f2ec;
+    html[data-tema="automatico"],html:not([data-tema]){--papel:#0a120f;--cartao:#121e19;--linha:#22332b;--texto:#e9f2ec;
       --suave:#93a89b;--rota-claro:#103126;--sinal-fundo:#382b07}
   }
   body{letter-spacing:-.005em}
@@ -249,7 +248,9 @@ document.documentElement.dataset.tema=__t;}catch(e){}</script>
   .loja-linha .avatar-loja{width:46px;height:46px;border-radius:13px;flex:none;
     display:flex;align-items:center;justify-content:center;font-weight:900;font-size:18px;
     background:var(--rota-claro);color:var(--rota-escuro)}
-  @media (prefers-color-scheme:dark){.loja-linha .avatar-loja{color:#7fd8bb}}
+  @media (prefers-color-scheme:dark){html[data-tema="automatico"] .loja-linha .avatar-loja,html:not([data-tema]) .loja-linha .avatar-loja{color:#7fd8bb}}
+  html[data-tema="escuro"] .loja-linha .avatar-loja{color:#7fd8bb}
+  html[data-tema="claro"] .loja-linha .avatar-loja{color:var(--rota-escuro)}
   .loja-linha .info{flex:1;min-width:0}
   .loja-linha .nome-loja{font-weight:850;font-size:16.5px;white-space:nowrap;
     overflow:hidden;text-overflow:ellipsis}
@@ -264,7 +265,9 @@ document.documentElement.dataset.tema=__t;}catch(e){}</script>
   .selo.desligado{background:var(--papel);color:var(--suave);border:1px solid var(--linha)}
   .selo.convite{background:var(--sinal);color:#2b1d00}
   .selo.pendencia{background:var(--alerta);color:#fff}
-  @media (prefers-color-scheme:dark){.selo.vinculado{color:#7fd8bb}}
+  @media (prefers-color-scheme:dark){html[data-tema="automatico"] .selo.vinculado,html:not([data-tema]) .selo.vinculado{color:#7fd8bb}}
+  html[data-tema="escuro"] .selo.vinculado{color:#7fd8bb}
+  html[data-tema="claro"] .selo.vinculado{color:var(--rota-escuro)}
   .codigo-config{background:var(--tinta);color:#eef6f2;border-radius:var(--raio);
     padding:20px;text-align:center;margin:12px 0}
   .codigo-config .codigo-grande{font-size:30px;font-weight:900;letter-spacing:.14em;
@@ -313,6 +316,18 @@ document.documentElement.dataset.tema=__t;}catch(e){}</script>
   .pagamento-destaque h3{margin:0 0 4px}
   .btn-pagar-motoboy{background:var(--rota);color:#fff;border:0;font-weight:800;
     border-radius:11px;padding:10px 16px;font-size:14.5px}
+  /* Contraste >= 4,5:1: texto de alerta sobre fundo escuro e alerta sobre
+     fundo claro (selos/chips já passam nos dois temas). */
+  html[data-tema="claro"]{--alerta:#a82e20}
+  @media (prefers-color-scheme:light){
+    html[data-tema="automatico"],html:not([data-tema]){--alerta:#a82e20}}
+  html[data-tema="escuro"] #loginErro,html[data-tema="escuro"] #novaLojaErro,
+  html[data-tema="escuro"] #minhaSenhaErro,html[data-tema="escuro"] .erro-local,
+  html[data-tema="escuro"] button.perigo{color:#ffab9e!important}
+  @media (prefers-color-scheme:dark){
+    html[data-tema="automatico"] #loginErro,html[data-tema="automatico"] #novaLojaErro,
+    html[data-tema="automatico"] #minhaSenhaErro,html[data-tema="automatico"] .erro-local,
+    html[data-tema="automatico"] button.perigo{color:#ffab9e!important}}
 </style>
 </head>
 <body>
@@ -349,8 +364,8 @@ document.documentElement.dataset.tema=__t;}catch(e){}</script>
   </div>
   <h2>Entrar na plataforma</h2>
   <p class="muted">Acesso do dono do RotaCerta: todas as lojas, ativar/desativar e administradores. Lojas entram pelo painel delas.</p>
-  <input id="loginUsuario" placeholder="usuário da plataforma" autocomplete="username" aria-label="Usuário da plataforma">
-  <input id="loginSenha" type="password" placeholder="senha" autocomplete="current-password"
+  <input id="loginUsuario" placeholder="usuário da plataforma" autocomplete="username" maxlength="160" aria-label="Usuário da plataforma">
+  <input id="loginSenha" type="password" placeholder="senha" autocomplete="current-password" maxlength="128"
     onkeydown="if(event.key==='Enter')entrar()" aria-label="Senha">
   <label class="manter-conectado"><input type="checkbox" id="manterConectado" checked>
     <span><b>Manter conectado neste aparelho</b>
@@ -360,12 +375,22 @@ document.documentElement.dataset.tema=__t;}catch(e){}</script>
 </div>
 
 <main id="app">
+  <section class="bloco">
+    <h2>Aparência</h2>
+    <p class="desc">Tema do aplicativo neste aparelho.</p>
+    <div class="tema-opcoes" role="group" aria-label="Tema: claro, escuro ou automático">
+      <button type="button" data-tema-opcao="claro" onclick="definirTema('claro')">Claro</button>
+      <button type="button" data-tema-opcao="escuro" onclick="definirTema('escuro')">Escuro</button>
+      <button type="button" data-tema-opcao="automatico" onclick="definirTema('automatico')">Automático</button>
+    </div>
+  </section>
+
   <section class="bloco" id="blocoMinhaSenha" style="display:none">
     <h2>Minha senha</h2>
     <p class="desc">Trocar a senha derruba suas sessões nos outros aparelhos na hora.</p>
     <div class="linha-form">
-      <input id="senhaAtual" type="password" placeholder="senha atual" autocomplete="current-password" style="flex:1;min-width:180px" aria-label="Senha atual">
-      <input id="senhaNova" type="password" placeholder="nova senha (10+ caracteres, letras e números)" autocomplete="new-password" style="flex:1;min-width:220px" aria-label="Nova senha (10+ caracteres, letras e números)">
+      <input id="senhaAtual" type="password" placeholder="senha atual" autocomplete="current-password" maxlength="128" style="flex:1;min-width:180px" aria-label="Senha atual">
+      <input id="senhaNova" type="password" placeholder="nova senha (10+ caracteres, letras e números)" autocomplete="new-password" maxlength="128" style="flex:1;min-width:220px" aria-label="Nova senha (10+ caracteres, letras e números)">
       <button class="btn" onclick="trocarMinhaSenha()">Trocar senha</button>
     </div>
     <p id="minhaSenhaErro" style="color:var(--alerta);font-weight:600;min-height:1.2em"></p>
@@ -375,25 +400,25 @@ document.documentElement.dataset.tema=__t;}catch(e){}</script>
     <h2>Lojas <span class="muted" id="resumoLojas"></span></h2>
     <p class="desc" id="descCadastro"></p>
     <div class="linha-form">
-      <input id="buscaLoja" placeholder="Buscar loja ou administrador…" style="flex:1;min-width:200px" oninput="renderLojas()" aria-label="Buscar loja ou administrador…">
+      <input id="buscaLoja" placeholder="Buscar loja ou administrador…" maxlength="160" style="flex:1;min-width:200px" oninput="renderLojas()" aria-label="Buscar loja ou administrador…">
       <button class="btn" onclick="alternarNovaLoja()">+ Nova loja</button>
     </div>
     <div id="novaLoja" style="display:none;margin-top:16px">
       <h3 style="margin-top:0">Provisionar loja nova</h3>
       <p class="desc">Cria a loja e o administrador inicial com <b>senha temporária</b> (aparece uma única vez para você repassar; a loja troca no primeiro login).</p>
       <div class="linha-form">
-        <input id="nlNomeLoja" placeholder="nome da loja" style="flex:1;min-width:180px" aria-label="Nome da loja">
-        <input id="nlNomeAdmin" placeholder="nome do administrador" style="flex:1;min-width:180px" aria-label="Nome do administrador">
-        <input id="nlEmailAdmin" placeholder="e-mail do administrador (login)" autocomplete="email" style="flex:1;min-width:200px" aria-label="E-mail do administrador (login)">
-        <input id="nlMerchantId" placeholder="ID da loja no iFood (merchantId, opcional)" style="flex:1;min-width:220px" aria-label="ID da loja no iFood (merchantId, opcional)">
+        <input id="nlNomeLoja" placeholder="nome da loja" maxlength="120" style="flex:1;min-width:180px" aria-label="Nome da loja">
+        <input id="nlNomeAdmin" placeholder="nome do administrador" maxlength="120" style="flex:1;min-width:180px" aria-label="Nome do administrador">
+        <input id="nlEmailAdmin" placeholder="e-mail do administrador (login)" autocomplete="email" maxlength="160" style="flex:1;min-width:200px" aria-label="E-mail do administrador (login)">
+        <input id="nlMerchantId" placeholder="ID da loja no iFood (merchantId, opcional)" maxlength="80" style="flex:1;min-width:220px" aria-label="ID da loja no iFood (merchantId, opcional)">
       </div>
       <span class="rotulo-local">Onde fica a loja?</span>
       <p class="muted dica-local">Arraste o mapa até o pin ficar exatamente sobre a loja. Você também pode tocar no ponto certo ou arrastar o próprio pin.</p>
       <div id="mapaNovaLoja" class="mapa-seletor" role="application" aria-label="Mapa para marcar a localização da loja"></div>
       <button type="button" class="sec btn-geo" id="nlUsarLocalizacao" onclick="usarMinhaLocalizacaoNovaLoja()">◎ Usar minha localização</button>
       <div class="coords-linha">
-        <label>Latitude <input id="nlLat" placeholder="ex.: -15.826700" inputmode="decimal" value="-15.819000" aria-label="Ex.: -15.826700"></label>
-        <label>Longitude <input id="nlLng" placeholder="ex.: -48.113900" inputmode="decimal" value="-48.108000" aria-label="Ex.: -48.113900"></label>
+        <label>Latitude <input id="nlLat" placeholder="ex.: -15.826700" inputmode="decimal" value="-15.819000" aria-label="Latitude da loja"></label>
+        <label>Longitude <input id="nlLng" placeholder="ex.: -48.113900" inputmode="decimal" value="-48.108000" aria-label="Longitude da loja"></label>
       </div>
       <p id="nlLocalErro" class="erro-local" role="alert"></p>
       <div class="linha-form" style="margin-top:10px">
@@ -410,7 +435,7 @@ document.documentElement.dataset.tema=__t;}catch(e){}</script>
     <h2>Motoboys <span class="muted" id="resumoMotoboys"></span></h2>
     <p class="desc">Base única de motoboys. Busque por nome, telefone ou CPF completo. Dados sensíveis aparecem mascarados; a identificação completa exige motivo e sua senha, e a visualização fica registrada.</p>
     <div class="linha-form">
-      <input id="buscaMotoboy" placeholder="Buscar por nome, telefone ou CPF…" style="flex:1;min-width:220px"
+      <input id="buscaMotoboy" placeholder="Buscar por nome, telefone ou CPF…" maxlength="160" style="flex:1;min-width:220px"
         onkeydown="if(event.key==='Enter')buscarMotoboys()" aria-label="Buscar motoboy por nome, telefone ou CPF">
       <button class="btn" onclick="buscarMotoboys()">Buscar</button>
       <button class="sec" onclick="$('buscaMotoboy').value='';buscarMotoboys()">Ver todos</button>
@@ -515,6 +540,7 @@ async function carregar(){
   }
 }
 const dataBR = iso => iso ? new Date(iso).toLocaleDateString('pt-BR') : '—';
+const brlPlat = v => Number(v||0).toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
 function renderLojas(){
   if(!estado) return;
   const busca = ($('buscaLoja').value || '').trim().toLowerCase();
@@ -558,8 +584,8 @@ function renderLojas(){
           </span>
         </div>`).join('') : '<p class="muted">Nenhum administrador. Crie um abaixo para a loja conseguir entrar.</p>'}
       <div class="linha-form" style="margin-top:10px">
-        <input id="novoAdminNome-${l.id}" placeholder="nome do novo administrador" style="flex:1;min-width:170px" aria-label="Nome do novo administrador">
-        <input id="novoAdminLogin-${l.id}" placeholder="e-mail (login)" style="flex:1;min-width:190px" aria-label="E-mail (login)">
+        <input id="novoAdminNome-${l.id}" placeholder="nome do novo administrador" maxlength="120" style="flex:1;min-width:170px" aria-label="Nome do novo administrador">
+        <input id="novoAdminLogin-${l.id}" placeholder="e-mail (login)" maxlength="160" style="flex:1;min-width:190px" aria-label="E-mail (login)">
         <button class="sec" onclick="criarAdmin('${l.id}')">+ Administrador</button>
       </div>
     </article>`).join('')
@@ -595,24 +621,39 @@ async function reativarLoja(id){
   catch(e){ toast(e.message, true); }
 }
 async function criarAdmin(lojaId){
+  if(!$('novoAdminNome-' + lojaId).value.trim()){
+    toast('Informe o nome do novo administrador.', true);
+    $('novoAdminNome-' + lojaId).focus(); return;
+  }
+  if(!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test($('novoAdminLogin-' + lojaId).value.trim())){
+    toast('E-mail (login) inválido.', true);
+    $('novoAdminLogin-' + lojaId).focus(); return;
+  }
+  const senha = prompt('Confirme sua senha da plataforma para criar o administrador:');
+  if(senha===null) return;
   try{
     const r = await api('/api/plataforma/lojas/' + lojaId + '/administradores','POST',{
-      nome: $('novoAdminNome-' + lojaId).value, login: $('novoAdminLogin-' + lojaId).value});
+      nome: $('novoAdminNome-' + lojaId).value, login: $('novoAdminLogin-' + lojaId).value,
+      senhaConfirmacao: senha});
     mostrarSenhaTemporaria('Administrador criado', r.administrador.login, r.senhaTemporaria);
     carregar();
   }catch(e){ toast(e.message, true); }
 }
 async function redefinirSenhaAdmin(lojaId, adminId, login){
   if(!confirm('Redefinir a senha de ' + login + '? As sessões dele caem e ele entra com uma senha temporária nova.')) return;
+  const senha = prompt('Confirme sua senha da plataforma para redefinir a senha dele:');
+  if(senha===null) return;
   try{
-    const r = await api('/api/plataforma/lojas/' + lojaId + '/administradores/' + adminId + '/redefinir-senha','POST',{});
+    const r = await api('/api/plataforma/lojas/' + lojaId + '/administradores/' + adminId + '/redefinir-senha','POST',{senhaConfirmacao:senha});
     mostrarSenhaTemporaria('Senha redefinida', r.administrador.login, r.senhaTemporaria);
     carregar();
   }catch(e){ toast(e.message, true); }
 }
 async function desativarAdmin(lojaId, adminId, nome){
   if(!confirm('Desativar o administrador ' + nome + '? Ele não entra mais e as sessões dele caem na hora.')) return;
-  try{ await api('/api/plataforma/lojas/' + lojaId + '/administradores/' + adminId + '/desativar','POST',{}); toast('Administrador desativado.'); carregar(); }
+  const senha = prompt('Confirme sua senha da plataforma para desativar o administrador:');
+  if(senha===null) return;
+  try{ await api('/api/plataforma/lojas/' + lojaId + '/administradores/' + adminId + '/desativar','POST',{senhaConfirmacao:senha}); toast('Administrador desativado.'); carregar(); }
   catch(e){ toast(e.message, true); }
 }
 async function reativarAdmin(lojaId, adminId){
@@ -655,20 +696,73 @@ function usarMinhaLocalizacaoNovaLoja(){
     {enableHighAccuracy:true, timeout:10000, maximumAge:60000});
 }
 async function criarLojaPlataforma(){
+  if(!$('nlNomeLoja').value.trim()){
+    $('novaLojaErro').textContent = 'Informe o nome da loja.'; $('nlNomeLoja').focus(); return;
+  }
+  if(!$('nlNomeAdmin').value.trim()){
+    $('novaLojaErro').textContent = 'Informe o nome do administrador.'; $('nlNomeAdmin').focus(); return;
+  }
+  if(!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test($('nlEmailAdmin').value.trim())){
+    $('novaLojaErro').textContent = 'E-mail do administrador inválido.'; $('nlEmailAdmin').focus(); return;
+  }
   const local = validarCoordenadas($('nlLat').value, $('nlLng').value);
-  if(!local.ok){ $('nlLocalErro').textContent = local.erro; return; }
+  if(!local.ok){ $('nlLocalErro').textContent = local.erro;
+    $(local.campo==='lng' ? 'nlLng' : 'nlLat').focus(); return; }
+  const senha = prompt('Confirme sua senha da plataforma para criar a loja:');
+  if(senha===null) return;
   try{
     const r = await api('/api/plataforma/lojas','POST',{
       nomeLoja:$('nlNomeLoja').value, nomeAdmin:$('nlNomeAdmin').value,
       emailAdmin:$('nlEmailAdmin').value,
       ifoodMerchantId:$('nlMerchantId').value || undefined,
-      lat:local.lat, lng:local.lng});
+      lat:local.lat, lng:local.lng, senhaConfirmacao:senha});
     $('novaLoja').style.display='none';
     mostrarSenhaTemporaria('Loja criada — administrador inicial', r.administrador.login, r.senhaTemporaria);
     carregar();
   }catch(e){ $('novaLojaErro').textContent = e.message; }
 }
-const parseNumero = v => Number(String(v ?? '').trim().replace(',', '.'));
+// Número digitado em pt-BR: '1.234,56' e '80,50' valem; ponto sozinho é
+// decimal (coordenada -15.819). Inválido vira NaN — quem chama rejeita com
+// foco no campo, nunca manda null/NaN ao servidor (JSON viraria null).
+function parseNumero(v){
+  if(typeof v === 'number') return Number.isFinite(v) ? v : NaN;
+  let s = String(v ?? '').trim().replace(/\s+/g,'').replace(/^R\$/i,'');
+  if(!s) return NaN;
+  let sinal = 1;
+  if(s[0]==='-' || s[0]==='+'){ sinal = s[0]==='-' ? -1 : 1; s = s.slice(1); }
+  if(s.includes(',')){
+    const partes = s.split(',');
+    if(partes.length !== 2 || !/^\d+$/.test(partes[1])) return NaN;
+    if(!/^(\d{1,3}(\.\d{3})+|\d+)$/.test(partes[0])) return NaN;
+    s = partes[0].replace(/\./g,'') + '.' + partes[1];
+  } else if((s.match(/\./g)||[]).length > 1){
+    if(!/^\d{1,3}(\.\d{3})+$/.test(s)) return NaN; // milhar sem centavos
+    s = s.replace(/\./g,'');
+  }
+  if(!/^(\d+(\.\d+)?|\.\d+)$/.test(s)) return NaN;
+  return sinal * Number(s);
+}
+// Lê número de um campo com rejeição visível: toast de erro + foco + destaque.
+// Retorna {ok:true, valor} (valor undefined se opcional e vazio) ou {ok:false}.
+function lerNumero(campo, rotulo, opcoes){
+  const o = opcoes || {};
+  const texto = campo ? String(campo.value ?? '').trim() : '';
+  if(!texto){
+    if(o.opcional) return {ok:true, valor:undefined};
+    toast('Informe ' + rotulo + '.', true);
+  } else {
+    const valor = parseNumero(texto);
+    if(Number.isFinite(valor)
+       && (o.min===undefined || valor>=o.min) && (o.max===undefined || valor<=o.max)
+       && (!o.maiorQueZero || valor>0)){
+      campo.classList.remove('invalido');
+      return {ok:true, valor};
+    }
+    toast('Confira ' + rotulo + ': ' + (o.dica || 'use um número válido, ex.: 80,50') + '.', true);
+  }
+  if(campo){ campo.classList.add('invalido'); campo.focus(); if(campo.select) campo.select(); }
+  return {ok:false};
+}
 /* ===== Seletor de localização da loja (Leaflet + OpenStreetMap) =====
    Mesmo componente no cadastro da primeira loja e na edição em
    "Configurações": pin central — arrastar o mapa move o ponto, tocar no
@@ -680,9 +774,9 @@ const formatarCoordenada = v => Number(v).toFixed(6);
 function validarCoordenadas(latTexto, lngTexto){
   const lat = parseNumero(latTexto), lng = parseNumero(lngTexto);
   if(String(latTexto ?? '').trim()==='' || !Number.isFinite(lat) || lat < -90 || lat > 90)
-    return {ok:false, erro:'Latitude inválida: use um número entre -90 e 90 (ex.: -15.826700).'};
+    return {ok:false, campo:'lat', erro:'Latitude inválida: use um número entre -90 e 90 (ex.: -15.826700).'};
   if(String(lngTexto ?? '').trim()==='' || !Number.isFinite(lng) || lng < -180 || lng > 180)
-    return {ok:false, erro:'Longitude inválida: use um número entre -180 e 180 (ex.: -48.113900).'};
+    return {ok:false, campo:'lng', erro:'Longitude inválida: use um número entre -180 e 180 (ex.: -48.113900).'};
   return {ok:true, lat, lng};
 }
 const PIN_LOJA_SVG = '<svg class="pin-loja" width="38" height="46" viewBox="0 0 38 46" aria-hidden="true">'
@@ -801,8 +895,11 @@ carregar();
 let motoboysPlataforma = [];
 async function buscarMotoboys(){
   const busca = ($('buscaMotoboy')?.value || '').trim();
-  const d = await api('/api/plataforma/motoboys' +
-    (busca ? '?busca=' + encodeURIComponent(busca) : ''));
+  let d;
+  try{
+    d = await api('/api/plataforma/motoboys' +
+      (busca ? '?busca=' + encodeURIComponent(busca) : ''));
+  }catch(e){ toast(e.message,true); return; }
   motoboysPlataforma = d.motoboys || [];
   $('resumoMotoboys').textContent = '(' + motoboysPlataforma.length + ')';
   $('listaMotoboys').innerHTML = motoboysPlataforma.map(m=>`
@@ -822,20 +919,25 @@ async function buscarMotoboys(){
 async function abrirFichaMotoboy(id){
   try{
     const d = await api('/api/plataforma/motoboys/' + id);
-    const f = d.ficha, c = f.conta;
+    // Shape do servidor: {motoboy, vinculos, historico} (fichaMotoboyPlataforma).
+    const c = d.motoboy, f = d;
     $('fichaMotoboy').innerHTML = `<div class="motoboy">
       <div class="cab"><span class="nome">${esc(c.nome)}</span>
       <span class="placa">${esc(c.placa || '')}</span>
       ${c.ativo===false?'<span class="status devolucao">Conta desativada</span>':''}
       ${c.identificacaoPendente?'<span class="status">Identificação pendente</span>':''}</div>
       <div class="detalhes">Telefone ${esc(c.telefone)} · CPF ${esc(c.cpf)} ·
-        cadastro em ${new Date(c.criadoEm).toLocaleDateString('pt-BR')} ·
-        ${f.historico.totalVinculos} vínculo(s) na história · ${f.historico.totalRotas} rotas ·
-        ${f.sessoesAtivas} sessão(ões) ativa(s)${f.ultimoUsoSessao
-          ? ' · último uso ' + new Date(f.ultimoUsoSessao).toLocaleString('pt-BR') : ''}</div>
+        cadastro em ${new Date(f.historico.cadastradoEm || c.criadoEm).toLocaleDateString('pt-BR')} ·
+        ${f.historico.totalVinculos} vínculo(s) na história (${f.historico.vinculosAtivos} ativo(s)) · ${f.historico.totalRotas} rotas ·
+        ${f.historico.sessoesAtivas} sessão(ões) ativa(s)${f.historico.ultimoUsoEm
+          ? ' · último uso ' + new Date(f.historico.ultimoUsoEm).toLocaleString('pt-BR') : ''}</div>
       <div class="detalhes"><b>Lojas vinculadas:</b> ${f.vinculos.length
         ? f.vinculos.map(v=>esc(v.lojaNome) + ' (' + esc(v.statusVinculo) +
-            (v.lojaAtiva?', ativa agora':'') + ', ' + v.rotas + ' rotas' +
+            (v.ehLojaAtiva?', ativa agora':'') + ', diária ' + brlPlat(v.diaria) +
+            ', ' + v.rotas + ' rotas' +
+            (v.ultimaAtividadeEm ? ', última atividade ' + new Date(v.ultimaAtividadeEm).toLocaleDateString('pt-BR') : '') +
+            (v.desligadoEm ? ', desligado em ' + new Date(v.desligadoEm).toLocaleDateString('pt-BR') +
+              (v.desligadoPor ? ' por ' + esc(v.desligadoPor) : '') : '') +
             (v.pendenciaFinanceira?', com pendência financeira':'') + ')').join(' · ')
         : 'nenhuma'}</div>
       <div class="rodape">
@@ -858,7 +960,7 @@ async function verDadosSensiveis(id, nome){
   try{
     const d = await api('/api/plataforma/motoboys/' + id + '/dados-sensiveis','POST',
       { motivo, senhaConfirmacao: senha });
-    const i = d.identificacao;
+    const i = d.motoboy;
     alert('Identificação de ' + i.nome + '\nCPF: ' + i.cpf +
       '\nNascimento: ' + i.dataNascimento + '\nTelefone: ' + i.telefone +
       '\nPlaca: ' + i.placa +
@@ -869,16 +971,25 @@ async function verDadosSensiveis(id, nome){
 }
 async function resetarSenhaMotoboy(id, nome){
   if(!confirm('Resetar a senha de ' + nome + '? As sessões dele caem e ele entra com a temporária, trocando no primeiro login.')) return;
+  const senha = prompt('Confirme sua senha da plataforma para resetar a senha dele:');
+  if(senha===null) return;
   try{
-    const d = await api('/api/plataforma/motoboys/' + id + '/redefinir-senha','POST',{});
+    const d = await api('/api/plataforma/motoboys/' + id + '/redefinir-senha','POST',{senhaConfirmacao:senha});
     alert(d.aviso + '\n\nSenha temporária (mostrada uma única vez): ' + d.senhaTemporaria);
   }catch(e){ toast(e.message,true); }
 }
 async function trocarTelefoneMotoboy(id, nome){
   const telefone = prompt('Novo telefone (login) de ' + nome + ', com DDD:');
   if(!telefone) return;
+  const digitos = telefone.replace(/\D/g,'');
+  const semPais = digitos.startsWith('55') && digitos.length > 11 ? digitos.slice(2) : digitos;
+  if(semPais.length < 10 || semPais.length > 11){
+    toast('Telefone inválido: digite o telefone com DDD.', true); return;
+  }
+  const senha = prompt('Confirme sua senha da plataforma para trocar o telefone dele:');
+  if(senha===null) return;
   try{
-    const d = await api('/api/plataforma/motoboys/' + id + '/telefone','POST',{telefone});
+    const d = await api('/api/plataforma/motoboys/' + id + '/telefone','POST',{telefone, senhaConfirmacao:senha});
     toast(d.aviso || 'Telefone trocado.');
     buscarMotoboys(); abrirFichaMotoboy(id);
   }catch(e){ toast(e.message,true); }
@@ -910,6 +1021,20 @@ async function anonimizarMotoboy(id, nome){
     buscarMotoboys();
   }catch(e){ toast(e.message,true); }
 }
+
+/* ===== tema claro/escuro/automático (persistido no aparelho) ===== */
+function temaAtual(){ try{return localStorage.getItem('rotacerta-tema')||'automatico';}catch(e){return 'automatico';} }
+function definirTema(t){
+  try{localStorage.setItem('rotacerta-tema',t);}catch(e){}
+  document.documentElement.dataset.tema=t; marcarTema();
+  if(typeof toast==='function') toast(t==='automatico'?'Tema automático (segue o aparelho).':('Tema '+t+' ativado.'));
+}
+function marcarTema(){
+  const t=temaAtual();
+  document.querySelectorAll('[data-tema-opcao]').forEach(b=>
+    b.setAttribute('aria-pressed', String(b.dataset.temaOpcao===t)));
+}
+marcarTema();
 </script>
 </body>
 </html>

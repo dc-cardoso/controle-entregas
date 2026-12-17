@@ -589,7 +589,7 @@ export async function listarMotoboysPlataforma(
       params.push(`%${digitos}%`);
     } else {
       condicao = "WHERE LOWER(c.nome) LIKE $1";
-      params.push(`%${termo.toLowerCase()}%`);
+      params.push(`%${termo.toLowerCase().replace(/[%_\\]/g, "")}%`); // sem curingas do usuário
     }
   }
   params.push(Math.max(1, Math.min(500, limite)));

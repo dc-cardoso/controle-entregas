@@ -24,7 +24,7 @@ document.documentElement.dataset.tema=__t;}catch(e){}</script>
     --mono:ui-monospace,"SF Mono","Roboto Mono",Consolas,monospace;
   }
   @media (prefers-color-scheme:dark){
-    :root{--papel:#0b1512;--cartao:#13211d;--linha:#24382f;--texto:#e8f0ec;--suave:#93a89e;
+    html[data-tema="automatico"],html:not([data-tema]){--papel:#0b1512;--cartao:#13211d;--linha:#24382f;--texto:#e8f0ec;--suave:#93a89e;
       --rota-claro:#12352a;--sinal-fundo:#3a2d08;--sinal-texto:#ffd97a;
       --alerta-fundo:#3a1712;--maquininha-fundo:#16294f;--bebida-fundo:#3a1226;
       --sombra:0 1px 2px rgba(0,0,0,.4),0 8px 24px -12px rgba(0,0,0,.6)}
@@ -192,7 +192,9 @@ document.documentElement.dataset.tema=__t;}catch(e){}</script>
   .status{margin-left:auto;font-size:11.5px;font-weight:800;letter-spacing:.05em;
     text-transform:uppercase;padding:4px 10px;border-radius:999px;background:var(--rota-claro);
     color:var(--rota-escuro);white-space:nowrap}
-  @media (prefers-color-scheme:dark){.status{color:#7fd8bb}}
+  @media (prefers-color-scheme:dark){html[data-tema="automatico"] .status,html:not([data-tema]) .status{color:#7fd8bb}}
+  html[data-tema="escuro"] .status{color:#7fd8bb}
+  html[data-tema="claro"] .status{color:var(--maquininha)}
   .status.aguardando_confirmacao{background:var(--sinal-fundo);color:var(--sinal-texto)}
   .atualizacao-pedidos{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
   .atualizacao-pedidos .quando{color:var(--suave);font-size:13px;font-weight:650}
@@ -238,7 +240,9 @@ document.documentElement.dataset.tema=__t;}catch(e){}</script>
   .decisao-feita{display:flex;align-items:center;gap:8px;flex-wrap:wrap;
     background:var(--rota-claro);color:var(--rota-escuro);border-radius:11px;
     padding:10px 13px;font-weight:700;font-size:13.5px;margin-top:12px}
-  @media (prefers-color-scheme:dark){.decisao-feita{color:#7fd8bb}}
+  @media (prefers-color-scheme:dark){html[data-tema="automatico"] .decisao-feita,html:not([data-tema]) .decisao-feita{color:#7fd8bb}}
+  html[data-tema="escuro"] .decisao-feita{color:#7fd8bb}
+  html[data-tema="claro"] .decisao-feita{color:var(--rota-escuro)}
 
   /* ---- faixas de sinalização: pagamento e bebida ---- */
   .faixas{display:grid;gap:7px;margin-top:11px}
@@ -249,7 +253,9 @@ document.documentElement.dataset.tema=__t;}catch(e){}</script>
   .faixa.dinheiro{background:var(--sinal);color:#2b1d00}
   .faixa.maquininha{background:var(--maquininha);color:#fff}
   .faixa.online{background:var(--rota-claro);color:var(--rota-escuro)}
-  @media (prefers-color-scheme:dark){.faixa.online{color:#7fd8bb}}
+  @media (prefers-color-scheme:dark){html[data-tema="automatico"] .faixa.online,html:not([data-tema]) .faixa.online{color:#7fd8bb}}
+  html[data-tema="escuro"] .faixa.online{color:#7fd8bb}
+  html[data-tema="claro"] .faixa.online{color:var(--rota-escuro)}
   .faixa.bebida{background:var(--bebida);color:#fff}
 
   /* ---- barra de despacho fixa ---- */
@@ -327,7 +333,9 @@ document.documentElement.dataset.tema=__t;}catch(e){}</script>
   .chips{display:flex;gap:7px;flex-wrap:wrap;margin:8px 0}
   .chip{background:var(--rota-claro);color:var(--rota-escuro);font-weight:750;font-size:13px;
     padding:6px 12px;border-radius:999px;font-variant-numeric:tabular-nums}
-  @media (prefers-color-scheme:dark){.chip{color:#7fd8bb}}
+  @media (prefers-color-scheme:dark){html[data-tema="automatico"] .chip,html:not([data-tema]) .chip{color:#7fd8bb}}
+  html[data-tema="escuro"] .chip{color:#7fd8bb}
+  html[data-tema="claro"] .chip{color:var(--rota-escuro)}
   .chip.regiao{background:var(--sinal-fundo);color:var(--sinal-texto)}
 
   /* ---- estado vazio ---- */
@@ -462,7 +470,7 @@ document.documentElement.dataset.tema=__t;}catch(e){}</script>
     --sombra:0 1px 0 rgba(11,23,19,.05),0 12px 28px -18px rgba(11,23,19,.35);
   }
   @media (prefers-color-scheme:dark){
-    :root{--papel:#0a120f;--cartao:#121e19;--linha:#22332b;--texto:#e9f2ec;
+    html[data-tema="automatico"],html:not([data-tema]){--papel:#0a120f;--cartao:#121e19;--linha:#22332b;--texto:#e9f2ec;
       --suave:#93a89b;--rota-claro:#103126;--sinal-fundo:#382b07}
   }
   body{letter-spacing:-.005em}
@@ -503,7 +511,9 @@ document.documentElement.dataset.tema=__t;}catch(e){}</script>
   .loja-linha .avatar-loja{width:46px;height:46px;border-radius:13px;flex:none;
     display:flex;align-items:center;justify-content:center;font-weight:900;font-size:18px;
     background:var(--rota-claro);color:var(--rota-escuro)}
-  @media (prefers-color-scheme:dark){.loja-linha .avatar-loja{color:#7fd8bb}}
+  @media (prefers-color-scheme:dark){html[data-tema="automatico"] .loja-linha .avatar-loja,html:not([data-tema]) .loja-linha .avatar-loja{color:#7fd8bb}}
+  html[data-tema="escuro"] .loja-linha .avatar-loja{color:#7fd8bb}
+  html[data-tema="claro"] .loja-linha .avatar-loja{color:var(--rota-escuro)}
   .loja-linha .info{flex:1;min-width:0}
   .loja-linha .nome-loja{font-weight:850;font-size:16.5px;white-space:nowrap;
     overflow:hidden;text-overflow:ellipsis}
@@ -518,7 +528,9 @@ document.documentElement.dataset.tema=__t;}catch(e){}</script>
   .selo.desligado{background:var(--papel);color:var(--suave);border:1px solid var(--linha)}
   .selo.convite{background:var(--sinal);color:#2b1d00}
   .selo.pendencia{background:var(--alerta);color:#fff}
-  @media (prefers-color-scheme:dark){.selo.vinculado{color:#7fd8bb}}
+  @media (prefers-color-scheme:dark){html[data-tema="automatico"] .selo.vinculado,html:not([data-tema]) .selo.vinculado{color:#7fd8bb}}
+  html[data-tema="escuro"] .selo.vinculado{color:#7fd8bb}
+  html[data-tema="claro"] .selo.vinculado{color:var(--rota-escuro)}
   .codigo-config{background:var(--tinta);color:#eef6f2;border-radius:var(--raio);
     padding:20px;text-align:center;margin:12px 0}
   .codigo-config .codigo-grande{font-size:30px;font-weight:900;letter-spacing:.14em;
@@ -567,6 +579,22 @@ document.documentElement.dataset.tema=__t;}catch(e){}</script>
   .pagamento-destaque h3{margin:0 0 4px}
   .btn-pagar-motoboy{background:var(--rota);color:#fff;border:0;font-weight:800;
     border-radius:11px;padding:10px 16px;font-size:14.5px}
+  /* Contraste >= 4,5:1: texto de alerta/verde sobre fundo escuro e
+     alerta sobre fundo claro (chips/selos/faixas já passam nos 2 temas). */
+  html[data-tema="claro"]{--alerta:#a82e20}
+  @media (prefers-color-scheme:light){
+    html[data-tema="automatico"],html:not([data-tema]){--alerta:#a82e20}}
+  html[data-tema="escuro"] #loginErro,html[data-tema="escuro"] #cadastroErro,
+  html[data-tema="escuro"] #trocaSenhaErro,html[data-tema="escuro"] #resetSenhaErro,
+  html[data-tema="escuro"] .erro-local,html[data-tema="escuro"] .lanc .valor.neg,
+  html[data-tema="escuro"] button.perigo{color:#ffab9e!important}
+  html[data-tema="escuro"] .lanc .valor.pos{color:#5fd3ae}
+  @media (prefers-color-scheme:dark){
+    html[data-tema="automatico"] #loginErro,html[data-tema="automatico"] #cadastroErro,
+    html[data-tema="automatico"] #trocaSenhaErro,html[data-tema="automatico"] #resetSenhaErro,
+    html[data-tema="automatico"] .erro-local,html[data-tema="automatico"] .lanc .valor.neg,
+    html[data-tema="automatico"] button.perigo{color:#ffab9e!important}
+    html[data-tema="automatico"] .lanc .valor.pos{color:#5fd3ae}}
 </style>
 </head>
 <body>
@@ -606,8 +634,8 @@ document.documentElement.dataset.tema=__t;}catch(e){}</script>
     <div class="sub" style="color:var(--suave)">ENTREGAS PRÓPRIAS SOB CONTROLE</div></div>
   </div>
   <h2>Entrar no painel</h2>
-  <input id="loginUsuario" placeholder="login" autocomplete="username" aria-label="Login">
-  <input id="loginSenha" type="password" placeholder="senha" autocomplete="current-password"
+  <input id="loginUsuario" placeholder="login" autocomplete="username" maxlength="160" aria-label="Login">
+  <input id="loginSenha" type="password" placeholder="senha" autocomplete="current-password" maxlength="128"
     onkeydown="if(event.key==='Enter')entrar()" aria-label="Senha">
   <label class="manter-conectado"><input type="checkbox" id="manterConectado" checked>
     <span><b>Manter conectado neste aparelho</b>
@@ -618,10 +646,10 @@ document.documentElement.dataset.tema=__t;}catch(e){}</script>
   <div id="cadastroLoja" style="display:none;margin-top:14px">
     <h2>Criar loja</h2>
     <p class="muted">Cria a loja e o administrador. Senha com 10+ caracteres, letras e números.</p>
-    <input id="cadNomeLoja" placeholder="nome da loja" aria-label="Nome da loja">
-    <input id="cadNomeAdmin" placeholder="seu nome (administrador)" aria-label="Seu nome (administrador)">
-    <input id="cadEmail" placeholder="seu e-mail (login)" autocomplete="email" aria-label="Seu e-mail (login)">
-    <input id="cadSenha" type="password" placeholder="senha forte" autocomplete="new-password" aria-label="Senha forte">
+    <input id="cadNomeLoja" placeholder="nome da loja" maxlength="120" aria-label="Nome da loja">
+    <input id="cadNomeAdmin" placeholder="seu nome (administrador)" maxlength="120" aria-label="Seu nome (administrador)">
+    <input id="cadEmail" placeholder="seu e-mail (login)" autocomplete="email" maxlength="160" aria-label="Seu e-mail (login)">
+    <input id="cadSenha" type="password" placeholder="senha forte" autocomplete="new-password" maxlength="128" aria-label="Senha forte">
     <span class="rotulo-local">Onde fica a loja?</span>
     <p class="muted dica-local">Arraste o mapa até o pin ficar exatamente sobre a loja.
       Você também pode tocar no ponto certo ou arrastar o próprio pin.</p>
@@ -631,9 +659,9 @@ document.documentElement.dataset.tema=__t;}catch(e){}</script>
       onclick="usarMinhaLocalizacao('cadastro')">◎ Usar minha localização</button>
     <div class="coords-linha">
       <label>Latitude
-        <input id="cadLat" placeholder="ex.: -15.826700" inputmode="decimal" value="-15.819000" aria-label="Ex.: -15.826700"></label>
+        <input id="cadLat" placeholder="ex.: -15.826700" inputmode="decimal" value="-15.819000" aria-label="Latitude da loja"></label>
       <label>Longitude
-        <input id="cadLng" placeholder="ex.: -48.113900" inputmode="decimal" value="-48.108000" aria-label="Ex.: -48.113900"></label>
+        <input id="cadLng" placeholder="ex.: -48.113900" inputmode="decimal" value="-48.108000" aria-label="Longitude da loja"></label>
     </div>
     <p id="cadLocalErro" class="erro-local" role="alert"></p>
     <button class="primario" onclick="criarLoja()">Criar loja e entrar</button>
@@ -685,22 +713,22 @@ document.documentElement.dataset.tema=__t;}catch(e){}</script>
     </div>
     <div id="novoPedido" style="display:none;margin-bottom:14px">
       <div class="linha-form">
-        <input id="npCodigo" placeholder="código" size="8" aria-label="Código">
-        <input id="npCliente" placeholder="cliente" style="flex:1" aria-label="Cliente">
+        <input id="npCodigo" placeholder="código" size="8" maxlength="32" aria-label="Código do pedido">
+        <input id="npCliente" placeholder="cliente" style="flex:1" maxlength="120" aria-label="Cliente">
       </div>
       <div class="linha-form" style="margin-top:8px">
-        <input id="npItens" placeholder="itens resumidos" style="flex:1" aria-label="Itens resumidos">
+        <input id="npItens" placeholder="itens resumidos" style="flex:1" maxlength="500" aria-label="Itens resumidos">
       </div>
       <div class="linha-form" style="margin-top:8px">
-        <input id="npEndereco" placeholder="endereço" style="flex:1" aria-label="Endereço">
-        <input id="npBairro" placeholder="bairro" size="14" aria-label="Bairro">
+        <input id="npEndereco" placeholder="endereço" style="flex:1" maxlength="300" aria-label="Endereço">
+        <input id="npBairro" placeholder="bairro" size="14" maxlength="80" aria-label="Bairro">
       </div>
       <div class="linha-form" style="margin-top:8px">
-        <input id="npLat" placeholder="lat" size="10" value="-15.819" aria-label="Lat">
-        <input id="npLng" placeholder="lng" size="10" value="-48.108" aria-label="Lng">
+        <input id="npLat" placeholder="latitude" size="10" value="-15.819" inputmode="decimal" aria-label="Latitude do cliente">
+        <input id="npLng" placeholder="longitude" size="10" value="-48.108" inputmode="decimal" aria-label="Longitude do cliente">
         <select id="npPagamento" aria-label="Forma de pagamento"><option value="online">já pago online</option><option value="dinheiro">dinheiro na entrega</option><option value="maquininha">levar maquininha</option></select>
-        <input id="npValor" placeholder="valor R$" size="8" aria-label="Valor R$">
-        <input id="npCodigoCliente" placeholder="código do cliente (opcional)" size="16" inputmode="numeric" autocomplete="off" aria-label="Código do cliente (opcional)">
+        <input id="npValor" placeholder="valor R$" size="8" inputmode="decimal" aria-label="Valor do pedido em reais">
+        <input id="npCodigoCliente" placeholder="código do cliente (opcional)" size="16" maxlength="32" inputmode="numeric" autocomplete="off" aria-label="Código do cliente (opcional)">
         <label class="check-bebida"><input type="checkbox" id="npBebida"> tem bebida</label>
         <button class="btn" onclick="lancarManual()">Lançar</button>
       </div>
@@ -731,19 +759,19 @@ document.documentElement.dataset.tema=__t;}catch(e){}</script>
     <h3>Adicionar motoboy pelo código</h3>
     <p class="desc">O motoboy cria a conta única dele no aplicativo (com identificação completa) e informa o código identificador (ex.: RC-ABCD-EFGH). Você convida por aqui e ele aceita no app — a loja não cadastra nem define a senha dele.</p>
     <div class="linha-form">
-      <input id="mbCodigo" placeholder="código do motoboy (RC-XXXX-XXXX)" style="flex:1" autocomplete="off" aria-label="Código identificador do motoboy">
-      <input id="mbDiaria" placeholder="diária proposta R$" size="10" value="80" aria-label="Diária proposta R$">
+      <input id="mbCodigo" placeholder="código do motoboy (RC-XXXX-XXXX)" style="flex:1" maxlength="20" autocomplete="off" aria-label="Código identificador do motoboy">
+      <input id="mbDiaria" placeholder="diária proposta R$" size="10" value="80" inputmode="decimal" aria-label="Diária proposta em reais">
       <button class="btn" onclick="convidarMotoboy()">Convidar</button>
     </div>
     <p class="dica-campo" id="mbPrevia"></p>
     <h3>Cadastrar administrador da loja</h3>
     <div class="linha-form">
-      <input id="usNome" placeholder="nome completo" style="flex:1" aria-label="Nome completo">
-      <input id="usLogin" placeholder="e-mail (login)" style="flex:1" autocomplete="email" aria-label="E-mail (login)">
+      <input id="usNome" placeholder="nome completo" style="flex:1" maxlength="120" aria-label="Nome completo">
+      <input id="usLogin" placeholder="e-mail (login)" style="flex:1" maxlength="160" autocomplete="email" aria-label="E-mail (login)">
     </div>
     <div class="linha-form" style="margin-top:8px">
       <span class="campo-senha">
-        <input id="usSenhaTemporaria" type="password" placeholder="Senha temporária (você digita e repassa)"
+        <input id="usSenhaTemporaria" type="password" maxlength="128" placeholder="Senha temporária (você digita e repassa)"
           autocomplete="new-password" aria-label="Senha temporária do usuário">
         <button type="button" class="mostrar-senha" onclick="alternarMostrarSenha('usSenhaTemporaria',this)">Mostrar</button>
       </span>
@@ -785,9 +813,13 @@ document.documentElement.dataset.tema=__t;}catch(e){}</script>
       <button type="button" data-tema-opcao="automatico" onclick="definirTema('automatico')">Automático</button>
     </div>
 
+    <h3>Notificações</h3>
+    <p class="desc">Avisos de chat e pedido novo neste aparelho, mesmo com a tela apagada.</p>
+    <button type="button" class="sec" onclick="ativarNotificacoes()">Ativar notificações neste aparelho</button>
+
     <h3>Dados da loja</h3>
     <div class="linha-form">
-      <input id="cfgNomeLoja" placeholder="nome da loja" style="flex:1"
+      <input id="cfgNomeLoja" placeholder="nome da loja" maxlength="120" style="flex:1"
         oninput="this.dataset.sujo='1'" aria-label="Nome da loja">
       <button class="btn cfg-admin" onclick="salvarConfiguracoes()">Salvar</button>
     </div>
@@ -799,9 +831,9 @@ document.documentElement.dataset.tema=__t;}catch(e){}</script>
         aria-label="Mapa para ajustar a localização da loja"></div>
       <div class="coords-linha">
         <label>Latitude
-          <input id="locLat" placeholder="ex.: -15.826700" inputmode="decimal" aria-label="Ex.: -15.826700"></label>
+          <input id="locLat" placeholder="ex.: -15.826700" inputmode="decimal" aria-label="Latitude da loja"></label>
         <label>Longitude
-          <input id="locLng" placeholder="ex.: -48.113900" inputmode="decimal" aria-label="Ex.: -48.113900"></label>
+          <input id="locLng" placeholder="ex.: -48.113900" inputmode="decimal" aria-label="Longitude da loja"></label>
       </div>
       <p id="locErro" class="erro-local" role="alert"></p>
       <div class="acoes-local">
@@ -850,7 +882,7 @@ document.documentElement.dataset.tema=__t;}catch(e){}</script>
           Abrir o Portal do Parceiro para autorizar</a></p>
       <p class="muted" id="cfgConectarExpira" style="text-align:center"></p>
       <div class="linha-form">
-        <input id="cfgAuthorizationCode" placeholder="cole aqui o código de autorização do portal"
+        <input id="cfgAuthorizationCode" placeholder="cole aqui o código de autorização do portal" maxlength="200"
           style="flex:1" autocomplete="off"
           onkeydown="if(event.key==='Enter')conectarIfoodConcluir()" aria-label="Cole aqui o código de autorização do portal">
         <button type="button" class="btn cfg-admin" onclick="conectarIfoodConcluir()">
@@ -865,8 +897,8 @@ document.documentElement.dataset.tema=__t;}catch(e){}</script>
       caçar esse código no portal: toque em <b>Testar conexão</b> abaixo e escolha a loja
       autorizada na lista.</p>
     <div class="linha-form">
-      <input id="cfgMerchantId" placeholder="ex.: 0a1b2c3d-0000-4000-8000-000000000000" style="flex:1"
-        oninput="this.dataset.sujo='1'" aria-label="Ex.: 0a1b2c3d-0000-4000-8000-000000000000">
+      <input id="cfgMerchantId" placeholder="ex.: 0a1b2c3d-0000-4000-8000-000000000000" maxlength="80" style="flex:1"
+        oninput="this.dataset.sujo='1'" aria-label="ID da loja no iFood (merchantId)">
       <button class="btn cfg-admin" onclick="salvarConfiguracoes()">Salvar</button>
     </div>
     <div class="acoes-local" style="margin-top:10px">
@@ -883,6 +915,14 @@ document.documentElement.dataset.tema=__t;}catch(e){}</script>
         <button type="button" class="sec" onclick="copiarDiagnosticoIfood()">Copiar diagnóstico</button>
       </div>
       <div id="cfgErrosIfood" class="diagnostico-ifood"></div>
+    </div>
+    <hr class="sep">
+    <h3>Dados e privacidade (LGPD)</h3>
+    <p class="desc">Exportar baixa os dados da loja em JSON. O expurgo apaga dados antigos
+      (pedidos e registros fora do prazo de guarda) — os dois pedem sua senha de administrador.</p>
+    <div class="acoes-local" style="margin-top:10px">
+      <button type="button" class="sec cfg-admin" onclick="exportarDadosLoja()">Exportar dados da loja (JSON)</button>
+      <button type="button" class="perigo cfg-admin" onclick="expurgarDadosLoja()">Expurgar dados antigos</button>
     </div>
     <h3>Como ligar o iFood (passo a passo)</h3>
     <ol class="passos-ifood">
@@ -943,7 +983,7 @@ document.documentElement.dataset.tema=__t;}catch(e){}</script>
       <div class="linha-form" style="flex-wrap:wrap">
         <select id="finMotoboy" style="flex:1;min-width:170px" aria-label="Motoboy do pagamento ou vale"></select>
         <select id="finTipo" aria-label="Tipo: pagamento ou vale"><option value="pagamento">pagamento</option><option value="vale">vale</option></select>
-        <input id="finValor" placeholder="valor R$" size="9" inputmode="decimal" aria-label="Valor R$">
+        <input id="finValor" placeholder="valor R$" size="9" inputmode="decimal" aria-label="Valor do pagamento ou vale em reais">
         <button class="btn-pagar-motoboy" onclick="solicitarFinanceiro()">Registrar pagamento</button>
       </div>
     </div>
@@ -968,14 +1008,14 @@ document.documentElement.dataset.tema=__t;}catch(e){}</script>
 <div id="chatPainel" role="dialog" aria-label="Chat com os motoboys">
   <div class="cab-chat">
     <button id="chatVoltar" onclick="voltarContatosChat()" style="display:none">‹ Contatos</button>
-    <b id="chatTitulo">Chat — motoboys ativos</b>
+    <b id="chatTitulo">Chat — motoboys</b>
     <button onclick="fecharChatFlutuante()" aria-label="Fechar chat">Fechar</button>
   </div>
   <div id="chatContatos"></div>
   <div id="chatConversa">
     <div id="chat"></div>
     <div class="chat-form">
-      <input id="chatTexto" placeholder="mensagem para o motoboy"
+      <input id="chatTexto" placeholder="mensagem para o motoboy" maxlength="500"
         onkeydown="if(event.key==='Enter')enviarChat()" aria-label="Mensagem para o motoboy">
       <button class="btn" onclick="enviarChat()">Enviar</button>
     </div>
@@ -986,8 +1026,8 @@ document.documentElement.dataset.tema=__t;}catch(e){}</script>
   <div style="max-width:400px;margin:9vh auto;background:var(--cartao);padding:30px 28px;border-radius:20px;box-shadow:var(--sombra);border:1px solid var(--linha)">
     <h2 style="margin:0 0 4px">Troque sua senha</h2>
     <p class="muted">Você entrou com uma senha temporária. Defina sua senha definitiva para continuar — 10+ caracteres, com letras e números.</p>
-    <input id="trocaSenhaAtual" type="password" placeholder="senha temporária atual" autocomplete="current-password" style="width:100%;margin:0 0 10px" aria-label="Senha temporária atual">
-    <input id="trocaSenhaNova" type="password" placeholder="nova senha" autocomplete="new-password" style="width:100%;margin:0 0 10px"
+    <input id="trocaSenhaAtual" type="password" placeholder="senha temporária atual" autocomplete="current-password" maxlength="128" style="width:100%;margin:0 0 10px" aria-label="Senha temporária atual">
+    <input id="trocaSenhaNova" type="password" placeholder="nova senha" autocomplete="new-password" maxlength="128" style="width:100%;margin:0 0 10px"
       onkeydown="if(event.key==='Enter')confirmarTrocaSenha()" aria-label="Nova senha">
     <button class="primario" style="width:100%;padding:13px;font-size:16px" onclick="confirmarTrocaSenha()">Salvar nova senha e entrar</button>
     <p id="trocaSenhaErro" style="color:var(--alerta);font-weight:600;min-height:1.2em"></p>
@@ -999,7 +1039,7 @@ document.documentElement.dataset.tema=__t;}catch(e){}</script>
     <h2 style="margin:0 0 4px">Resetar senha</h2>
     <p class="muted" id="resetSenhaTexto">Digite a nova senha temporária.</p>
     <span class="campo-senha" style="display:block">
-      <input id="resetSenhaNova" type="password" placeholder="Nova senha temporária"
+      <input id="resetSenhaNova" type="password" maxlength="128" placeholder="Nova senha temporária"
         autocomplete="new-password" aria-label="Nova senha temporária"
         onkeydown="if(event.key==='Enter')confirmarResetSenha()">
       <button type="button" class="mostrar-senha" onclick="alternarMostrarSenha('resetSenhaNova',this)">Mostrar</button>
@@ -1120,7 +1160,63 @@ document.addEventListener('focusout', ()=>{
     }
   }, 60);
 });
-const parseNumero = v => Number(String(v ?? '').trim().replace(',', '.'));
+// Número digitado em pt-BR: '1.234,56' e '80,50' valem; ponto sozinho é
+// decimal (coordenada -15.819). Inválido vira NaN — quem chama rejeita com
+// foco no campo, nunca manda null/NaN ao servidor (JSON viraria null).
+function parseNumero(v){
+  if(typeof v === 'number') return Number.isFinite(v) ? v : NaN;
+  let s = String(v ?? '').trim().replace(/\s+/g,'').replace(/^R\$/i,'');
+  if(!s) return NaN;
+  let sinal = 1;
+  if(s[0]==='-' || s[0]==='+'){ sinal = s[0]==='-' ? -1 : 1; s = s.slice(1); }
+  if(s.includes(',')){
+    const partes = s.split(',');
+    if(partes.length !== 2 || !/^\d+$/.test(partes[1])) return NaN;
+    if(!/^(\d{1,3}(\.\d{3})+|\d+)$/.test(partes[0])) return NaN;
+    s = partes[0].replace(/\./g,'') + '.' + partes[1];
+  } else if((s.match(/\./g)||[]).length > 1){
+    if(!/^\d{1,3}(\.\d{3})+$/.test(s)) return NaN; // milhar sem centavos
+    s = s.replace(/\./g,'');
+  }
+  if(!/^(\d+(\.\d+)?|\.\d+)$/.test(s)) return NaN;
+  return sinal * Number(s);
+}
+// Lê número de um campo com rejeição visível: toast de erro + foco + destaque.
+// Retorna {ok:true, valor} (valor undefined se opcional e vazio) ou {ok:false}.
+function lerNumero(campo, rotulo, opcoes){
+  const o = opcoes || {};
+  const texto = campo ? String(campo.value ?? '').trim() : '';
+  if(!texto){
+    if(o.opcional) return {ok:true, valor:undefined};
+    toast('Informe ' + rotulo + '.', true);
+  } else {
+    const valor = parseNumero(texto);
+    if(Number.isFinite(valor)
+       && (o.min===undefined || valor>=o.min) && (o.max===undefined || valor<=o.max)
+       && (!o.maiorQueZero || valor>0)){
+      campo.classList.remove('invalido');
+      return {ok:true, valor};
+    }
+    toast('Confira ' + rotulo + ': ' + (o.dica || 'use um número válido, ex.: 80,50') + '.', true);
+  }
+  if(campo){ campo.classList.add('invalido'); campo.focus(); if(campo.select) campo.select(); }
+  return {ok:false};
+}
+const STATUS_MOTOBOY = {na_loja:'Na loja', em_rota:'Em rota',
+  retornando:'Retornando à loja', pausado:'Pausado', offline:'Offline'};
+const rotuloStatusMotoboy = s => STATUS_MOTOBOY[s] || s || '';
+// Permissão de notificação só em gesto do usuário (botão em Configurações).
+async function ativarNotificacoes(){
+  if(!('Notification' in window)){
+    toast('Este navegador não suporta notificações. Use o aplicativo.', true); return;
+  }
+  try{
+    const p = await Notification.requestPermission();
+    toast(p==='granted' ? 'Notificações ativadas neste aparelho.'
+      : p==='denied' ? 'Notificações bloqueadas no navegador. Libere nas configurações do site para receber avisos.'
+      : 'Permissão não concedida. Toque de novo quando quiser ativar.', p!=='granted');
+  }catch(e){ toast('Não consegui pedir a permissão de notificações neste aparelho.', true); }
+}
 /* ===== Seletor de localização da loja (Leaflet + OpenStreetMap) =====
    Mesmo componente no cadastro da primeira loja e na edição em
    "Configurações": pin central — arrastar o mapa move o ponto, tocar no
@@ -1132,9 +1228,9 @@ const formatarCoordenada = v => Number(v).toFixed(6);
 function validarCoordenadas(latTexto, lngTexto){
   const lat = parseNumero(latTexto), lng = parseNumero(lngTexto);
   if(String(latTexto ?? '').trim()==='' || !Number.isFinite(lat) || lat < -90 || lat > 90)
-    return {ok:false, erro:'Latitude inválida: use um número entre -90 e 90 (ex.: -15.826700).'};
+    return {ok:false, campo:'lat', erro:'Latitude inválida: use um número entre -90 e 90 (ex.: -15.826700).'};
   if(String(lngTexto ?? '').trim()==='' || !Number.isFinite(lng) || lng < -180 || lng > 180)
-    return {ok:false, erro:'Longitude inválida: use um número entre -180 e 180 (ex.: -48.113900).'};
+    return {ok:false, campo:'lng', erro:'Longitude inválida: use um número entre -180 e 180 (ex.: -48.113900).'};
   return {ok:true, lat, lng};
 }
 const PIN_LOJA_SVG = '<svg class="pin-loja" width="38" height="46" viewBox="0 0 38 46" aria-hidden="true">'
@@ -1297,7 +1393,8 @@ function sincronizarEdicaoLocalizacao(){
 async function salvarLocalizacaoLoja(){
   const seletor = garantirSeletorEdicao();
   const v = seletor ? seletor.obter() : validarCoordenadas($('locLat').value, $('locLng').value);
-  if(!v.ok){ if(seletor) seletor.mostrarErro(v.erro); toast(v.erro, true); return; }
+  if(!v.ok){ if(seletor) seletor.mostrarErro(v.erro); toast(v.erro, true);
+    $(v.campo==='lng' ? 'locLng' : 'locLat').focus(); return; }
   try{
     const d = await api('/api/loja/localizacao', 'POST', {lat:v.lat, lng:v.lng});
     estado.loja.lat = d.loja.lat; estado.loja.lng = d.loja.lng;
@@ -1361,6 +1458,12 @@ async function entrar(){
   $('loginErro').textContent=''; travarBotaoEntrar(true);
   try{
     const d = await api('/api/login','POST',{login:$('loginUsuario').value,senha:$('loginSenha').value,manterConectado:$('manterConectado').checked,aparelhoId:aparelhoId(),aparelhoNome:'Painel da loja'});
+    if(d.usuario && d.usuario.perfil==='motoboy'){
+      // Login de motoboy aqui voltava sem mensagem: encerra a sessão criada
+      // e orienta usar o aplicativo do motoboy.
+      try{ await api('/api/logout','POST',{}); }catch(_){}
+      throw new Error('Este login é de motoboy. Use o aplicativo do motoboy (área do motoboy) para entrar — este painel é só da loja.');
+    }
     token = 'cookie'; localStorage.setItem('rotacerta_logado','1');
     if(d.trocarSenhaObrigatoria){ mostrarTrocaSenhaObrigatoria($('loginSenha').value); return; }
     mostrarCarregandoSessao(); // login certo: some o formulário, sem erro
@@ -1380,6 +1483,7 @@ async function criarLoja(){
   if(!local.ok){
     $('cadLocalErro').textContent = local.erro;
     $('cadastroErro').textContent = 'Confira a localização da loja no mapa antes de criar.';
+    $(local.campo==='lng' ? 'cadLng' : 'cadLat').focus();
     return;
   }
   try{
@@ -1549,7 +1653,7 @@ function cardPedido(p, ehAdmin){
       ${naFila?`
         ${p.status==='aguardando_confirmacao'?`<div class="obs">Confirme este pedido do jeito que a loja já faz no iFood (Gestor/PDV). Assim que confirmar, ele libera para despacho aqui. Para cancelar, use o painel do iFood.</div>`:''}
         <div class="rodape">
-          <input type="text" id="obs-${p.id}" placeholder="observação do logista" value="${esc(p.observacaoLoja||'')}" aria-label="Observação do logista">
+          <input type="text" id="obs-${p.id}" placeholder="observação do lojista" maxlength="500" value="${esc(p.observacaoLoja||'')}" aria-label="Observação do lojista">
           <label class="check-bebida"><input type="checkbox" id="beb-${p.id}" ${p.temBebida?'checked':''}> bebida</label>
           <button class="sec mini" onclick="editarPedido('${p.id}')">Salvar</button>
           ${p.status==='confirmado'?`<button class="btn mini" onclick="acaoPedido('${p.id}','pronto')">Marcar pronto</button>`:''}
@@ -1601,7 +1705,7 @@ function render(){
   if(badgeValores){ badgeValores.hidden = pendentesValores===0; badgeValores.textContent = pendentesValores; }
   renderValoresReceber();
   $('kpiSaldo').textContent = brl(saldoTotal);
-  $('motoboyDespacho').innerHTML = ativos.map(m=>`<option value="${m.id}">${esc(m.nome)} (${esc(m.status)})</option>`).join('')
+  $('motoboyDespacho').innerHTML = ativos.map(m=>`<option value="${m.id}">${esc(m.nome)} (${esc(rotuloStatusMotoboy(m.status))})</option>`).join('')
     || '<option value="">nenhum motoboy ativo</option>';
   if(motoboyDespachoSel && ativos.some(m=>m.id===motoboyDespachoSel))
     $('motoboyDespacho').value = motoboyDespachoSel;
@@ -1681,12 +1785,12 @@ function render(){
         <span class="status">${esc(rotuloPresenca[m.presenca] || m.statusVinculo || '')}</span>
         ${m.statusVinculo==='ativo'?`<label class="switch"><input type="checkbox" ${m.ativoHoje?'checked':''} onchange="ativar('${m.id}',this.checked)"> na escala</label>`:''}
       </div>
-      <div class="detalhes">Status <b>${esc(m.status)}</b> · fila ${m.ordemFila} · telefone ${esc(m.telefone)} · saldo <b>${brl(saldo)}</b> · CPF ${esc(m.cpf)}</div>
+      <div class="detalhes">Status <b>${esc(rotuloStatusMotoboy(m.status))}</b> · fila ${m.ordemFila} · telefone ${esc(m.telefone)} · saldo <b>${brl(saldo)}</b> · CPF ${esc(m.cpf)}</div>
       ${aviso15}
       ${['ativo','suspenso'].includes(m.statusVinculo)?`<div class="diaria-editor">
         <label for="diaria-${m.id}">Diária R$</label>
-        <input id="diaria-${m.id}" type="number" min="0" step="0.01" inputmode="decimal"
-          value="${Number(m.diaria).toFixed(2)}" aria-label="Diária de ${esc(m.nome)} em reais">
+        <input id="diaria-${m.id}" type="text" inputmode="decimal"
+          value="${Number(m.diaria).toFixed(2).replace('.',',')}" aria-label="Diária de ${esc(m.nome)} em reais">
         <button class="btn mini" onclick="salvarDiaria('${m.id}')">Salvar diária</button>
         <span class="nota">Diária deste vínculo (vale quando o turno não tem valor próprio). A mudança vale para os próximos lançamentos.</span>
       </div>`:''}
@@ -1878,11 +1982,11 @@ function renderEditorTabela(){
       <span class="titulo" id="faixaTitulo-${i}">Faixa de raio ${i+1}: até <b>${f.ateKm} km</b></span>
       <span class="campos">
         <label class="campo-num">Raio até
-          <input id="faixaRaioNum-${i}" type="number" min="0.1" max="200" step="0.1" inputmode="decimal"
+          <input id="faixaRaioNum-${i}" type="text" inputmode="decimal"
             value="${f.ateKm}" ${dis} oninput="editarFaixa(${i},'ateKm',this.value,this)"
             aria-label="Raio da faixa ${i+1} em km, digitável"> km</label>
         <label class="campo-num">R$
-          <input id="faixaValor-${i}" type="number" min="0" step="0.01" inputmode="decimal"
+          <input id="faixaValor-${i}" type="text" inputmode="decimal"
             value="${f.valor}" ${dis} oninput="editarFaixa(${i},'valor',this.value,this)"
             aria-label="Valor da faixa ${i+1}"></label>
         <button class="perigo mini" ${dis} onclick="removerFaixa(${i})">Remover</button>
@@ -1894,14 +1998,14 @@ function renderEditorTabela(){
     <div class="editor-linha ${i===regiaoSel?'sel':''}">
       <span class="titulo">Região</span>
       <span class="campos">
-        <input id="regiaoNome-${i}" type="text" value="${esc(r.nome)}" ${dis} style="width:140px"
+        <input id="regiaoNome-${i}" type="text" maxlength="80" value="${esc(r.nome)}" ${dis} style="width:140px"
           oninput="editarRegiao(${i},'nome',this.value,this)" aria-label="Nome da região">
         <label class="campo-num">Raio
-          <input id="regiaoRaioNum-${i}" type="number" min="0.1" max="100" step="0.1" inputmode="decimal"
+          <input id="regiaoRaioNum-${i}" type="text" inputmode="decimal"
             value="${r.raioKm}" ${dis} oninput="editarRegiao(${i},'raioKm',this.value,this)"
             aria-label="Raio da região em km, digitável"> km</label>
         <label class="campo-num">R$
-          <input id="regiaoValor-${i}" type="number" min="0" step="0.01" inputmode="decimal"
+          <input id="regiaoValor-${i}" type="text" inputmode="decimal"
             value="${r.valor}" ${dis} oninput="editarRegiao(${i},'valor',this.value,this)"
             aria-label="Valor da região"></label>
         <button class="perigo mini" ${dis} onclick="removerRegiao(${i})">Remover</button>
@@ -1969,6 +2073,8 @@ function adicionarFaixa(){
   desenharMapaRaios(); renderEditorTabela();
 }
 function removerFaixa(i){
+  const f = rascunho.faixas[i];
+  if(!confirm('Remover a faixa de raio até ' + f.ateKm + ' km (' + brl(f.valor) + ')? A remoção só vale ao salvar a nova versão.')) return;
   rascunho.faixas.splice(i,1); rascunhoSujo = true;
   desenharMapaRaios(); renderEditorTabela();
 }
@@ -1980,6 +2086,8 @@ function adicionarRegiao(){
   desenharMapaRaios(); renderEditorTabela();
 }
 function removerRegiao(i){
+  const r = rascunho.regioes[i];
+  if(!confirm('Remover a região "' + r.nome + '" (' + brl(r.valor) + ')? A remoção só vale ao salvar a nova versão.')) return;
   rascunho.regioes.splice(i,1); regiaoSel = -1; rascunhoSujo = true;
   desenharMapaRaios(); renderEditorTabela();
 }
@@ -2251,14 +2359,41 @@ async function escolherLojaIfood(merchantId){
 }
 async function desconectarIfood(){
   if(!confirm('Desconectar esta loja do iFood? Os tokens de autorização serão apagados (o merchantId fica guardado para reconectar depois).')) return;
+  const senha = prompt('Confirme sua senha de administrador para desconectar o iFood:');
+  if(senha===null) return;
   const res = $('cfgConectarResultado');
   try{
-    const d = await api('/api/ifood/desconectar','POST',{});
+    const d = await api('/api/ifood/desconectar','POST',{senhaConfirmacao:senha});
     if(res) res.textContent = '✓ ' + d.mensagem;
     toast(d.mensagem);
     mostrarEscolhaLojasIfood([]);
     recarregar();
   }catch(e){ if(res) res.textContent = '✗ ' + e.message; toast(e.message,true); }
+}
+async function exportarDadosLoja(){
+  const senha = prompt('Confirme sua senha de administrador para exportar os dados da loja:');
+  if(senha===null) return;
+  try{
+    const d = await api('/api/admin/exportar','POST',{senhaConfirmacao:senha});
+    const blob = new Blob([JSON.stringify(d, null, 2)], {type:'application/json'});
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'rotacerta-dados-da-loja.json';
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(()=>URL.revokeObjectURL(a.href), 4000);
+    toast('Dados da loja exportados em JSON.');
+  }catch(e){ toast(e.message,true); }
+}
+async function expurgarDadosLoja(){
+  if(!confirm('Expurgar dados antigos da loja? Registros fora do prazo de guarda são apagados de vez. Saldos e acertos abertos não são apagados.')) return;
+  const senha = prompt('Confirme sua senha de administrador para o expurgo:');
+  if(senha===null) return;
+  try{
+    const d = await api('/api/admin/expurgo','POST',{senhaConfirmacao:senha});
+    toast('Expurgo concluído: ' + (d.pedidosAnonimizados||0) + ' pedido(s) antigo(s) anonimizado(s) e '
+      + (d.mensagensApagadas||0) + ' mensagem(ns) antiga(s) apagada(s).');
+    recarregar();
+  }catch(e){ toast(e.message,true); }
 }
 async function copiarWebhook(){
   const url = $('cfgWebhookUrl') ? $('cfgWebhookUrl').textContent : '';
@@ -2266,7 +2401,10 @@ async function copiarWebhook(){
   catch(e){ toast('Copie manualmente: ' + url, true); }
 }
 async function recarregar(){ estado = await api('/api/estado'); render(); }
-async function alternarLoja(){ await api('/api/loja/aberta','POST',{aberta:!estado.loja.aberta}); recarregar(); }
+async function alternarLoja(){
+  try{ await api('/api/loja/aberta','POST',{aberta:!estado.loja.aberta}); recarregar(); }
+  catch(e){ toast(e.message,true); }
+}
 let atualizandoPedidos = false;
 async function atualizarPedidos(){
   if(atualizandoPedidos) return;
@@ -2290,10 +2428,18 @@ async function atualizarPedidos(){
   }
 }
 async function lancarManual(){
+  if(!$('npCodigo').value.trim()){ toast('Informe o código do pedido.',true); $('npCodigo').focus(); return; }
+  if(!$('npCliente').value.trim()){ toast('Informe o cliente.',true); $('npCliente').focus(); return; }
+  const lat = lerNumero($('npLat'), 'a latitude do cliente', {min:-90, max:90, dica:'use um número entre -90 e 90, ex.: -15,819'});
+  if(!lat.ok) return;
+  const lng = lerNumero($('npLng'), 'a longitude do cliente', {min:-180, max:180, dica:'use um número entre -180 e 180, ex.: -48,108'});
+  if(!lng.ok) return;
+  const valor = lerNumero($('npValor'), 'o valor do pedido', {opcional:true, min:0, max:1000000});
+  if(!valor.ok) return;
   try{
     await api('/api/pedidos','POST',{codigo:$('npCodigo').value,cliente:$('npCliente').value,itensResumo:$('npItens').value,
-      endereco:$('npEndereco').value,bairro:$('npBairro').value,lat:Number($('npLat').value),lng:Number($('npLng').value),
-      pagamento:$('npPagamento').value,valorPedido:Number($('npValor').value||0),temBebida:$('npBebida').checked,codigoClienteEsperado:$('npCodigoCliente').value.trim()||undefined});
+      endereco:$('npEndereco').value,bairro:$('npBairro').value,lat:lat.valor,lng:lng.valor,
+      pagamento:$('npPagamento').value,valorPedido:valor.valor ?? 0,temBebida:$('npBebida').checked,codigoClienteEsperado:$('npCodigoCliente').value.trim()||undefined});
     $('novoPedido').style.display='none'; recarregar(); toast('Pedido lançado na fila.');
   }catch(e){ toast(e.message,true); }
 }
@@ -2320,7 +2466,10 @@ async function decidirPagamentoCancelamento(id){
     recarregar();
   }catch(e){ toast(e.message,true); }
 }
-async function aprovarLoc(id,aprovar){ await api(`/api/pedidos/${id}/aprovar-localizacao`,'POST',{aprovar}); recarregar(); }
+async function aprovarLoc(id,aprovar){
+  try{ await api(`/api/pedidos/${id}/aprovar-localizacao`,'POST',{aprovar}); recarregar(); }
+  catch(e){ toast(e.message,true); recarregar(); }
+}
 let despachandoAgora = false;
 async function despachar(){
   if(despachandoAgora) return; // clique repetido não duplica despacho
@@ -2355,13 +2504,15 @@ async function despachar(){
     if(btn){ btn.disabled = false; btn.textContent = textoOriginal || 'Despachar'; }
   }
 }
-async function ativar(id,ativo){ await api(`/api/motoboys/${id}/ativo`,'POST',{ativo}); recarregar(); }
+async function ativar(id,ativo){
+  try{ await api(`/api/motoboys/${id}/ativo`,'POST',{ativo}); recarregar(); }
+  catch(e){ toast(e.message,true); recarregar(); }
+}
 async function salvarDiaria(id){
-  const campo = $('diaria-'+id);
-  const valor = parseNumero(campo.value);
-  if(!Number.isFinite(valor) || valor<0){ toast('Digite uma diária válida (zero ou maior).',true); campo.focus(); return; }
+  const lido = lerNumero($('diaria-'+id), 'a diária', {min:0, max:100000});
+  if(!lido.ok) return;
   try{
-    await api(`/api/motoboys/${id}/diaria`,'POST',{diaria:valor});
+    await api(`/api/motoboys/${id}/diaria`,'POST',{diaria:lido.valor});
     recarregar(); toast('Diária atualizada — vale para os próximos lançamentos.');
   }catch(e){ toast(e.message,true); }
 }
@@ -2439,14 +2590,28 @@ function senhaTemporariaValida(id){
 async function convidarMotoboy(){
   const codigo = $('mbCodigo').value.trim();
   if(!codigo){ toast('Digite o código identificador do motoboy.', true); $('mbCodigo').focus(); return; }
+  const diaria = lerNumero($('mbDiaria'), 'a diária proposta',
+    {maiorQueZero:true, max:100000, dica:'a diária precisa ser maior que zero, ex.: 80,50'});
+  if(!diaria.ok) return;
   try{
     const previa = await api('/api/loja/motoboys/convidar/previa','POST',{codigo});
-    $('mbPrevia').textContent = 'Confira: ' + previa.previa.nome +
-      (previa.previa.placa ? ' · placa ' + previa.previa.placa : '');
-    if(!confirm('Enviar convite para ' + previa.previa.nome + ' com diária de R$ ' +
-        $('mbDiaria').value + '? Ele aceita no aplicativo dele.')) return;
+    const p = previa.previa || {};
+    // Se a prévia um dia trouxer vínculo/identificação, avisa antes de enviar.
+    const avisos = [];
+    if(p.jaVinculado || p.statusVinculo==='ativo' || p.statusVinculo==='suspenso')
+      avisos.push('ele já está vinculado a esta loja');
+    if(p.convitePendente || p.statusVinculo==='pendente')
+      avisos.push('já há um convite pendente para ele');
+    if(p.identificacaoPendente)
+      avisos.push('a identificação dele está pendente (ele completa no aplicativo)');
+    $('mbPrevia').textContent = 'Confira: ' + p.nome +
+      (p.placa ? ' · placa ' + p.placa : '') +
+      (avisos.length ? ' — atenção: ' + avisos.join('; ') + '.' : '');
+    if(!confirm('Enviar convite para ' + p.nome + ' com diária de ' + brl(diaria.valor) +
+        '?' + (avisos.length ? '\n\nAtenção: ' + avisos.join('; ') + '.' : '') +
+        '\nEle aceita no aplicativo dele.')) return;
     const d = await api('/api/loja/motoboys/convidar','POST',
-      { codigo, diaria: parseNumero($('mbDiaria').value || 80) });
+      { codigo, diaria: diaria.valor });
     $('mbCodigo').value=''; $('mbPrevia').textContent='';
     recarregar(); toast(d.aviso || 'Convite enviado.');
   }catch(e){ toast(e.message,true); }
@@ -2456,9 +2621,11 @@ async function cadastrarUsuario(){
   if(!$('usLogin').value.trim()){ toast('E-mail (login): campo obrigatório.', true); $('usLogin').focus(); return; }
   const senhaTemporaria = senhaTemporariaValida('usSenhaTemporaria');
   if(senhaTemporaria === null) return;
+  const senha = prompt('Confirme sua senha de administrador para criar o usuário:');
+  if(senha===null) return;
   try{
     const d = await api('/api/usuarios','POST',{nome:$('usNome').value,login:$('usLogin').value,
-      perfil:'administrador',senhaTemporaria});
+      perfil:'administrador',senhaTemporaria,senhaConfirmacao:senha});
     $('usNome').value=''; $('usLogin').value=''; $('usSenhaTemporaria').value='';
     recarregar(); toast(d.aviso || 'Usuário cadastrado.');
   }catch(e){ toast(e.message,true); }
@@ -2484,8 +2651,10 @@ async function confirmarResetSenha(){
   const senhaTemporaria = senhaTemporariaValida('resetSenhaNova');
   if(senhaTemporaria === null) return;
   const rota = '/api/usuarios/' + resetSenhaAlvo.id + '/redefinir-senha';
+  const senha = prompt('Confirme sua senha de administrador para resetar a senha:');
+  if(senha===null) return;
   try{
-    const d = await api(rota,'POST',{senhaTemporaria});
+    const d = await api(rota,'POST',{senhaTemporaria, senhaConfirmacao:senha});
     fecharResetSenha();
     recarregar(); toast(d.aviso || 'Senha resetada.');
   }catch(e){ $('resetSenhaErro').textContent = e.message; }
@@ -2530,25 +2699,43 @@ async function emitirExtratoPdf(){
       {headers:{'X-RotaCerta':'1'}, credentials:'same-origin'});
     if(!r.ok){ const d = await r.json().catch(()=>({})); throw new Error(d.erro || ('HTTP '+r.status)); }
     const blob = await r.blob();
+    const disposicao = r.headers.get('Content-Disposition') || '';
+    const nomeArquivo = (disposicao.match(/filename\*?=(?:UTF-8'')?"?([^";]+)"?/i) || [])[1];
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
-    a.download = 'extrato-geral.pdf';
+    a.download = nomeArquivo ? decodeURIComponent(nomeArquivo) : 'extrato-geral.pdf';
     document.body.appendChild(a); a.click(); a.remove();
     setTimeout(()=>URL.revokeObjectURL(a.href), 4000);
     toast('PDF do extrato gerado.');
-  }catch(e){ toast(e.message); }
+  }catch(e){ toast(e.message,true); }
 }
 
 function prepararPagamento(motoboyId, saldo){
   $('finMotoboy').value = motoboyId;
-  $('finTipo').value = 'pagamento';
-  if(saldo > 0) $('finValor').value = saldo.toFixed(2).replace('.',',');
+  if(saldo > 0){
+    $('finTipo').value = 'pagamento';
+    $('finValor').value = saldo.toFixed(2).replace('.',',');
+  } else {
+    // Sem saldo a pagar, pagamento não faz sentido: sugere vale.
+    $('finTipo').value = 'vale';
+    $('finValor').value = '';
+    toast('Saldo ' + (saldo<0 ? 'negativo (' + brl(saldo) + ')' : 'zerado') +
+      ': deixei como vale (adiantamento). Confira o valor antes de registrar.');
+  }
   $('blocoPagamentoMotoboy').scrollIntoView({behavior:'smooth',block:'center'});
   setTimeout(()=>$('finValor').focus(), 350);
 }
 async function solicitarFinanceiro(){
+  const sel = $('finMotoboy');
+  if(!sel.value){ toast('Escolha o motoboy.',true); sel.focus(); return; }
+  const valor = lerNumero($('finValor'), 'o valor', {maiorQueZero:true, max:1000000});
+  if(!valor.ok) return;
+  const nome = sel.options[sel.selectedIndex]?.textContent || 'motoboy';
+  const tipo = $('finTipo').value;
+  if(!confirm('Registrar ' + (tipo==='vale' ? 'vale' : 'pagamento') + ' de ' +
+      brl(valor.valor) + ' para ' + nome + '?\nEle confirma o recebimento no aplicativo.')) return;
   try{
-    await api('/api/financeiro/solicitar','POST',{motoboyId:$('finMotoboy').value,tipo:$('finTipo').value,valor:parseNumero($('finValor').value)});
+    await api('/api/financeiro/solicitar','POST',{motoboyId:sel.value,tipo,valor:valor.valor});
     $('finValor').value=''; recarregar(); toast('Solicitação enviada — o motoboy confirma no app.');
   }catch(e){ toast(e.message,true); }
 }
@@ -2595,14 +2782,19 @@ function renderChatFlutuante(){
     $('chatVoltar').style.display = 'none';
     contatos.style.display = 'block';
     conversa.classList.remove('aberta');
-    const ativos = estado.motoboys.filter(m=>['ativo','suspenso','desligado'].includes(m.statusVinculo)
+    // Servidor recusa chat de vínculo não-ativo sem pendência de acerto:
+    // a lista esconde desligado/suspenso sem pendência (mesma regra).
+    const comPendencia = m =>
+      (estado.resumo?.saldoPorMotoboy?.[m.id] ?? 0) !== 0
       || (estado.saldosADevolver||[]).some(x=>x.motoboyId===m.id && x.status==='pendente')
-      || (estado.resumo?.saldoPorMotoboy?.[m.id] ?? 0) !== 0);
+      || (estado.solicitacoes||[]).some(x=>x.motoboyId===m.id && x.status==='pendente')
+      || estado.pedidos.some(p=>p.motoboyId===m.id && p.pagamentoRotaCancelada?.status==='pendente');
+    const ativos = estado.motoboys.filter(m=>m.statusVinculo==='ativo' || comPendencia(m));
     contatos.innerHTML = ativos.map(m=>{
       const naoLidas = estado.chatNaoLidasPorMotoboy?.[m.id] || 0;
       return `<button class="contato-chat" onclick="selecionarContatoChat('${m.id}')">
         <span class="avatar">${esc(iniciais(m.nome))}</span>
-        <span class="nome">${esc(m.nome)}<br><span class="muted" style="font-weight:400;font-size:12.5px">${esc(m.status)}</span></span>
+        <span class="nome">${esc(m.nome)}<br><span class="muted" style="font-weight:400;font-size:12.5px">${esc(rotuloStatusMotoboy(m.status))}${m.statusVinculo==='desligado'?' · desligado (acerto aberto)':''}</span></span>
         ${naoLidas?`<span class="bolinha">${naoLidas}</span>`:''}
       </button>`;
     }).join('') || '<p class="muted" style="text-align:center;padding:18px">Nenhum motoboy vinculado.</p>';
@@ -2620,9 +2812,13 @@ function renderChatFlutuante(){
   $('chat').scrollTop = $('chat').scrollHeight;
 }
 async function enviarChat(){
-  if(!chatMotoboySel || !$('chatTexto').value.trim()) return;
-  await api('/api/chat','POST',{motoboyId:chatMotoboySel,texto:$('chatTexto').value});
-  $('chatTexto').value=''; recarregar();
+  const texto = $('chatTexto').value.trim();
+  if(!texto) return;
+  if(!chatMotoboySel){ toast('Escolha um motoboy na lista de contatos para enviar.',true); return; }
+  try{
+    await api('/api/chat','POST',{motoboyId:chatMotoboySel,texto});
+    $('chatTexto').value=''; recarregar();
+  }catch(e){ toast(e.message,true); }
 }
 let motoboyValoresSel = '';
 function renderValoresReceber(){
@@ -2661,7 +2857,7 @@ async function confirmarRecebimentoValor(id, codigo, valor){
     await api(`/api/saldos-a-devolver/${id}/confirmar`,'POST',{});
     toast('Recebimento confirmado.');
     recarregar();
-  }catch(e){ toast(e.message); }
+  }catch(e){ toast(e.message,true); }
 }
 function prazoDevolucaoTexto(p){
   const canceladoEm = p.pagamentoRotaCancelada?.canceladoEm;
@@ -2681,15 +2877,15 @@ async function pedidoNaoDevolvido(id, codigo, valorPedido){
   let valor = valorPedido;
   if(opcao !== 'nenhum' && !(valor > 0)){
     const informado = prompt('Valor do pedido desconhecido. Informe o valor (R$) para o desconto:');
-    valor = Number(String(informado||'').replace(',', '.'));
-    if(!(valor > 0)){ toast('Informe um valor válido ou escolha não descontar.'); return; }
+    valor = parseNumero(informado);
+    if(!(valor > 0)){ toast('Informe um valor válido (ex.: 80,50) ou escolha não descontar.',true); return; }
   }
   if(!confirm(`Encerrar o pedido #${codigo} como não devolvido (${opcao==='nenhum'?'sem desconto':opcao==='parcial'?'desconto de metade':'desconto total'})? Ele sai das telas e fica no extrato.`)) return;
   try{
     await api(`/api/pedidos/${id}/nao-devolvido`,'POST',{opcao, valorPedido: valor});
     toast('Pedido encerrado como não devolvido.');
     recarregar();
-  }catch(e){ toast(e.message); }
+  }catch(e){ toast(e.message,true); }
 }
 async function retornarPedido(id, codigo){
   if(!confirm('Retornar o pedido '+codigo+' para a fila para trocar de motoboy?\n\nIsso desfaz só o despacho aqui no RotaCerta — nada é comunicado ao iFood e nenhuma taxa é gerada por esse despacho.')) return;
@@ -2711,14 +2907,37 @@ function renderEditorTurnos(){
     </div>`).join('');
 }
 async function salvarTurnos(){
-  const turnos = ['manha','tarde','noite'].map(id=>({
-    id,
-    ativo: $('turno-ativo-'+id).checked,
-    inicio: $('turno-inicio-'+id).value,
-    fim: $('turno-fim-'+id).value,
-    valorDiaria: $('turno-valor-'+id).value.trim() === '' ? undefined : parseNumero($('turno-valor-'+id).value),
-  }));
   try{
+    const nomes = {manha:'Manhã', tarde:'Tarde', noite:'Noite'};
+    const turnos = [];
+    for(const id of ['manha','tarde','noite']){
+      const valor = lerNumero($('turno-valor-'+id), 'a diária do turno ' + nomes[id],
+        {opcional:true, min:0, max:100000});
+      if(!valor.ok) return;
+      turnos.push({ id, ativo: $('turno-ativo-'+id).checked,
+        inicio: $('turno-inicio-'+id).value, fim: $('turno-fim-'+id).value,
+        valorDiaria: valor.valor });
+    }
+    const ativos = turnos.filter(t=>t.ativo);
+    if(!ativos.length && !confirm('Nenhum turno ativo: a diária não entra para ninguém. Salvar assim mesmo?')) return;
+    // Sobreposição de horários entre turnos ativos (noite pode virar o dia).
+    const minutos = h => { const [a,b] = String(h||'').split(':').map(Number);
+      return Number.isFinite(a) && Number.isFinite(b) ? a*60+b : NaN; };
+    const intervalos = ativos.map(t=>{
+      let ini = minutos(t.inicio), fim = minutos(t.fim);
+      if(fim <= ini) fim += 24*60;
+      return {nome:nomes[t.id], ini, fim};
+    }).filter(t=>Number.isFinite(t.ini) && Number.isFinite(t.fim));
+    const sobrepostos = [];
+    for(let i=0;i<intervalos.length;i++) for(let j=i+1;j<intervalos.length;j++){
+      const a = intervalos[i], b = intervalos[j];
+      const cruza = (x,y) => x.ini < y.fim && y.ini < x.fim;
+      if(cruza(a,b) || cruza(a,{ini:b.ini+1440,fim:b.fim+1440})
+         || cruza(b,{ini:a.ini+1440,fim:a.fim+1440}))
+        sobrepostos.push(a.nome + ' × ' + b.nome);
+    }
+    if(sobrepostos.length && !confirm('Turnos com horários sobrepostos: ' +
+        sobrepostos.join(', ') + '. A diária vale uma vez por turno. Salvar assim mesmo?')) return;
     await api('/api/loja/turnos','POST',{turnos});
     toast('Turnos salvos. A diária passa a valer por turno a partir das próximas rotas.');
     recarregar();
@@ -2726,8 +2945,10 @@ async function salvarTurnos(){
 }
 async function salvarTabela(){
   if(estado.loja.aberta){ toast('Feche a loja para alterar a tabela de valores.',true); return; }
-  if(document.querySelector('#editorTabela input.invalido')){
-    toast('Confira os campos destacados: raio maior que zero e valor zero ou maior.',true); return;
+  const campoInvalido = document.querySelector('#editorTabela input.invalido');
+  if(campoInvalido){
+    toast('Confira os campos destacados: raio maior que zero e valor zero ou maior (ex.: 10,50).',true);
+    campoInvalido.focus(); if(campoInvalido.select) campoInvalido.select(); return;
   }
   try{
     const corpo = {faixas:[...rascunho.faixas].sort((a,b)=>a.ateKm-b.ateKm), regioes:rascunho.regioes};

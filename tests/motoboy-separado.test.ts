@@ -87,7 +87,7 @@ test("despachante eliminado: login encerrado e rota some", async () => {
   assert.ok(estado.dados.usuarios.every((u: any) => u.perfil === "administrador"));
   const criar = await chamar("/api/usuarios", {
     metodo: "POST", token: admin.dados.token,
-    corpo: { nome: "X", login: "x@loja.demo", perfil: "despachante", senhaTemporaria: "senhaForte123" },
+    corpo: { nome: "X", login: "x@loja.demo", perfil: "despachante", senhaTemporaria: "senhaForte123", senhaConfirmacao: "admin123" },
   });
   assert.equal(criar.status, 400);
 });

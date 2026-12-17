@@ -68,8 +68,16 @@ export function criarPool(): PoolMinimo {
 
 // ------------------------------------------------------------- migrations
 // Versionadas e idempotentes: cada versão roda uma vez, registrada em
-// schema_migracoes. Nunca editar uma migration já aplicada — criar a próxima.
-export const MIGRACOES: { versao: number; sql: string }[] = [
+// schema_migracoes, na MESMA transação do registro (ver migrar). Nunca
+// editar uma migration já aplicada — criar a próxima. `executar` é o
+// passo em código de migrations que precisam consultar o estado antes
+// (guardas que SQL puro não expressa sem plpgsql).
+export interface Migracao {
+  versao: number;
+  sql: string;
+  executar?: (tx: Consultavel) => Promise<void>;
+}
+export const MIGRACOES: Migracao[] = [
   {
     versao: 1,
     sql: `
@@ -544,27 +552,144 @@ ALTER TABLE sessoes ADD COLUMN IF NOT EXISTS conta_motoboy_id TEXT REFERENCES co
 ALTER TABLE sessoes ALTER COLUMN usuario_id DROP NOT NULL;
 ALTER TABLE sessoes ALTER COLUMN loja_id DROP NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_sessoes_conta_motoboy ON sessoes(conta_motoboy_id);
-ALTER TABLE sessoes ADD CONSTRAINT sessoes_um_dono
-  CHECK ((usuario_id IS NOT NULL) <> (conta_motoboy_id IS NOT NULL));
 `,
+    // A constraint sessoes_um_dono sai do SQL puro e entra guardada por
+    // pg_constraint (garantirConstraintSessoesUmDono): se uma subida
+    // antiga aplicou a v15 e morreu antes de registrar, a reaplicação
+    // não pode derrubar a subida com "constraint already exists".
+    executar: garantirConstraintSessoesUmDono,
+  },
+  {
+    // Um merchantId do iFood pertence a UMA loja só: índice único parcial
+    // em lojas(ifood_merchant_id). NÃO é SQL puro porque, se produção já
+    // tiver merchantId duplicado entre lojas, CREATE UNIQUE INDEX
+    // derrubaria a subida — e dado nenhum pode ser apagado/mesclado
+    // automaticamente para "resolver". O passo garantidor roda em toda
+    // subida (ver migrar/garantirIndiceMerchantUnico): sem duplicados,
+    // cria o índice; com duplicados, registra em auditoria + log e segue
+    // SEM o índice até a plataforma resolver o vínculo duplicado — na
+    // subida seguinte à resolução, o índice nasce sozinho.
+    versao: 16,
+    sql: "",
   },
 ];
 
-export async function migrar(pool: Consultavel): Promise<void> {
-  await pool.query(
-    "CREATE TABLE IF NOT EXISTS schema_migracoes (versao INTEGER PRIMARY KEY, aplicada_em TEXT NOT NULL)",
+// Constraint de dono único da sessão, idempotente: só adiciona se ainda
+// não existir em pg_constraint (reaplicação de migration parcial).
+async function garantirConstraintSessoesUmDono(tx: Consultavel): Promise<void> {
+  const { rows } = await tx.query(
+    "SELECT conname FROM pg_constraint WHERE conname = 'sessoes_um_dono'",
   );
-  const { rows } = await pool.query("SELECT versao FROM schema_migracoes");
-  const aplicadas = new Set(rows.map((r) => Number(r.versao)));
-  for (const m of MIGRACOES) {
-    if (aplicadas.has(m.versao)) continue;
-    await pool.query(m.sql);
-    await pool.query("INSERT INTO schema_migracoes (versao, aplicada_em) VALUES ($1, $2)", [
-      m.versao,
-      agora(),
-    ]);
+  if (rows.length > 0) return;
+  try {
+    await tx.query(
+      `ALTER TABLE sessoes ADD CONSTRAINT sessoes_um_dono
+         CHECK ((usuario_id IS NOT NULL) <> (conta_motoboy_id IS NOT NULL))`,
+    );
+  } catch (e) {
+    // Corrida/ambiente onde pg_constraint não reflete a constraint
+    // (pg-mem dos testes): já existir não é erro de subida.
+    const erro = e as { code?: string; message?: string };
+    if (erro.code === "42710" || /already exists/i.test(erro.message ?? "")) return;
+    throw e;
   }
-  await migrarMotoboysLegados(pool);
+}
+
+// Índice único parcial do merchantId, protegido contra duplicados
+// pré-existentes (ver migration 16). Devolve true se o índice está
+// garantido; false se seguiu sem ele por duplicidade (registrado).
+async function garantirIndiceMerchantUnico(
+  tx: Consultavel,
+  { registrarAuditoria = false }: { registrarAuditoria?: boolean } = {},
+): Promise<boolean> {
+  const { rows } = await tx.query(
+    `SELECT ifood_merchant_id, COUNT(*) AS total FROM lojas
+      WHERE ifood_merchant_id IS NOT NULL
+      GROUP BY ifood_merchant_id`,
+  );
+  const duplicados = rows.filter((r) => Number(r.total) > 1);
+  if (duplicados.length > 0) {
+    console.error(
+      `[migracao] ${duplicados.length} merchantId(s) do iFood vinculados a mais de uma loja: ` +
+        "índice único NÃO criado (nenhum vínculo foi apagado). " +
+        "Resolva a duplicidade e reinicie: o índice é criado na próxima subida.",
+    );
+    if (registrarAuditoria) {
+      await auditar(tx, null, null, "migracao.merchant_duplicado_sem_indice", {
+        totalDuplicados: duplicados.length,
+        merchantIdsDuplicados: duplicados
+          .map((r) => String(r.ifood_merchant_id))
+          .slice(0, 20),
+      });
+    }
+    return false;
+  }
+  await tx.query(
+    `CREATE UNIQUE INDEX IF NOT EXISTS idx_lojas_ifood_merchant_unico
+       ON lojas(ifood_merchant_id) WHERE ifood_merchant_id IS NOT NULL`,
+  );
+  return true;
+}
+
+// Chave fixa do advisory lock das migrations (namespace próprio do app).
+const LOCK_MIGRACOES = 727_272_727;
+
+// Sobe o schema com segurança para duas instâncias subindo juntas:
+// advisory lock transacional serializa quem migra (a outra espera e
+// depois vê tudo aplicado), e cada migration + seu registro em
+// schema_migracoes vivem na MESMA transação — morrer no meio não deixa
+// migration aplicada sem registro (nem registro sem migration), então a
+// próxima subida reaplica ou pula, sem estado parcial. DDL do PostgreSQL
+// é transacional; CREATE INDEX aqui é o comum (não CONCURRENTLY, que não
+// roda em transação) — tabelas do RotaCerta são pequenas.
+export async function migrar(pool: Consultavel): Promise<void> {
+  const executar = async (tx: Consultavel): Promise<void> => {
+    try {
+      await tx.query("SELECT pg_advisory_xact_lock($1)", [LOCK_MIGRACOES]);
+    } catch (e) {
+      // pg-mem (testes) não implementa advisory lock. No PostgreSQL real
+      // a função sempre existe; qualquer outro erro continua fatal.
+      const mensagem = (e as Error)?.message ?? "";
+      if (!/pg_advisory_xact_lock/.test(mensagem)) throw e;
+      console.warn("[migracao] pg_advisory_xact_lock indisponível neste ambiente; seguindo sem lock");
+    }
+    // Sob o advisory lock não há corrida pela criação; consultar antes
+    // evita depender de CREATE TABLE IF NOT EXISTS repetido.
+    const tabelaMigracoes = await tx.query(
+      "SELECT table_name FROM information_schema.tables WHERE table_name = 'schema_migracoes'",
+    );
+    if (tabelaMigracoes.rows.length === 0) {
+      await tx.query(
+        "CREATE TABLE schema_migracoes (versao INTEGER PRIMARY KEY, aplicada_em TEXT NOT NULL)",
+      );
+    }
+    const { rows } = await tx.query("SELECT versao FROM schema_migracoes");
+    const aplicadas = new Set(rows.map((r) => Number(r.versao)));
+    let v16AplicadaAgora = false;
+    for (const m of MIGRACOES) {
+      if (aplicadas.has(m.versao)) continue;
+      if (m.sql.trim()) await tx.query(m.sql);
+      await m.executar?.(tx);
+      await tx.query("INSERT INTO schema_migracoes (versao, aplicada_em) VALUES ($1, $2)", [
+        m.versao,
+        agora(),
+      ]);
+      if (m.versao === 16) v16AplicadaAgora = true;
+    }
+    // Índice único do merchantId: tentado em toda subida (migration 16),
+    // para nascer sozinho depois que uma duplicidade for resolvida.
+    // Auditoria só na primeira aplicação, para não repetir a cada boot.
+    await garantirIndiceMerchantUnico(tx, { registrarAuditoria: v16AplicadaAgora });
+    await migrarMotoboysLegados(tx);
+  };
+  const comConnect = pool as PoolMinimo;
+  if (typeof comConnect.connect === "function") {
+    await emTransacao(comConnect, executar);
+  } else {
+    // Consultável sem connect (transação do chamador): roda nela; lock e
+    // atomicidade são os da transação externa.
+    await executar(pool);
+  }
 }
 
 // Migração de dados do desenho novo (idempotente, roda a cada subida e só
@@ -1059,7 +1184,8 @@ export async function salvarLoja(
   antes?: FotografiaLoja,
 ): Promise<void> {
   const lojaId = b.loja.id;
-  if (!antes || antes.loja !== retrato(b.loja)) {
+  if (!antes) {
+    // Sem fotografia (loja nova/seed): estado é a fonte, grava inteiro.
     await tx.query(
       `INSERT INTO lojas (id, nome, aberta, lat, lng, ifood_merchant_id, criada_em, turnos)
        VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
@@ -1069,6 +1195,33 @@ export async function salvarLoja(
       [lojaId, b.loja.nome, b.loja.aberta, b.loja.lat, b.loja.lng, b.loja.ifoodMerchantId ?? null, b.loja.criadaEm ?? agora(),
        b.loja.turnos ? JSON.stringify(b.loja.turnos) : null],
     );
+  } else if (antes.loja !== retrato(b.loja)) {
+    // Com fotografia: grava SÓ os campos que mudaram nesta operação.
+    // ifood_merchant_id fora do upsert cego: vínculo novo gravado por
+    // escrita direta (definirMerchantIdLoja) não é sobrescrito por
+    // estado velho que só mudou, por exemplo, o nome da loja; ele só é
+    // gravado aqui quando a própria operação o alterou (configurações).
+    const lojaAntes = JSON.parse(antes.loja) as Record<string, unknown>;
+    const camposLoja: [string, string, unknown][] = [
+      ["nome", "nome", b.loja.nome],
+      ["aberta", "aberta", b.loja.aberta],
+      ["lat", "lat", b.loja.lat],
+      ["lng", "lng", b.loja.lng],
+      ["ifoodMerchantId", "ifood_merchant_id", b.loja.ifoodMerchantId ?? null],
+      ["turnos", "turnos", b.loja.turnos ? JSON.stringify(b.loja.turnos) : null],
+    ];
+    const mudancas = camposLoja.filter(
+      ([campo, , valor]) =>
+        retrato(lojaAntes[campo] ?? null) !==
+        retrato(campo === "turnos" ? (b.loja.turnos ?? null) : valor),
+    );
+    if (mudancas.length) {
+      await tx.query(
+        `UPDATE lojas SET ${mudancas.map(([, coluna], i) => `${coluna} = $${i + 2}`).join(", ")}
+          WHERE id = $1`,
+        [lojaId, ...mudancas.map(([, , valor]) => valor)],
+      );
+    }
   }
   // Vínculo sem conta (massa antiga/seed): cria ou reaproveita a conta
   // global pelo telefone, com a senha do usuário-motoboy antigo quando
@@ -1135,6 +1288,47 @@ export async function salvarLoja(
     ["nome", "senha_hash", "perfil", "motoboy_id", "ativo", "desativado_em",
      "desativado_por", "senha_temporaria"],
   );
+  // Vínculos: novo entra inteiro (upsert); existente grava SÓ os campos
+  // que mudaram nesta operação. O upsert cego anterior reescrevia todas
+  // as colunas do registro alterado a partir do estado carregado — um
+  // aceite de convite gravado por escrita direta (status_vinculo) era
+  // revertido se qualquer outro campo do vínculo mudasse na mesma
+  // janela, e localizacao virava NULL quando o estado carregado a
+  // mascarava (loja não ativa dele) e outro campo mudava. Campo gerido
+  // por escrita direta só é gravado aqui se a própria operação o mudou.
+  // Identidade (nome/telefone/placa/cpf) nunca é atualizada pelo estado
+  // da loja: a fonte é a conta global.
+  type MotoboyEstado = Banco["motoboys"][number];
+  const camposVinculo = (
+    m: MotoboyEstado,
+  ): { campo: string; coluna: string; valor: unknown; comparacao: unknown }[] => [
+    { campo: "ativoHoje", coluna: "ativo_hoje", valor: m.ativoHoje, comparacao: m.ativoHoje },
+    { campo: "status", coluna: "status", valor: m.status, comparacao: m.status },
+    { campo: "ordemFila", coluna: "ordem_fila", valor: m.ordemFila, comparacao: m.ordemFila },
+    { campo: "diaria", coluna: "diaria", valor: m.diaria, comparacao: m.diaria },
+    { campo: "diariaAlteradaEm", coluna: "diaria_alterada_em", valor: m.diariaAlteradaEm ?? null, comparacao: m.diariaAlteradaEm ?? null },
+    { campo: "diariaAlteradaPor", coluna: "diaria_alterada_por", valor: m.diariaAlteradaPor ?? null, comparacao: m.diariaAlteradaPor ?? null },
+    { campo: "localizacao", coluna: "localizacao", valor: m.localizacao ? JSON.stringify(m.localizacao) : null, comparacao: m.localizacao ?? null },
+    { campo: "desativado", coluna: "desativado", valor: m.desativado === true, comparacao: m.desativado === true },
+    { campo: "desativadoEm", coluna: "desativado_em", valor: m.desativadoEm ?? null, comparacao: m.desativadoEm ?? null },
+    { campo: "desativadoPor", coluna: "desativado_por", valor: m.desativadoPor ?? null, comparacao: m.desativadoPor ?? null },
+    { campo: "contaId", coluna: "conta_id", valor: m.contaId ?? null, comparacao: m.contaId ?? null },
+    { campo: "statusVinculo", coluna: "status_vinculo", valor: m.statusVinculo ?? (m.desativado ? "desligado" : "ativo"), comparacao: m.statusVinculo ?? (m.desativado ? "desligado" : "ativo") },
+    { campo: "convidadoPor", coluna: "convidado_por", valor: m.convidadoPor ?? null, comparacao: m.convidadoPor ?? null },
+    { campo: "convidadoEm", coluna: "convidado_em", valor: m.convidadoEm ?? null, comparacao: m.convidadoEm ?? null },
+    { campo: "conviteExpiraEm", coluna: "convite_expira_em", valor: m.conviteExpiraEm ?? null, comparacao: m.conviteExpiraEm ?? null },
+    { campo: "respondidoEm", coluna: "respondido_em", valor: m.respondidoEm ?? null, comparacao: m.respondidoEm ?? null },
+    { campo: "ultimaAtividadeEm", coluna: "ultima_atividade_em", valor: m.ultimaAtividadeEm ?? null, comparacao: m.ultimaAtividadeEm ?? null },
+    { campo: "desligadoEm", coluna: "desligado_em", valor: m.desligadoEm ?? null, comparacao: m.desligadoEm ?? null },
+    { campo: "desligadoPor", coluna: "desligado_por", valor: m.desligadoPor ?? null, comparacao: m.desligadoPor ?? null },
+    { campo: "desligamentoMotivo", coluna: "desligamento_motivo", valor: m.desligamentoMotivo ?? null, comparacao: m.desligamentoMotivo ?? null },
+    { campo: "bloqueadoPeloMotoboy", coluna: "bloqueado_pelo_motoboy", valor: m.bloqueadoPeloMotoboy === true, comparacao: m.bloqueadoPeloMotoboy === true },
+    { campo: "aviso15DiasEm", coluna: "aviso_15_dias_em", valor: m.aviso15DiasEm ?? null, comparacao: m.aviso15DiasEm ?? null },
+  ];
+  const motoboysAlterados = alterados(b.motoboys, antes?.motoboys, (m) => m.id);
+  const motoboysNovos = antes
+    ? motoboysAlterados.filter((m) => !antes.motoboys.has(m.id))
+    : motoboysAlterados;
   await upsertEmLote(
     tx,
     "motoboys",
@@ -1144,7 +1338,7 @@ export async function salvarLoja(
      "convidado_por", "convidado_em", "convite_expira_em", "respondido_em",
      "ultima_atividade_em", "desligado_em", "desligado_por", "desligamento_motivo",
      "bloqueado_pelo_motoboy", "aviso_15_dias_em"],
-    alterados(b.motoboys, antes?.motoboys, (m) => m.id).map((m) => [
+    motoboysNovos.map((m) => [
       m.id, lojaId, m.nome, m.telefone, m.placa, cifrar(m.cpf), m.ativoHoje, m.status,
       m.ordemFila, m.diaria, m.diariaAlteradaEm ?? null, m.diariaAlteradaPor ?? null,
       m.localizacao ? JSON.stringify(m.localizacao) : null,
@@ -1156,8 +1350,6 @@ export async function salvarLoja(
       m.bloqueadoPeloMotoboy === true, m.aviso15DiasEm ?? null,
     ]),
     "(id)",
-    // Identidade (nome/telefone/placa/cpf) NÃO é atualizada pelo estado da
-    // loja: a fonte é a conta global. Aqui só o vínculo muda.
     ["ativo_hoje", "status", "ordem_fila",
      "diaria", "diaria_alterada_em", "diaria_alterada_por", "localizacao", "desativado",
      "desativado_em", "desativado_por", "conta_id", "status_vinculo", "convidado_por",
@@ -1165,6 +1357,23 @@ export async function salvarLoja(
      "desligado_em", "desligado_por", "desligamento_motivo", "bloqueado_pelo_motoboy",
      "aviso_15_dias_em"],
   );
+  if (antes) {
+    for (const m of motoboysAlterados) {
+      const retratoAntes = antes.motoboys.get(m.id);
+      if (!retratoAntes) continue; // novo: já entrou inteiro acima
+      const vinculoAntes = JSON.parse(retratoAntes) as Record<string, unknown>;
+      const mudancas = camposVinculo(m).filter(
+        ({ campo, comparacao }) =>
+          retrato(vinculoAntes[campo] ?? null) !== retrato(comparacao ?? null),
+      );
+      if (!mudancas.length) continue;
+      await tx.query(
+        `UPDATE motoboys SET ${mudancas.map(({ coluna }, i) => `${coluna} = $${i + 3}`).join(", ")}
+          WHERE id = $1 AND loja_id = $2`,
+        [m.id, lojaId, ...mudancas.map(({ valor }) => valor)],
+      );
+    }
+  }
   await apagarRemovidos(tx, "motoboys", lojaId, removidos(b.motoboys, antes?.motoboys, (m) => m.id));
   await upsertEmLote(
     tx,
@@ -2311,6 +2520,17 @@ export async function loginBloqueado(
     [login, ip],
   );
   const ate = rows[0]?.bloqueado_ate;
+  if (ate && ate <= agora()) {
+    // Bloqueio vencido: zera o contador. Sem isto, a primeira falha
+    // depois do vencimento somava nas tentativas antigas e rebloqueava
+    // na hora, sem as novas tentativas a que o usuário tem direito.
+    await pool.query(
+      `UPDATE login_falhas SET tentativas = 0, bloqueado_ate = NULL
+        WHERE login = $1 AND ip = $2 AND bloqueado_ate IS NOT NULL AND bloqueado_ate <= $3`,
+      [login, ip, agora()],
+    );
+    return false;
+  }
   return Boolean(ate && ate > agora());
 }
 
@@ -2320,13 +2540,20 @@ export async function registrarFalhaLogin(
   ip: string,
 ): Promise<void> {
   // Incremento atômico no banco: falhas simultâneas não se perdem numa
-  // leitura-e-escrita (que subcontava e adiava o bloqueio).
+  // leitura-e-escrita (que subcontava e adiava o bloqueio). Bloqueio já
+  // vencido recomeça a contagem do 1 (mesma regra de loginBloqueado,
+  // para o caminho que registra falha sem consultar o bloqueio antes).
   const bloqueadoAte = new Date(Date.now() + BLOQUEIO_MS).toISOString();
   await pool.query(
     `INSERT INTO login_falhas (login, ip, tentativas, bloqueado_ate, atualizado_em)
      VALUES ($1,$2,1,NULL,$3)
      ON CONFLICT (login, ip) DO UPDATE SET
-       tentativas = login_falhas.tentativas + 1,
+       tentativas = CASE
+         WHEN login_falhas.bloqueado_ate IS NOT NULL AND login_falhas.bloqueado_ate <= $3
+         THEN 1 ELSE login_falhas.tentativas + 1 END,
+       bloqueado_ate = CASE
+         WHEN login_falhas.bloqueado_ate IS NOT NULL AND login_falhas.bloqueado_ate <= $3
+         THEN NULL ELSE login_falhas.bloqueado_ate END,
        atualizado_em = $3`,
     [login, ip, agora()],
   );
@@ -2431,12 +2658,32 @@ export async function expurgarDadosAntigos(
        codigo_devolucao_cifrado = NULL, cancelamento_ifood = NULL,
        itens_ifood = NULL, localizacao_errada = NULL,
        anonimizado_em = $2
-     WHERE status IN ('entregue','cancelado','devolvido') AND criado_em < $1
+     WHERE status IN ('entregue','cancelado','devolvido','nao_devolvido') AND criado_em < $1
        AND anonimizado_em IS NULL${filtroLoja} RETURNING id`,
     [cortePedidos, agora(), ...paramsLoja],
   );
+  // Mensagem antiga só apaga se o vínculo NÃO tiver pendência financeira
+  // aberta (saldo a devolver pendente, solicitação de pagamento/vale
+  // pendente ou devolução aguardando decisão): o chat é a prova da
+  // conversa do acerto e não pode sumir com dinheiro em aberto — saldo/
+  // histórico nunca somem. nao_devolucao/valores financeiros do pedido
+  // anonimizado ficam (são o histórico do desconto, sem dado do cliente).
   const msgs = await pool.query(
-    `DELETE FROM mensagens WHERE criado_em < $1${lojaId ? " AND loja_id = $2" : ""} RETURNING id`,
+    `DELETE FROM mensagens WHERE criado_em < $1${lojaId ? " AND loja_id = $2" : ""}
+       AND id NOT IN (
+         SELECT m.id FROM mensagens m
+           JOIN saldos_a_devolver s
+             ON s.loja_id = m.loja_id AND s.motoboy_id = m.motoboy_id AND s.status = 'pendente'
+         UNION
+         SELECT m.id FROM mensagens m
+           JOIN solicitacoes so
+             ON so.loja_id = m.loja_id AND so.motoboy_id = m.motoboy_id AND so.status = 'pendente'
+         UNION
+         SELECT m.id FROM mensagens m
+           JOIN pedidos p
+             ON p.loja_id = m.loja_id AND p.motoboy_id = m.motoboy_id
+            AND p.status = 'devolucao_pendente'
+       ) RETURNING id`,
     [corteMensagens, ...paramsLoja],
   );
   // Sessões expiradas saem; revogadas ficam 30 dias para auditoria/reuso.

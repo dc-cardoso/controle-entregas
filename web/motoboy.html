@@ -23,7 +23,7 @@ document.documentElement.dataset.tema=__t;}catch(e){}</script>
     --mono:ui-monospace,"SF Mono","Roboto Mono",Consolas,monospace;
   }
   @media (prefers-color-scheme:dark){
-    :root{--papel:#0b1512;--cartao:#13211d;--linha:#24382f;--texto:#e8f0ec;--suave:#93a89e;
+    html[data-tema="automatico"],html:not([data-tema]){--papel:#0b1512;--cartao:#13211d;--linha:#24382f;--texto:#e8f0ec;--suave:#93a89e;
       --rota-claro:#12352a;--sinal-fundo:#3a2d08;--sinal-texto:#ffd97a;
       --alerta-fundo:#3a1712;--maquininha-fundo:#16294f;--bebida-fundo:#3a1226;
       --sombra:0 1px 2px rgba(0,0,0,.4),0 10px 26px -14px rgba(0,0,0,.65)}
@@ -133,7 +133,9 @@ document.documentElement.dataset.tema=__t;}catch(e){}</script>
   .mini-faixa.dinheiro{background:var(--sinal);color:#2b1d00}
   .mini-faixa.maquininha{background:var(--maquininha);color:#fff}
   .mini-faixa.online{background:var(--rota-claro);color:var(--rota-escuro)}
-  @media (prefers-color-scheme:dark){.mini-faixa.online{color:#7fd8bb}}
+  @media (prefers-color-scheme:dark){html[data-tema="automatico"] .mini-faixa.online,html:not([data-tema]) .mini-faixa.online{color:#7fd8bb}}
+  html[data-tema="escuro"] .mini-faixa.online{color:#7fd8bb}
+  html[data-tema="claro"] .mini-faixa.online{color:var(--rota-escuro)}
   .mini-faixa.bebida{background:var(--bebida);color:#fff}
   .mini-faixa.cancelado{background:var(--alerta);color:#fff}
   .mini-faixa.aguardando{background:var(--sinal);color:#2b1d00}
@@ -147,7 +149,9 @@ document.documentElement.dataset.tema=__t;}catch(e){}</script>
   .aviso-decidido{display:flex;gap:10px;align-items:flex-start;
     background:var(--rota-claro);color:var(--rota-escuro);border-radius:12px;
     padding:12px 14px;font-weight:700;font-size:14px;margin-top:12px}
-  @media (prefers-color-scheme:dark){.aviso-decidido{color:#7fd8bb}}
+  @media (prefers-color-scheme:dark){html[data-tema="automatico"] .aviso-decidido,html:not([data-tema]) .aviso-decidido{color:#7fd8bb}}
+  html[data-tema="escuro"] .aviso-decidido{color:#7fd8bb}
+  html[data-tema="claro"] .aviso-decidido{color:var(--rota-escuro)}
   .aviso-decidido svg{flex:none;margin-top:1px}
   .abrir-indicador{display:flex;align-items:center;gap:6px;color:var(--rota);
     font-size:13px;font-weight:800;margin-top:10px}
@@ -167,7 +171,9 @@ document.documentElement.dataset.tema=__t;}catch(e){}</script>
   .faixa.dinheiro{background:var(--sinal);color:#2b1d00}
   .faixa.maquininha{background:var(--maquininha);color:#fff}
   .faixa.online{background:var(--rota-claro);color:var(--rota-escuro)}
-  @media (prefers-color-scheme:dark){.faixa.online{color:#7fd8bb}}
+  @media (prefers-color-scheme:dark){html[data-tema="automatico"] .faixa.online,html:not([data-tema]) .faixa.online{color:#7fd8bb}}
+  html[data-tema="escuro"] .faixa.online{color:#7fd8bb}
+  html[data-tema="claro"] .faixa.online{color:var(--rota-escuro)}
   .faixa.bebida{background:var(--bebida);color:#fff}
 
   /* ---- ações grandes (uso na rua) ---- */
@@ -224,7 +230,9 @@ document.documentElement.dataset.tema=__t;}catch(e){}</script>
   .chips{display:flex;gap:7px;flex-wrap:wrap;margin-top:8px}
   .chip{background:var(--rota-claro);color:var(--rota-escuro);font-weight:750;font-size:13px;
     padding:6px 12px;border-radius:999px;font-variant-numeric:tabular-nums}
-  @media (prefers-color-scheme:dark){.chip{color:#7fd8bb}}
+  @media (prefers-color-scheme:dark){html[data-tema="automatico"] .chip,html:not([data-tema]) .chip{color:#7fd8bb}}
+  html[data-tema="escuro"] .chip{color:#7fd8bb}
+  html[data-tema="claro"] .chip{color:var(--rota-escuro)}
   .chip.regiao{background:var(--sinal-fundo);color:var(--sinal-texto)}
 
   /* ---- chat flutuante (todas as telas) ---- */
@@ -301,7 +309,7 @@ document.documentElement.dataset.tema=__t;}catch(e){}</script>
     --sombra:0 1px 0 rgba(11,23,19,.05),0 12px 28px -18px rgba(11,23,19,.35);
   }
   @media (prefers-color-scheme:dark){
-    :root{--papel:#0a120f;--cartao:#121e19;--linha:#22332b;--texto:#e9f2ec;
+    html[data-tema="automatico"],html:not([data-tema]){--papel:#0a120f;--cartao:#121e19;--linha:#22332b;--texto:#e9f2ec;
       --suave:#93a89b;--rota-claro:#103126;--sinal-fundo:#382b07}
   }
   body{letter-spacing:-.005em}
@@ -342,7 +350,9 @@ document.documentElement.dataset.tema=__t;}catch(e){}</script>
   .loja-linha .avatar-loja{width:46px;height:46px;border-radius:13px;flex:none;
     display:flex;align-items:center;justify-content:center;font-weight:900;font-size:18px;
     background:var(--rota-claro);color:var(--rota-escuro)}
-  @media (prefers-color-scheme:dark){.loja-linha .avatar-loja{color:#7fd8bb}}
+  @media (prefers-color-scheme:dark){html[data-tema="automatico"] .loja-linha .avatar-loja,html:not([data-tema]) .loja-linha .avatar-loja{color:#7fd8bb}}
+  html[data-tema="escuro"] .loja-linha .avatar-loja{color:#7fd8bb}
+  html[data-tema="claro"] .loja-linha .avatar-loja{color:var(--rota-escuro)}
   .loja-linha .info{flex:1;min-width:0}
   .loja-linha .nome-loja{font-weight:850;font-size:16.5px;white-space:nowrap;
     overflow:hidden;text-overflow:ellipsis}
@@ -357,7 +367,9 @@ document.documentElement.dataset.tema=__t;}catch(e){}</script>
   .selo.desligado{background:var(--papel);color:var(--suave);border:1px solid var(--linha)}
   .selo.convite{background:var(--sinal);color:#2b1d00}
   .selo.pendencia{background:var(--alerta);color:#fff}
-  @media (prefers-color-scheme:dark){.selo.vinculado{color:#7fd8bb}}
+  @media (prefers-color-scheme:dark){html[data-tema="automatico"] .selo.vinculado,html:not([data-tema]) .selo.vinculado{color:#7fd8bb}}
+  html[data-tema="escuro"] .selo.vinculado{color:#7fd8bb}
+  html[data-tema="claro"] .selo.vinculado{color:var(--rota-escuro)}
   .codigo-config{background:var(--tinta);color:#eef6f2;border-radius:var(--raio);
     padding:20px;text-align:center;margin:12px 0}
   .codigo-config .codigo-grande{font-size:30px;font-weight:900;letter-spacing:.14em;
@@ -406,6 +418,25 @@ document.documentElement.dataset.tema=__t;}catch(e){}</script>
   .pagamento-destaque h3{margin:0 0 4px}
   .btn-pagar-motoboy{background:var(--rota);color:#fff;border:0;font-weight:800;
     border-radius:11px;padding:10px 16px;font-size:14.5px}
+  /* Contraste >= 4,5:1: texto de alerta/verde sobre fundo escuro e
+     alerta sobre fundo claro (chips/selos/faixas já passam nos 2 temas). */
+  html[data-tema="claro"]{--alerta:#a82e20}
+  @media (prefers-color-scheme:light){
+    html[data-tema="automatico"],html:not([data-tema]){--alerta:#a82e20}}
+  html[data-tema="escuro"] #loginErro,html[data-tema="escuro"] #cadErro,
+  html[data-tema="escuro"] #trocaSenhaErro,html[data-tema="escuro"] .erro-local,
+  html[data-tema="escuro"] .campo .erro-campo,html[data-tema="escuro"] .lanc .valor.neg,
+  html[data-tema="escuro"] button.perigo{color:#ffab9e!important}
+  html[data-tema="escuro"] .lanc .valor.pos,
+  html[data-tema="escuro"] .abrir-indicador{color:#5fd3ae}
+  @media (prefers-color-scheme:dark){
+    html[data-tema="automatico"] #loginErro,html[data-tema="automatico"] #cadErro,
+    html[data-tema="automatico"] #trocaSenhaErro,html[data-tema="automatico"] .erro-local,
+    html[data-tema="automatico"] .campo .erro-campo,
+    html[data-tema="automatico"] .lanc .valor.neg,
+    html[data-tema="automatico"] button.perigo{color:#ffab9e!important}
+    html[data-tema="automatico"] .lanc .valor.pos,
+    html[data-tema="automatico"] .abrir-indicador{color:#5fd3ae}}
 </style>
 </head>
 <body>
@@ -441,8 +472,8 @@ document.documentElement.dataset.tema=__t;}catch(e){}</script>
     <div class="sub" style="color:var(--suave)">ÁREA DO MOTOBOY</div></div>
   </div>
   <h2>Entrar</h2>
-  <input id="loginUsuario" placeholder="telefone" autocomplete="username" inputmode="tel" aria-label="Telefone">
-  <input id="loginSenha" type="password" placeholder="senha" autocomplete="current-password"
+  <input id="loginUsuario" placeholder="telefone" autocomplete="username" inputmode="tel" maxlength="160" aria-label="Telefone">
+  <input id="loginSenha" type="password" placeholder="senha" autocomplete="current-password" maxlength="128"
     onkeydown="if(event.key==='Enter')entrar()" aria-label="Senha">
   <label class="manter-conectado"><input type="checkbox" id="manterConectado" checked>
     <span><b>Manter conectado neste aparelho</b>
@@ -457,41 +488,41 @@ document.documentElement.dataset.tema=__t;}catch(e){}</script>
       <h3><span class="passo">1</span> Dados pessoais</h3>
       <p class="ajuda">O CPF é sua identificação perante as lojas. O telefone será seu login.</p>
       <div class="campo"><label for="cadNome">Nome completo</label>
-        <input id="cadNome" placeholder="como está no documento" autocomplete="name"></div>
+        <input id="cadNome" placeholder="como está no documento" autocomplete="name" maxlength="140"></div>
       <div class="campo"><label for="cadCpf">CPF</label>
-        <input id="cadCpf" placeholder="000.000.000-00" inputmode="numeric" autocomplete="off"
+        <input id="cadCpf" placeholder="000.000.000-00" inputmode="numeric" autocomplete="off" maxlength="14"
           oninput="mascaraCpf(this)">
         <p class="erro-campo" id="erroCadCpf">Confira os 11 dígitos do CPF.</p></div>
       <div class="grade-2">
         <div class="campo"><label for="cadTelefone">Telefone com DDD</label>
-          <input id="cadTelefone" placeholder="(61) 99999-9999" inputmode="tel" autocomplete="tel"
+          <input id="cadTelefone" placeholder="(61) 99999-9999" inputmode="tel" autocomplete="tel" maxlength="15"
             oninput="mascaraTelefone(this)"></div>
         <div class="campo"><label for="cadNascimento">Data de nascimento</label>
           <input id="cadNascimento" type="date"></div>
       </div>
       <div class="campo"><label for="cadEmail">E-mail <span class="muted">(opcional)</span></label>
-        <input id="cadEmail" placeholder="voce@exemplo.com" type="email" autocomplete="email"></div>
+        <input id="cadEmail" placeholder="voce@exemplo.com" type="email" autocomplete="email" maxlength="160"></div>
     </div>
     <div class="form-secao">
       <h3><span class="passo">2</span> Endereço</h3>
       <p class="ajuda">Comece pelo CEP: rua, bairro, cidade e UF preenchem sozinhos. Você só confirma e coloca o número.</p>
       <div class="grade-cep">
         <div class="campo"><label for="cadCep">CEP</label>
-          <input id="cadCep" placeholder="00000-000" inputmode="numeric" autocomplete="postal-code"
+          <input id="cadCep" placeholder="00000-000" inputmode="numeric" autocomplete="postal-code" maxlength="9"
             oninput="mascaraCep(this);buscarCep('cad')">
           <p class="dica" id="cadCepAviso"></p></div>
         <div class="campo"><label for="cadNumero">Número</label>
-          <input id="cadNumero" placeholder="123" autocomplete="address-line2"></div>
+          <input id="cadNumero" placeholder="123" autocomplete="address-line2" maxlength="20"></div>
       </div>
       <div class="campo"><label for="cadLogradouro">Rua / avenida</label>
-        <input id="cadLogradouro" placeholder="preenchido pelo CEP" autocomplete="street-address"></div>
+        <input id="cadLogradouro" placeholder="preenchido pelo CEP" autocomplete="street-address" maxlength="160"></div>
       <div class="campo"><label for="cadComplemento">Complemento <span class="muted">(opcional)</span></label>
-        <input id="cadComplemento" placeholder="bloco, apto, casa dos fundos…"></div>
+        <input id="cadComplemento" placeholder="bloco, apto, casa dos fundos…" maxlength="80"></div>
       <div class="grade-2">
         <div class="campo"><label for="cadBairro">Bairro</label>
-          <input id="cadBairro" placeholder="bairro"></div>
+          <input id="cadBairro" placeholder="bairro" maxlength="80"></div>
         <div class="campo"><label for="cadCidade">Cidade</label>
-          <input id="cadCidade" placeholder="cidade"></div>
+          <input id="cadCidade" placeholder="cidade" maxlength="80"></div>
       </div>
       <div class="campo" style="max-width:120px"><label for="cadUf">UF</label>
         <input id="cadUf" placeholder="DF" maxlength="2" style="text-transform:uppercase"></div>
@@ -499,10 +530,10 @@ document.documentElement.dataset.tema=__t;}catch(e){}</script>
     <div class="form-secao">
       <h3><span class="passo">3</span> Moto e acesso</h3>
       <div class="campo"><label for="cadPlaca">Placa da moto</label>
-        <input id="cadPlaca" placeholder="ABC1D23" style="text-transform:uppercase"
+        <input id="cadPlaca" placeholder="ABC1D23" maxlength="7" style="text-transform:uppercase"
           oninput="this.value=this.value.toUpperCase().replace(/[^A-Z0-9]/g,'').slice(0,7)"></div>
       <div class="campo"><label for="cadSenha">Crie sua senha</label>
-        <input id="cadSenha" type="password" placeholder="10+ caracteres, letras e números" autocomplete="new-password">
+        <input id="cadSenha" type="password" placeholder="10+ caracteres, letras e números" autocomplete="new-password" maxlength="128">
         <p class="erro-campo" id="erroCadSenha">A senha precisa ter 10+ caracteres, com letras e números.</p></div>
     </div>
     <p class="muted" id="cadFinalidade">Seus dados de identificação (nome, CPF, nascimento, endereço, telefone e placa) são usados para criar sua conta, vincular você às lojas que convidarem, registrar entregas e valores e permitir que a loja vinculada identifique você em caso de problema, inclusive judicialmente. CPF, nascimento e endereço ficam guardados cifrados, aparecem mascarados no dia a dia e a visualização completa pela loja vinculada ou pela plataforma exige motivo e fica registrada.</p>
@@ -584,6 +615,9 @@ document.documentElement.dataset.tema=__t;}catch(e){}</script>
       <button type="button" data-tema-opcao="automatico" onclick="definirTema('automatico')">Automático</button>
     </div>
 
+    <h3>Notificações</h3>
+    <p class="desc">Avisos de chat, despacho e pedido neste aparelho, mesmo com a tela apagada.</p>
+    <button class="sec" onclick="ativarNotificacoes()">Ativar notificações neste aparelho</button>
     <div id="codigoConfig"></div>
     <h3>Minha conta</h3>
     <div id="minhaConta"></div>
@@ -596,11 +630,11 @@ document.documentElement.dataset.tema=__t;}catch(e){}</script>
   <span class="bolinha" id="chatFabBolinha">0</span>
 </button>
 <div id="chatPainel" role="dialog" aria-label="Chat com a loja">
-  <div class="cab-chat"><b>Chat com a loja</b>
+  <div class="cab-chat"><b id="chatTitulo">Chat com a loja</b>
     <button onclick="fecharChatFlutuante()" aria-label="Fechar chat">Fechar</button></div>
   <div id="chat"></div>
   <div class="chat-form">
-    <input id="chatTexto" placeholder="mensagem para a loja"
+    <input id="chatTexto" placeholder="mensagem para a loja" maxlength="500"
       onkeydown="if(event.key==='Enter')enviarChat()" aria-label="Mensagem para a loja">
     <button onclick="enviarChat()">Enviar</button>
   </div>
@@ -609,8 +643,8 @@ document.documentElement.dataset.tema=__t;}catch(e){}</script>
   <div style="max-width:400px;margin:9vh auto;background:var(--cartao);padding:30px 28px;border-radius:20px;box-shadow:var(--sombra);border:1px solid var(--linha)">
     <h2 style="margin:0 0 4px">Troque sua senha</h2>
     <p class="muted">Você entrou com uma senha temporária. Defina a sua senha para continuar — 10+ caracteres, com letras e números.</p>
-    <input id="trocaSenhaAtual" type="password" placeholder="senha temporária atual" autocomplete="current-password" style="width:100%;margin:0 0 10px" aria-label="Senha temporária atual">
-    <input id="trocaSenhaNova" type="password" placeholder="sua nova senha" autocomplete="new-password" style="width:100%;margin:0 0 10px"
+    <input id="trocaSenhaAtual" type="password" placeholder="senha temporária atual" autocomplete="current-password" maxlength="128" style="width:100%;margin:0 0 10px" aria-label="Senha temporária atual">
+    <input id="trocaSenhaNova" type="password" placeholder="sua nova senha" autocomplete="new-password" maxlength="128" style="width:100%;margin:0 0 10px"
       onkeydown="if(event.key==='Enter')confirmarTrocaSenha()" aria-label="Sua nova senha">
     <button class="primario" style="width:100%;padding:13px;font-size:16px" onclick="confirmarTrocaSenha()">Salvar minha senha e entrar</button>
     <p id="trocaSenhaErro" style="color:var(--alerta);font-weight:600;min-height:1.2em"></p>
@@ -706,16 +740,77 @@ document.addEventListener('focusout', ()=>{
 });
 function capturarCampos(){
   const mapa = {};
-  document.querySelectorAll('#app input[id]').forEach(el=>{ mapa[el.id] = el.value; });
+  document.querySelectorAll('#app input[id], #app select[id], #app textarea[id]').forEach(el=>{
+    mapa[el.id] = el.type==='checkbox' ? {checked:el.checked} : {value:el.value};
+  });
   return mapa;
 }
 function restaurarCampos(mapa){
   Object.entries(mapa).forEach(([id,v])=>{
     const el = document.getElementById(id);
-    if(el && v && el.value !== v) el.value = v;
+    if(!el) return;
+    if('checked' in v) el.checked = v.checked;
+    else if(el.value !== v.value) el.value = v.value;
   });
 }
 const $ = id => document.getElementById(id);
+// Número digitado em pt-BR: '1.234,56' e '80,50' valem; ponto sozinho é
+// decimal (coordenada -15.819). Inválido vira NaN — quem chama rejeita com
+// foco no campo, nunca manda null/NaN ao servidor (JSON viraria null).
+function parseNumero(v){
+  if(typeof v === 'number') return Number.isFinite(v) ? v : NaN;
+  let s = String(v ?? '').trim().replace(/\s+/g,'').replace(/^R\$/i,'');
+  if(!s) return NaN;
+  let sinal = 1;
+  if(s[0]==='-' || s[0]==='+'){ sinal = s[0]==='-' ? -1 : 1; s = s.slice(1); }
+  if(s.includes(',')){
+    const partes = s.split(',');
+    if(partes.length !== 2 || !/^\d+$/.test(partes[1])) return NaN;
+    if(!/^(\d{1,3}(\.\d{3})+|\d+)$/.test(partes[0])) return NaN;
+    s = partes[0].replace(/\./g,'') + '.' + partes[1];
+  } else if((s.match(/\./g)||[]).length > 1){
+    if(!/^\d{1,3}(\.\d{3})+$/.test(s)) return NaN; // milhar sem centavos
+    s = s.replace(/\./g,'');
+  }
+  if(!/^(\d+(\.\d+)?|\.\d+)$/.test(s)) return NaN;
+  return sinal * Number(s);
+}
+// Lê número de um campo com rejeição visível: toast de erro + foco + destaque.
+// Retorna {ok:true, valor} (valor undefined se opcional e vazio) ou {ok:false}.
+function lerNumero(campo, rotulo, opcoes){
+  const o = opcoes || {};
+  const texto = campo ? String(campo.value ?? '').trim() : '';
+  if(!texto){
+    if(o.opcional) return {ok:true, valor:undefined};
+    toast('Informe ' + rotulo + '.', true);
+  } else {
+    const valor = parseNumero(texto);
+    if(Number.isFinite(valor)
+       && (o.min===undefined || valor>=o.min) && (o.max===undefined || valor<=o.max)
+       && (!o.maiorQueZero || valor>0)){
+      campo.classList.remove('invalido');
+      return {ok:true, valor};
+    }
+    toast('Confira ' + rotulo + ': ' + (o.dica || 'use um número válido, ex.: 80,50') + '.', true);
+  }
+  if(campo){ campo.classList.add('invalido'); campo.focus(); if(campo.select) campo.select(); }
+  return {ok:false};
+}
+const STATUS_MOTOBOY = {na_loja:'Na loja', em_rota:'Em rota',
+  retornando:'Retornando à loja', pausado:'Pausado', offline:'Offline'};
+const rotuloStatusMotoboy = s => STATUS_MOTOBOY[s] || s || '';
+// Permissão de notificação só em gesto do usuário (botão em Configurações).
+async function ativarNotificacoes(){
+  if(!('Notification' in window)){
+    toast('Este navegador não suporta notificações. Use o aplicativo.', true); return;
+  }
+  try{
+    const p = await Notification.requestPermission();
+    toast(p==='granted' ? 'Notificações ativadas neste aparelho.'
+      : p==='denied' ? 'Notificações bloqueadas no navegador. Libere nas configurações do site para receber avisos.'
+      : 'Permissão não concedida. Toque de novo quando quiser ativar.', p!=='granted');
+  }catch(e){ toast('Não consegui pedir a permissão de notificações neste aparelho.', true); }
+}
 const brl = v => Number(v||0).toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 // Texto dentro de onclick="fn('...')": esc() sozinho NÃO basta — o
@@ -824,7 +919,7 @@ function render(){
   const foco = capturarFoco();
   const badge = $('badgeEntregas');
   if(badge){ badge.hidden = dados.pedidos.length===0; badge.textContent = dados.pedidos.length; }
-  $('quem').innerHTML = dados.loja ? `<b>${esc(dados.eu.nome)}</b> · ${esc(dados.loja.nome)} · status ${esc(dados.eu.status)}` : `<b>${esc(dados.conta?.nome||'')}</b> · sem loja ativa`;
+  $('quem').innerHTML = dados.loja ? `<b>${esc(dados.eu.nome)}</b> · ${esc(dados.loja.nome)} · status ${esc(rotuloStatusMotoboy(dados.eu.status))}` : `<b>${esc(dados.conta?.nome||'')}</b> · sem loja ativa`;
   renderLojas();
   const entregas = dados.entregasTotal ?? dados.lancamentos.filter(l=>l.tipo==='taxa_entrega').length;
   $('saldoValor').textContent = brl(dados.saldo);
@@ -904,7 +999,7 @@ function render(){
           <button class="sec" style="width:100%;margin-bottom:12px" onclick="solicitarCodigoDevolucao('${p.id}')">Solicitar código de devolução à loja</button>
           <label for="dev-${p.id}">Código de devolução (a loja informa na devolução)</label>
           <div class="campos">
-            <input id="dev-${p.id}" class="codigo-cliente" placeholder="····" size="20" autocomplete="off" aria-label="····">
+            <input id="dev-${p.id}" class="codigo-cliente" placeholder="····" size="20" autocomplete="off" maxlength="16" aria-label="Código de devolução informado pela loja">
             <button class="primario devolver-btn" onclick="devolver('${p.id}')">Confirmar devolução na loja</button>
           </div>
         </div>`:''}
@@ -917,6 +1012,14 @@ function render(){
 
   $('chatFab').classList.add('visivel');
   atualizarBolinhaChat();
+  // Chat de acerto de vínculo que sumiu (saiu/recusou): limpa o destino.
+  if(chatVinculoId && !(dados.vinculos||[]).concat(dados.lojasTrabalhadas||[], dados.convites||[])
+      .some(v=>v.vinculoId===chatVinculoId)) chatVinculoId = '';
+  const tituloChat = $('chatTitulo');
+  if(tituloChat && !chatVinculoId)
+    tituloChat.textContent = dados.loja ? 'Chat com ' + dados.loja.nome
+      : 'Chat — escolha uma loja em Lojas';
+  if(chatVinculoId && chatAberto) atualizarChatAcerto();
   if(!chatVinculoId) $('chat').innerHTML = dados.mensagens.map(m=>
     `<div class="msg ${m.de==='loja'?'loja':'eu'}">${esc(m.texto)}<span class="hora">${new Date(m.criadoEm).toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'})}</span></div>`).join('')
     || '<p class="muted" style="text-align:center">Nenhuma mensagem ainda.</p>';
@@ -972,7 +1075,8 @@ async function mover(id,dir){
   const i = ids.indexOf(id), j = i+dir;
   if(j<0||j>=ids.length) return;
   [ids[i],ids[j]]=[ids[j],ids[i]];
-  await api('/api/meu/reordenar','POST',{pedidoIds:ids}); recarregar();
+  try{ await api('/api/meu/reordenar','POST',{pedidoIds:ids}); recarregar(); }
+  catch(e){ toast(e.message,true); }
 }
 function gpsAtual(){
   return new Promise(resolve=>{
@@ -990,12 +1094,14 @@ async function confirmar(id){
     toast('Digite o código completo informado pelo cliente (mínimo de 4 caracteres).',true);
     campo.focus(); campo.select(); return;
   }
+  const rec = document.getElementById('rec-'+id);
+  const recebido = rec ? lerNumero(rec, 'o valor recebido', {opcional:true, min:0, max:100000}) : {ok:true};
+  if(!recebido.ok) return;
   try{
     const gps = await gpsAtual();
-    const rec = document.getElementById('rec-'+id);
     const d = await api(`/api/pedidos/${id}/confirmar-entrega`,'POST',{
       codigoCliente:codigo, gps,
-      valorRecebido: rec && rec.value ? Number(String(rec.value).replace(',', '.')) : undefined});
+      valorRecebido: recebido.valor});
     // Sai da tela IMEDIATAMENTE, na mesma resposta — sem esperar refresh.
     if(dados && Array.isArray(dados.pedidos)){
       dados.pedidos = dados.pedidos.filter(p=>p.id!==id);
@@ -1018,16 +1124,20 @@ async function devolver(id){
   catch(e){ toast(e.message,true); }
 }
 async function locErrada(id){
-  const gps = await gpsAtual();
-  if(!gps) return toast('Ative a localização do celular para capturar o ponto correto (ou informe o endereço certo à loja pelo chat).',true);
-  await api(`/api/pedidos/${id}/localizacao-errada`,'POST',gps);
-  toast('Localização correta enviada para aprovação da loja.'); recarregar();
+  try{
+    const gps = await gpsAtual();
+    if(!gps) return toast('Ative a localização do celular para capturar o ponto correto (ou informe o endereço certo à loja pelo chat).',true);
+    await api(`/api/pedidos/${id}/localizacao-errada`,'POST',gps);
+    toast('Localização correta enviada para aprovação da loja.'); recarregar();
+  }catch(e){ toast(e.message,true); }
 }
 async function enviarGps(){
-  const gps = await gpsAtual();
-  if(!gps){ $('gpsAviso').textContent = 'GPS indisponível neste navegador.'; return; }
-  await api('/api/meu/localizacao','POST',gps);
-  $('gpsAviso').textContent = 'Localização enviada ' + new Date().toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'});
+  try{
+    const gps = await gpsAtual();
+    if(!gps){ $('gpsAviso').textContent = 'GPS indisponível neste navegador.'; return; }
+    await api('/api/meu/localizacao','POST',gps);
+    $('gpsAviso').textContent = 'Localização enviada ' + new Date().toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'});
+  }catch(e){ toast(e.message,true); }
 }
 let chatAberto = false;
 function atualizarBolinhaChat(){
@@ -1065,8 +1175,13 @@ async function alternarChatFlutuante(){
   $('chatPainel').classList.toggle('aberto', chatAberto);
   if(chatAberto){
     const el = $('chat'); if(el) el.scrollTop = el.scrollHeight;
+    if(!chatVinculoId && dados && dados.semLojaAtiva){
+      $('chat').innerHTML = '<p class="muted" style="text-align:center;padding:14px">Você não está trabalhando em nenhuma loja agora. Para falar com uma loja, abra <b>Lojas</b>, toque na loja e use <b>Chat com esta loja</b> no extrato do acerto — ou toque em <b>Trabalhar nesta loja</b>.</p>';
+      return;
+    }
     try{
-      await api('/api/chat/marcar-lido','POST',{});
+      await api('/api/chat/marcar-lido','POST',
+        chatVinculoId ? {vinculoId:chatVinculoId} : {});
       if(dados) dados.chatNaoLidas = 0;
       atualizarBolinhaChat();
     }catch(e){ /* próxima atualização sincroniza */ }
@@ -1083,30 +1198,60 @@ async function solicitarCodigoDevolucao(id){
     recarregar();
   }catch(e){ toast(e.message,true); }
 }
-let chatVinculoId = '';
+let chatVinculoId = '', chatLojaNome = '', atualizandoChatAcerto = false;
 async function enviarChat(){
-  if(!$('chatTexto').value.trim()) return;
-  await api('/api/chat','POST',{texto:$('chatTexto').value,
-    ...(chatVinculoId?{vinculoId:chatVinculoId}:{})});
-  $('chatTexto').value='';
-  if(chatVinculoId) abrirChatAcerto(chatVinculoId); else recarregar();
+  const texto = $('chatTexto').value.trim();
+  if(!texto) return;
+  if(!chatVinculoId && dados && dados.semLojaAtiva){
+    toast('Sem loja ativa não dá para enviar: abra Lojas, toque na loja e use o chat do acerto no extrato dela.', true);
+    return;
+  }
+  try{
+    await api('/api/chat','POST',{texto,
+      ...(chatVinculoId?{vinculoId:chatVinculoId}:{})});
+    $('chatTexto').value='';
+    if(chatVinculoId) abrirChatAcerto(chatVinculoId); else recarregar();
+  }catch(e){ toast(e.message,true); }
 }
 async function abrirChatAcerto(vinculoId){
   chatVinculoId = vinculoId;
+  const v = (dados?.vinculos||[]).concat(dados?.lojasTrabalhadas||[])
+    .find(x=>x.vinculoId===vinculoId);
+  chatLojaNome = v ? v.lojaNome : '';
+  const titulo = $('chatTitulo');
+  if(titulo) titulo.textContent = chatLojaNome ? 'Chat com ' + chatLojaNome : 'Chat com a loja';
   try{
     const d = await api('/api/motoboy/faturamento/'+vinculoId);
-    $('chat').innerHTML = (d.extrato.mensagens||[]).map(m=>
+    // Servidor devolve mensagens no topo do extrato do vínculo (d.mensagens).
+    $('chat').innerHTML = (d.mensagens||[]).map(m=>
       `<div class="msg ${m.de==='loja'?'loja':'eu'}">${esc(m.texto)}<span class="hora">${new Date(m.criadoEm).toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'})}</span></div>`).join('')
       || '<p class="muted" style="text-align:center">Nenhuma mensagem ainda.</p>';
     if(!chatAberto) alternarChatFlutuante();
     $('chat').scrollTop = $('chat').scrollHeight;
   }catch(e){ toast(e.message,true); }
 }
+// Refresh com o chat de acerto aberto: mensagens novas entram sem fechar.
+async function atualizarChatAcerto(){
+  if(atualizandoChatAcerto || !chatVinculoId) return;
+  atualizandoChatAcerto = true;
+  const vinculoId = chatVinculoId;
+  try{
+    const d = await api('/api/motoboy/faturamento/'+vinculoId);
+    if(chatVinculoId !== vinculoId || !chatAberto) return;
+    $('chat').innerHTML = (d.mensagens||[]).map(m=>
+      `<div class="msg ${m.de==='loja'?'loja':'eu'}">${esc(m.texto)}<span class="hora">${new Date(m.criadoEm).toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'})}</span></div>`).join('')
+      || '<p class="muted" style="text-align:center">Nenhuma mensagem ainda.</p>';
+    $('chat').scrollTop = $('chat').scrollHeight;
+  }catch(e){ /* próximo refresh tenta de novo, sem toast repetido */ }
+  finally{ atualizandoChatAcerto = false; }
+}
 async function resolverFin(id, aceitar, vinculoId){
-  await api(`/api/financeiro/${id}/resolver`,'POST',
-    {aceitar, ...(vinculoId ? {vinculoId} : {})});
-  recarregar();
-  toast(aceitar?'Confirmado. Saldo atualizado.':'Solicitação recusada.');
+  try{
+    await api(`/api/financeiro/${id}/resolver`,'POST',
+      {aceitar, ...(vinculoId ? {vinculoId} : {})});
+    recarregar();
+    toast(aceitar?'Confirmado. Saldo atualizado.':'Solicitação recusada.');
+  }catch(e){ toast(e.message,true); }
 }
 function mascaraCpf(el){
   const d = el.value.replace(/\D/g,'').slice(0,11);
@@ -1162,13 +1307,56 @@ function alternarCadastro(){
 }
 async function cadastrar(){
   const v = id => $(id).value.trim();
+  const recusar = (id, msg) => {
+    $(id).closest('.campo')?.classList.add('invalido');
+    $('cadErro').textContent = msg; $(id).focus(); return false;
+  };
+  const limpar = id => $(id).closest('.campo')?.classList.remove('invalido');
+  // Mesmas regras do servidor (validarIdentificacao), com foco no campo.
+  if(v('cadNome').split(/\s+/).filter(p=>p.length>=2).length < 2)
+    return recusar('cadNome','Informe o nome completo (nome e sobrenome), como no documento.');
+  limpar('cadNome');
   const cpfOk = cpfValidoUi(v('cadCpf'));
   $('cadCpf').closest('.campo')?.classList.toggle('invalido', !cpfOk);
+  if(!cpfOk) return recusar('cadCpf','Confira os 11 dígitos do CPF.');
+  const telefone = v('cadTelefone').replace(/\D/g,'');
+  const semPais = telefone.startsWith('55') && telefone.length > 11 ? telefone.slice(2) : telefone;
+  if(semPais.length < 10 || semPais.length > 11)
+    return recusar('cadTelefone','Telefone inválido: digite o telefone com DDD (é o seu login).');
+  limpar('cadTelefone');
+  const nasc = v('cadNascimento');
+  const idade = nasc ? (Date.now() - Date.parse(nasc + 'T12:00:00Z')) / (365.25*24*3600_000) : NaN;
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(nasc) || !(idade >= 18) || idade > 100)
+    return recusar('cadNascimento','Data de nascimento inválida: é preciso ter 18 anos ou mais.');
+  limpar('cadNascimento');
+  if(v('cadEmail') && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v('cadEmail')))
+    return recusar('cadEmail','E-mail inválido.');
+  limpar('cadEmail');
+  if(v('cadCep').replace(/\D/g,'').length !== 8)
+    return recusar('cadCep','CEP inválido: 8 dígitos.');
+  limpar('cadCep');
+  for(const [id, rotulo] of [['cadNumero','número'],['cadLogradouro','rua/avenida'],
+      ['cadBairro','bairro'],['cadCidade','cidade']]){
+    if(!v(id)) return recusar(id,'Informe ' + rotulo + ' do endereço.');
+    limpar(id);
+  }
+  if(!'AC AL AP AM BA CE DF ES GO MA MT MS MG PA PB PR PE PI RJ RN RS RO RR SC SP SE TO'
+      .split(' ').includes(v('cadUf').toUpperCase()))
+    return recusar('cadUf','UF do endereço inválida.');
+  limpar('cadUf');
+  const placa = v('cadPlaca').toUpperCase().replace(/[^A-Z0-9]/g,'');
+  if(!/^[A-Z]{3}[0-9][A-Z0-9][0-9]{2}$/.test(placa))
+    return recusar('cadPlaca','Placa inválida: formato ABC1D23 (Mercosul) ou ABC1234.');
+  limpar('cadPlaca');
   const senha = $('cadSenha').value;
-  const senhaOk = senha.length >= 10 && /[A-Za-zÀ-ÿ]/.test(senha) && /[0-9]/.test(senha);
+  const senhaOk = senha.length >= 10 && senha.length <= 128
+    && /[A-Za-zÀ-ÿ]/.test(senha) && /[0-9]/.test(senha);
   $('cadSenha').closest('.campo')?.classList.toggle('invalido', !senhaOk);
-  if(!cpfOk){ $('cadErro').textContent = 'Confira o CPF.'; $('cadCpf').focus(); return; }
-  if(!senhaOk){ $('cadErro').textContent = 'A senha precisa ter 10+ caracteres, com letras e números.'; $('cadSenha').focus(); return; }
+  if(!senhaOk) return recusar('cadSenha','A senha precisa ter de 10 a 128 caracteres, com letras e números.');
+  if(!$('cadAceite').checked){
+    $('cadErro').textContent = 'É preciso aceitar os termos para criar a conta.';
+    $('cadAceite').focus(); return;
+  }
   try{
     await api('/api/motoboy/cadastro','POST',{
       nome:v('cadNome'), telefone:v('cadTelefone'), cpf:v('cadCpf'),
@@ -1242,35 +1430,75 @@ function renderLojas(){
   $('minhaConta').innerHTML =
     (dados.identificacaoPendente ? `<div class="form-secao">
       <h3>Completar identificação</h3>
-      <p class="ajuda">Nome e CPF já cadastrados não mudam aqui. Comece pelo CEP.</p>
+      <p class="ajuda">Confira seu nome completo e CPF e complete o restante. Comece pelo CEP no endereço.</p>
+      <div class="campo"><label for="compNome">Nome completo</label>
+        <input id="compNome" placeholder="nome e sobrenome, como no documento" autocomplete="name" maxlength="140"
+          value="${esc(dados.eu?.nome || dados.conta?.nome || '')}"></div>
+      <div class="campo"><label for="compCpf">CPF</label>
+        <input id="compCpf" placeholder="000.000.000-00" inputmode="numeric" autocomplete="off" maxlength="14"
+          oninput="mascaraCpf(this)"></div>
       <div class="campo"><label for="compNascimento">Data de nascimento</label>
         <input id="compNascimento" type="date"></div>
       <div class="grade-cep">
         <div class="campo"><label for="compCep">CEP</label>
-          <input id="compCep" placeholder="00000-000" inputmode="numeric"
+          <input id="compCep" placeholder="00000-000" inputmode="numeric" maxlength="9"
             oninput="mascaraCep(this);buscarCep('comp')"><p class="dica" id="compCepAviso"></p></div>
         <div class="campo"><label for="compNumero">Número</label>
-          <input id="compNumero" placeholder="123"></div>
+          <input id="compNumero" placeholder="123" maxlength="20"></div>
       </div>
       <div class="campo"><label for="compLogradouro">Rua / avenida</label>
-        <input id="compLogradouro" placeholder="preenchido pelo CEP"></div>
+        <input id="compLogradouro" placeholder="preenchido pelo CEP" maxlength="160"></div>
       <div class="campo"><label for="compComplemento">Complemento (opcional)</label>
-        <input id="compComplemento" placeholder="bloco, apto…"></div>
+        <input id="compComplemento" placeholder="bloco, apto…" maxlength="80"></div>
       <div class="grade-2">
-        <div class="campo"><label for="compBairro">Bairro</label><input id="compBairro" placeholder="bairro"></div>
-        <div class="campo"><label for="compCidade">Cidade</label><input id="compCidade" placeholder="cidade"></div>
+        <div class="campo"><label for="compBairro">Bairro</label><input id="compBairro" placeholder="bairro" maxlength="80"></div>
+        <div class="campo"><label for="compCidade">Cidade</label><input id="compCidade" placeholder="cidade" maxlength="80"></div>
       </div>
       <div class="grade-2">
         <div class="campo"><label for="compUf">UF</label>
           <input id="compUf" placeholder="DF" maxlength="2" style="text-transform:uppercase"></div>
         <div class="campo"><label for="compPlaca">Placa da moto</label>
-          <input id="compPlaca" placeholder="ABC1D23" style="text-transform:uppercase"></div>
+          <input id="compPlaca" placeholder="ABC1D23" maxlength="7" style="text-transform:uppercase"></div>
       </div>
       <label class="manter-conectado"><input type="checkbox" id="compAceite">
         <span><b>Li e aceito</b><small>Concordo com o uso dos meus dados para identificação perante as lojas vinculadas, inclusive judicialmente, com guarda cifrada e visualização registrada.</small></span></label>
       <button class="primario" style="width:100%" onclick="completarIdentificacao()">Salvar identificação</button>
     </div>` : '') +
-    `<button class="sec" onclick="regenerarCodigo()">Gerar novo código identificador</button>
+    `<div class="form-secao">
+      <h3>Editar meus dados</h3>
+      <p class="ajuda">Placa, e-mail e endereço você troca por aqui. Só os campos preenchidos são enviados; endereço, se mexer, precisa ir completo. CPF e telefone só pelo suporte.</p>
+      <div class="campo"><label for="editNome">Nome completo</label>
+        <input id="editNome" maxlength="140" autocomplete="name" value="${esc(dados.eu?.nome || dados.conta?.nome || '')}"></div>
+      <div class="grade-2">
+        <div class="campo"><label for="editPlaca">Placa da moto</label>
+          <input id="editPlaca" maxlength="7" style="text-transform:uppercase" value="${esc(dados.eu?.placa || dados.conta?.placa || '')}"></div>
+        <div class="campo"><label for="editEmail">E-mail</label>
+          <input id="editEmail" type="email" maxlength="160" autocomplete="email" placeholder="voce@exemplo.com" value="${esc(dados.conta?.email || '')}"></div>
+      </div>
+      <div class="campo"><label for="editNascimento">Data de nascimento</label>
+        <input id="editNascimento" type="date"></div>
+      <div class="grade-cep">
+        <div class="campo"><label for="editCep">CEP</label>
+          <input id="editCep" placeholder="00000-000" inputmode="numeric" maxlength="9"
+            oninput="mascaraCep(this);buscarCep('edit')"><p class="dica" id="editCepAviso"></p></div>
+        <div class="campo"><label for="editNumero">Número</label>
+          <input id="editNumero" placeholder="123" maxlength="20"></div>
+      </div>
+      <div class="campo"><label for="editLogradouro">Rua / avenida</label>
+        <input id="editLogradouro" placeholder="preenchido pelo CEP" maxlength="160"></div>
+      <div class="campo"><label for="editComplemento">Complemento (opcional)</label>
+        <input id="editComplemento" placeholder="bloco, apto…" maxlength="80"></div>
+      <div class="grade-2">
+        <div class="campo"><label for="editBairro">Bairro</label><input id="editBairro" placeholder="bairro" maxlength="80"></div>
+        <div class="campo"><label for="editCidade">Cidade</label><input id="editCidade" placeholder="cidade" maxlength="80"></div>
+      </div>
+      <div class="campo"><label for="editUf">UF</label>
+        <input id="editUf" placeholder="DF" maxlength="2" style="text-transform:uppercase"></div>
+      <button class="primario" style="width:100%" onclick="editarConta()">Salvar meus dados</button>
+    </div>
+    <button class="sec" onclick="exportarMeusDados()">Exportar meus dados (JSON)</button>
+    <p class="muted">Baixa um arquivo com sua conta, vínculos e extratos de todas as lojas.</p>
+    <button class="sec" onclick="regenerarCodigo()">Gerar novo código identificador</button>
      <p class="muted">Gerar um novo código invalida o anterior (convites já aceitos não mudam). Para trocar CPF ou telefone, fale com o suporte.</p>`;
   $('faturamentoLojas').innerHTML = todas.length
     ? `<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px">` +
@@ -1280,6 +1508,7 @@ function renderLojas(){
 async function responderConvite(id, resposta){
   try{
     const d = await api('/api/motoboy/convites/'+id+'/responder','POST',{resposta, aceitar:resposta==='aceitar', bloquear:resposta==='bloquear'});
+    if(resposta!=='aceitar' && chatVinculoId===id){ chatVinculoId=''; fecharChatFlutuante(); }
     toast(d.aviso || 'Feito.'); recarregar();
   }catch(e){ toast(e.message,true); }
 }
@@ -1294,6 +1523,7 @@ async function sairDaLoja(id, nome){
   if(!confirm('Sair de ' + nome + '? Seu extrato, valores a devolver e saldo continuam em Lojas até o acerto zerar.')) return;
   try{
     const d = await api('/api/motoboy/vinculos/'+id+'/sair','POST',{});
+    if(chatVinculoId===id){ chatVinculoId=''; fecharChatFlutuante(); }
     toast(d.aviso || 'Você saiu da loja. Extrato e acerto continuam em Lojas.'); recarregar();
   }catch(e){ toast(e.message,true); }
 }
@@ -1345,6 +1575,7 @@ async function completarIdentificacao(){
   const v = id => $(id).value.trim();
   try{
     const d = await api('/api/motoboy/conta/completar-identificacao','POST',{
+      nome:v('compNome'), cpf:v('compCpf'),
       dataNascimento:v('compNascimento'),
       endereco:{ logradouro:v('compLogradouro'), numero:v('compNumero'),
         complemento:v('compComplemento'), bairro:v('compBairro'),
@@ -1353,6 +1584,61 @@ async function completarIdentificacao(){
       aceiteTermos:$('compAceite').checked,
     });
     toast(d.aviso || 'Identificação completa.'); recarregar();
+  }catch(e){ toast(e.message,true); }
+}
+async function editarConta(){
+  const v = id => ($(id)?.value || '').trim();
+  // Só envia campo preenchido (vazio = manter o atual no servidor).
+  const corpo = {};
+  if(v('editNome')) corpo.nome = v('editNome');
+  if(v('editEmail')) corpo.email = v('editEmail');
+  if(v('editNascimento')) corpo.dataNascimento = v('editNascimento');
+  if(v('editPlaca')) corpo.placa = v('editPlaca').toUpperCase().replace(/[^A-Z0-9]/g,'');
+  if(corpo.nome && corpo.nome.split(/\s+/).filter(p=>p.length>=2).length < 2){
+    toast('Informe o nome completo (nome e sobrenome).', true); $('editNome').focus(); return;
+  }
+  if(corpo.email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(corpo.email)){
+    toast('E-mail inválido.', true); $('editEmail').focus(); return;
+  }
+  if(corpo.placa && !/^[A-Z]{3}[0-9][A-Z0-9][0-9]{2}$/.test(corpo.placa)){
+    toast('Placa inválida: formato ABC1D23 (Mercosul) ou ABC1234.', true);
+    $('editPlaca').focus(); return;
+  }
+  const endereco = { logradouro:v('editLogradouro'), numero:v('editNumero'),
+    complemento:v('editComplemento'), bairro:v('editBairro'),
+    cidade:v('editCidade'), uf:v('editUf').toUpperCase(), cep:v('editCep') };
+  if(Object.values(endereco).some(Boolean)){
+    // Endereço parcial o servidor recusa: exige completo aqui, com foco.
+    for(const [campo, rotulo] of [['editCep','CEP'],['editNumero','número'],
+        ['editLogradouro','rua/avenida'],['editBairro','bairro'],
+        ['editCidade','cidade'],['editUf','UF']]){
+      if(!v(campo)){
+        toast('Para trocar o endereço, preencha ele completo: falta ' + rotulo + '.', true);
+        $(campo).focus(); return;
+      }
+    }
+    if(endereco.cep.replace(/\D/g,'').length !== 8){
+      toast('CEP inválido: 8 dígitos.', true); $('editCep').focus(); return;
+    }
+    corpo.endereco = endereco;
+  }
+  if(!Object.keys(corpo).length){ toast('Nada para salvar: preencha o campo que quer trocar.', true); return; }
+  try{
+    const d = await api('/api/motoboy/conta/editar','POST',corpo);
+    toast(d.aviso || 'Dados atualizados.');
+    recarregar();
+  }catch(e){ toast(e.message,true); }
+}
+async function exportarMeusDados(){
+  try{
+    const d = await api('/api/motoboy/conta/exportar');
+    const blob = new Blob([JSON.stringify(d, null, 2)], {type:'application/json'});
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'rotacerta-meus-dados.json';
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(()=>URL.revokeObjectURL(a.href), 4000);
+    toast('Seus dados foram baixados em JSON.');
   }catch(e){ toast(e.message,true); }
 }
 async function regenerarCodigo(){

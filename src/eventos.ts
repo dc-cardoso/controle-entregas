@@ -39,7 +39,28 @@ export interface EventoTempoReal {
 const MAX_GUARDADOS = 300;
 let seqAtual = 0;
 const guardados: EventoTempoReal[] = [];
-const ouvintes = new Set<() => void>();
+
+// Ouvinte guarda o próprio filtro e o seq de partida: publicar só acorda
+// quem tem evento SEU para entregar. Antes qualquer evento (chat de outra
+// loja, por exemplo) acordava todos os long-polls, que respondiam vazios
+// na hora e faziam o cliente reconectar em rajada (thundering herd).
+interface Ouvinte {
+  filtro: FiltroEvento;
+  desde: number;
+  acordar: () => void;
+}
+const ouvintes = new Set<Ouvinte>();
+
+export type FiltroEvento = (ev: EventoTempoReal) => boolean;
+
+const casaComFiltro = (ouvinte: Ouvinte, ev: EventoTempoReal): boolean => {
+  if (ev.seq <= ouvinte.desde) return false;
+  try {
+    return ouvinte.filtro(ev);
+  } catch {
+    return false; // filtro quebrado não derruba quem publica
+  }
+};
 
 export function publicarEvento(
   ev: Omit<EventoTempoReal, "seq" | "criadoEm">,
@@ -48,15 +69,15 @@ export function publicarEvento(
   guardados.push(evento);
   if (guardados.length > MAX_GUARDADOS)
     guardados.splice(0, guardados.length - MAX_GUARDADOS);
-  for (const acordar of [...ouvintes]) acordar();
+  for (const ouvinte of [...ouvintes]) {
+    if (casaComFiltro(ouvinte, evento)) ouvinte.acordar();
+  }
   return evento;
 }
 
 export function seqEventosAtual(): number {
   return seqAtual;
 }
-
-export type FiltroEvento = (ev: EventoTempoReal) => boolean;
 
 /**
  * Espera eventos novos para o filtro a partir de `desde`.
@@ -76,21 +97,34 @@ export async function aguardarEventos(
     guardados.filter((ev) => ev.seq > desde && filtro(ev));
   let eventos = coletar();
   if (eventos.length || esperaMs <= 0) return { seq: seqAtual, eventos };
-  await new Promise<void>((resolve) => {
-    let feito = false;
-    const terminar = () => {
-      if (feito) return;
-      feito = true;
-      ouvintes.delete(terminar);
-      clearTimeout(timer);
-      resolve();
-    };
-    const timer = setTimeout(terminar, esperaMs);
-    timer.unref?.();
-    ouvintes.add(terminar);
-    // Evento pode ter entrado entre coletar() e registrar o ouvinte.
-    if (coletar().length) terminar();
-  });
-  eventos = coletar();
+  // Espera até o prazo ou até evento DO FILTRO. O loop é cinto e
+  // suspensório: mesmo se acordar sem evento próprio (corrida), volta a
+  // esperar pelo tempo restante em vez de responder vazio cedo demais.
+  const prazo = Date.now() + esperaMs;
+  while (!eventos.length) {
+    const restante = prazo - Date.now();
+    if (restante <= 0) break;
+    await new Promise<void>((resolve) => {
+      let feito = false;
+      const ouvinte: Ouvinte = {
+        filtro,
+        desde,
+        acordar: () => terminar(),
+      };
+      const terminar = () => {
+        if (feito) return;
+        feito = true;
+        ouvintes.delete(ouvinte);
+        clearTimeout(timer);
+        resolve();
+      };
+      const timer = setTimeout(terminar, restante);
+      timer.unref?.();
+      ouvintes.add(ouvinte);
+      // Evento pode ter entrado entre coletar() e registrar o ouvinte.
+      if (coletar().length) terminar();
+    });
+    eventos = coletar();
+  }
   return { seq: seqAtual, eventos };
 }

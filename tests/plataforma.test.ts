@@ -161,7 +161,7 @@ test("provisionar loja: senha temporária uma vez e troca obrigatória no 1º lo
   const r = await chamar("/api/plataforma/lojas", {
     metodo: "POST",
     token: tokenPlat,
-    corpo: {
+    corpo: { senhaConfirmacao: "outraSenha456",
       nomeLoja: "Loja B", nomeAdmin: "Beto", emailAdmin: "beto@lojab.com",
       lat: -15.83, lng: -48.11, ifoodMerchantId: "merchant-b-1",
     },
@@ -172,12 +172,12 @@ test("provisionar loja: senha temporária uma vez e troca obrigatória no 1º lo
   // Duplicados recusados.
   const dupEmail = await chamar("/api/plataforma/lojas", {
     metodo: "POST", token: tokenPlat,
-    corpo: { nomeLoja: "Outra", nomeAdmin: "X", emailAdmin: "beto@lojab.com", lat: 0, lng: 0 },
+    corpo: { senhaConfirmacao: "outraSenha456", nomeLoja: "Outra", nomeAdmin: "X", emailAdmin: "beto@lojab.com", lat: 0, lng: 0 },
   });
   assert.equal(dupEmail.status, 409);
   const dupMerchant = await chamar("/api/plataforma/lojas", {
     metodo: "POST", token: tokenPlat,
-    corpo: {
+    corpo: { senhaConfirmacao: "outraSenha456",
       nomeLoja: "Outra", nomeAdmin: "X", emailAdmin: "x@outra.com", lat: 0, lng: 0,
       ifoodMerchantId: "merchant-b-1",
     },
@@ -205,7 +205,7 @@ test("provisionar loja: senha temporária uma vez e troca obrigatória no 1º lo
 test("administradores da loja: criar, redefinir (sessões caem), desativar e reativar", async () => {
   const criado = await chamar(`/api/plataforma/lojas/${lojaA}/administradores`, {
     metodo: "POST", token: tokenPlat,
-    corpo: { nome: "Carlos", login: "carlos@lojaa.com" },
+    corpo: { nome: "Carlos", login: "carlos@lojaa.com", senhaConfirmacao: "outraSenha456" },
   });
   assert.equal(criado.status, 201);
   adminExtraA = criado.dados.administrador.id;
@@ -219,7 +219,7 @@ test("administradores da loja: criar, redefinir (sessões caem), desativar e rea
   const ana = admins.find((a: { login: string }) => a.login === "ana@lojaa.com");
   const redef = await chamar(
     `/api/plataforma/lojas/${lojaA}/administradores/${ana.id}/redefinir-senha`,
-    { metodo: "POST", token: tokenPlat, corpo: {} },
+    { metodo: "POST", token: tokenPlat, corpo: { senhaConfirmacao: "outraSenha456" } },
   );
   assert.equal(redef.status, 200);
   assert.equal((await chamar("/api/estado", { token: tokenAdminA })).status, 401);
@@ -235,19 +235,19 @@ test("administradores da loja: criar, redefinir (sessões caem), desativar e rea
   // Desativar o Carlos: não entra; reativar: volta a constar ativo.
   const des = await chamar(
     `/api/plataforma/lojas/${lojaA}/administradores/${adminExtraA}/desativar`,
-    { metodo: "POST", token: tokenPlat, corpo: {} },
+    { metodo: "POST", token: tokenPlat, corpo: { senhaConfirmacao: "outraSenha456" } },
   );
   assert.equal(des.status, 200);
   assert.equal((await loginLoja("carlos@lojaa.com", senhaTempExtraA)).status, 401);
   const rea = await chamar(
     `/api/plataforma/lojas/${lojaA}/administradores/${adminExtraA}/reativar`,
-    { metodo: "POST", token: tokenPlat, corpo: {} },
+    { metodo: "POST", token: tokenPlat, corpo: { senhaConfirmacao: "outraSenha456" } },
   );
   assert.equal(rea.dados.administrador.ativo, true);
   // Administrador de outra loja não é alcançável por esta rota.
   const cruzado = await chamar(
     `/api/plataforma/lojas/${lojaB}/administradores/${adminExtraA}/desativar`,
-    { metodo: "POST", token: tokenPlat, corpo: {} },
+    { metodo: "POST", token: tokenPlat, corpo: { senhaConfirmacao: "outraSenha456" } },
   );
   assert.equal(cruzado.status, 404);
 });

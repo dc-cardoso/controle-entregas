@@ -173,7 +173,7 @@ test("sem despachante: login encerrado e administrador faz tudo", async () => {
   // Criar despachante não existe mais.
   const criarDesp = await chamar("/api/usuarios", {
     metodo: "POST", token: tokenAdmin,
-    corpo: { nome: "X", login: "x@x.example", perfil: "despachante", senhaTemporaria: "temporaria123" },
+    corpo: { nome: "X", login: "x@x.example", perfil: "despachante", senhaTemporaria: "temporaria123", senhaConfirmacao: "admin123" },
   });
   assert.equal(criarDesp.status, 400);
   // Administrador despacha e retorna (funções que eram do despachante).

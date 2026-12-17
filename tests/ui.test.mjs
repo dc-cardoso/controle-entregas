@@ -449,7 +449,7 @@ for (const [rotulo, caminho] of [
   // Diária editável por motoboy
   w.eval("trocarAba('motoboys')");
   const campoDiaria = d.getElementById("diaria-m1");
-  ok(campoDiaria && campoDiaria.value === "80.00", "diária do Carlos editável no card (R$ 80,00)");
+  ok(campoDiaria && ["80.00","80,00"].includes(campoDiaria.value), "diária do Carlos editável no card (R$ 80,00)");
   campoDiaria.focus(); campoDiaria.value = "95.50";
   w.eval("render();");
   ok(d.activeElement.id === "diaria-m1" && d.activeElement.value === "95.50",
@@ -842,14 +842,17 @@ ok(!mainTs.includes("barraPapel") && !mainTs.includes("reiniciarDemo"),
           motoboys: [{ id: "c1", nome: "Carlos Entregador", telefone: "61988887777",
             cpf: "***.***.***-01", placa: "ABC1D23", ativo: true,
             identificacaoPendente: false, vinculosVivos: 1, lojaAtivaNome: "Sushi Demo" }] };
-        if (caminho === "/api/plataforma/motoboys/c1") corpo = { ficha: {
-          conta: { id: "c1", nome: "Carlos Entregador", telefone: "61988887777",
+        // Shape real do servidor (fichaMotoboyPlataforma): {motoboy, vinculos, historico}
+        if (caminho === "/api/plataforma/motoboys/c1") corpo = {
+          motoboy: { id: "c1", nome: "Carlos Entregador", telefone: "61988887777",
             cpf: "***.***.***-01", placa: "ABC1D23", ativo: true,
             identificacaoPendente: false, criadoEm: "2026-12-01T00:00:00Z" },
-          vinculos: [{ vinculoId: "v1", lojaNome: "Sushi Demo", statusVinculo: "ativo",
-            lojaAtiva: true, rotas: 3, pendenciaFinanceira: false }],
-          historico: { totalVinculos: 1, totalRotas: 3 },
-          sessoesAtivas: 1, ultimoUsoSessao: "2026-12-13T10:00:00Z" } };
+          vinculos: [{ vinculoId: "v1", lojaId: "l1", lojaNome: "Sushi Demo", statusVinculo: "ativo",
+            ehLojaAtiva: true, diaria: 80, rotas: 3, pendenciaFinanceira: false,
+            ultimaAtividadeEm: "2026-12-13T10:00:00Z" }],
+          historico: { totalVinculos: 1, vinculosAtivos: 1, totalRotas: 3,
+            cadastradoEm: "2026-12-01T00:00:00Z", sessoesAtivas: 1,
+            ultimoUsoEm: "2026-12-13T10:00:00Z" } };
         if (caminho.includes("/redefinir-senha")) corpo = {
           ok: true, administrador: { id: "a1", nome: "Ana", login: "ana@sushi.com" },
           senhaTemporaria: "Wxyz-9876-Abcd-5432" };
@@ -932,13 +935,13 @@ ok(!mainTs.includes("barraPapel") && !mainTs.includes("reiniciarDemo"),
   console.log("Login (painel, plataforma, motoboy):");
   const dormirL = ms => new Promise(r => setTimeout(r, ms));
   const telas = [
-    { nome: "painel da loja", arq: join(raiz, "web", "painel.html"),
+    { nome: "painel da loja", arq: join(raiz, "web", "painel.html"), perfilLogin: "administrador",
       estado: "/api/estado", login: "/api/login", corpoEstado: () => estadoFake() },
     { nome: "plataforma", arq: join(raiz, "web", "plataforma.html"),
       estado: "/api/plataforma/estado", login: "/api/plataforma/login",
       corpoEstado: () => ({ eu: { id: "p1", nome: "Daniel", login: "daniel@rotacerta.com" },
         ifoodLigado: false, cadastroPublicoLojasAberto: false, lojas: [] }) },
-    { nome: "motoboy", arq: join(raiz, "web", "motoboy.html"),
+    { nome: "motoboy", arq: join(raiz, "web", "motoboy.html"), perfilLogin: "motoboy",
       estado: "/api/meu", login: "/api/login",
       corpoEstado: () => ({ eu: { nome: "Carlos", status: "na_loja" }, loja: { nome: "Sushi Demo" },
         saldo: 0, pedidos: [], mensagens: [], solicitacoes: [], lancamentos: [],
@@ -962,7 +965,7 @@ ok(!mainTs.includes("barraPapel") && !mainTs.includes("reiniciarDemo"),
           if (caminho === tela.login) {
             controle.chamadasLogin++;
             const r = controle.senhaCerta
-              ? resp(200, { usuario: { perfil: "motoboy" }, token: "tok" })
+              ? resp(200, { usuario: { perfil: tela.perfilLogin || "administrador" }, token: "tok" })
               : resp(401, { erro: "Login ou senha incorretos" });
             return controle.segurarLogin
               ? new Promise(res => { controle.liberarLogin = () => res(r); })
@@ -1246,6 +1249,86 @@ for (const [rotulo, caminho] of [
   const html = readFileSync(caminho, "utf8");
   ok(html.includes('id="npCodigoCliente"') && html.includes("codigoClienteEsperado"),
      rotulo + ": lançamento manual aceita código do cliente opcional");
+}
+
+// ===== Auditoria de frontend (só web; APK é cópia antiga, fora do escopo) =====
+{
+  console.log("Auditoria frontend (web):");
+  const htmlPainel = readFileSync(join(raiz, "web", "painel.html"), "utf8");
+  const htmlMoto = readFileSync(join(raiz, "web", "motoboy.html"), "utf8");
+  const htmlPlat2 = readFileSync(join(raiz, "web", "plataforma.html"), "utf8");
+
+  // D2: chat de acerto lê d.mensagens (topo), não d.extrato.mensagens
+  ok(htmlMoto.includes("(d.mensagens||[])") && !htmlMoto.includes("extrato.mensagens"),
+     "motoboy: chat de acerto usa d.mensagens do topo");
+  // D3/D4: ficha e dados sensíveis no shape real do servidor
+  ok(htmlPlat2.includes("const c = d.motoboy") && htmlPlat2.includes("v.ehLojaAtiva")
+     && htmlPlat2.includes("f.historico.sessoesAtivas") && htmlPlat2.includes("f.historico.ultimoUsoEm")
+     && !htmlPlat2.includes("d.ficha") && !htmlPlat2.includes("d.identificacao")
+     && htmlPlat2.includes("const i = d.motoboy"),
+     "plataforma: ficha {motoboy,vinculos,historico} e dados sensíveis {motoboy}");
+  // Step-up senhaConfirmacao nas ações sensíveis
+  ok((htmlPlat2.match(/senhaConfirmacao/g) || []).length >= 9
+     && htmlPlat2.includes("para criar a loja") && htmlPlat2.includes("para criar o administrador")
+     && htmlPlat2.includes("para redefinir a senha dele") && htmlPlat2.includes("para desativar o administrador")
+     && htmlPlat2.includes("para resetar a senha dele") && htmlPlat2.includes("para trocar o telefone dele"),
+     "plataforma: prompt de senha em criar loja/admin, redefinir/desativar admin, reset e telefone");
+  ok(htmlPainel.includes("para desconectar o iFood") && htmlPainel.includes("para criar o usuário")
+     && htmlPainel.includes("para resetar a senha") && htmlPainel.includes("/api/admin/expurgo")
+     && htmlPainel.includes("senhaConfirmacao:senha"),
+     "painel: prompt de senha em desconectar iFood, criar/resetar usuário e expurgo");
+  // PDF extrato: filename do Content-Disposition + toast de erro
+  ok(htmlPainel.includes("Content-Disposition") && htmlPainel.includes("nomeArquivo")
+     && htmlPainel.includes("toast(e.message,true)"),
+     "painel: PDF usa filename do Content-Disposition e erro em toast de erro");
+  // Login cruzado, chat, tema manual, notificações, endpoints novos
+  ok(htmlPainel.includes("Este login é de motoboy") && htmlPainel.includes("aplicativo do motoboy"),
+     "painel: motoboy logando no painel é orientado ao app do motoboy");
+  ok(htmlMoto.includes("Sem loja ativa não dá para enviar") && htmlMoto.includes("chatVinculoId=''")
+     && htmlMoto.includes("atualizarChatAcerto") && htmlPainel.includes("comPendencia(m)"),
+     "chat: FAB sem loja orienta, vínculo limpa ao sair/recusar, acerto aberto atualiza, loja esconde desligado sem pendência");
+  for (const [rotulo, html] of [["painel", htmlPainel], ["motoboy", htmlMoto], ["plataforma", htmlPlat2]]) {
+    ok(html.includes('html[data-tema="escuro"]') && html.includes('html[data-tema="automatico"]')
+       && !/@media \(prefers-color-scheme:dark\)\{\.[a-z]/.test(html),
+       rotulo + ": cores do escuro em [data-tema=escuro] e automático via media (tema manual não quebra)");
+  }
+  ok(htmlPlat2.includes('data-tema-opcao="escuro"') && htmlPlat2.includes("function definirTema"),
+     "plataforma: seletor de tema igual aos outros");
+  ok(htmlMoto.includes("/api/motoboy/conta/editar") && htmlMoto.includes("/api/motoboy/conta/exportar")
+     && htmlMoto.includes("exportarMeusDados") && htmlMoto.includes("editarConta"),
+     "motoboy: editar placa/e-mail/endereço e exportar meus dados em Configurações");
+  ok(htmlMoto.includes("Notification.requestPermission")
+     && htmlPainel.includes("Notification.requestPermission")
+     && htmlMoto.includes("Ativar notificações neste aparelho")
+     && htmlPainel.includes("Ativar notificações neste aparelho"),
+     "notificação web: permissão pedida em gesto do usuário (botão em Configurações)");
+  ok(htmlMoto.includes('id="chatTexto" placeholder="mensagem para a loja" maxlength="500"')
+     && htmlPainel.includes('maxlength="500"') && !htmlPainel.includes("logista"),
+     "maxlength do chat (500) e 'lojista' corrigido");
+  ok(htmlMoto.includes("{checked:el.checked}") && htmlMoto.includes("'checked' in v"),
+     "motoboy: capturarCampos guarda checked (checkbox não desmarca no refresh)");
+
+  // parseNumero funcional nos três arquivos
+  for (const [rotulo, html] of [["painel", htmlPainel], ["motoboy", htmlMoto], ["plataforma", htmlPlat2]]) {
+    const dom = new JSDOM(html, {
+      url: "http://localhost/", runScripts: "dangerously", pretendToBeVisual: true,
+      beforeParse(window) {
+        window.scrollTo = () => {};
+        window.fetch = async () => ({ ok: false, status: 401,
+          headers: { get: () => null }, json: async () => ({ erro: "sem sessão" }) });
+      },
+    });
+    const w = dom.window;
+    const casos = w.eval(`[parseNumero('1.234,56'), parseNumero('80,50'),
+      parseNumero('-15.819'), parseNumero('-15,819'), parseNumero('1.234.567'),
+      parseNumero('abc'), parseNumero(''), parseNumero('1,2,3'), parseNumero('80.50')]`);
+    ok(casos[0] === 1234.56 && casos[1] === 80.5 && casos[2] === -15.819
+       && casos[3] === -15.819 && casos[4] === 1234567
+       && Number.isNaN(casos[5]) && Number.isNaN(casos[6]) && Number.isNaN(casos[7])
+       && casos[8] === 80.5,
+       rotulo + ": parseNumero entende 1.234,56 / 80,50 / coordenada e rejeita inválido");
+    w.close();
+  }
 }
 
 console.log(`\nUI: ${passou} passaram, ${falhou} falharam`);

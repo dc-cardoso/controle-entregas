@@ -35,14 +35,20 @@ function lancar(b: Banco, l: Omit<Lancamento, "id" | "criadoEm">): Lancamento {
 }
 
 // Saldo bruto: diárias + taxas − vales/pagamentos (lançamentos).
+// Arredondado a centavos: somar doubles (ex.: 0,1 + 0,2) não pode vazar
+// resíduo de ponto flutuante para a tela nem para o pagamento integral.
 export const saldoBrutoMotoboy = (b: Banco, motoboyId: string): number =>
-  b.lancamentos.filter((l) => l.motoboyId === motoboyId).reduce((s, l) => s + l.valor, 0);
+  Math.round(
+    b.lancamentos.filter((l) => l.motoboyId === motoboyId).reduce((s, l) => s + l.valor, 0) * 100,
+  ) / 100;
 
 // Valores recebidos pelo motoboy ainda não devolvidos à loja.
 export const totalADevolverMotoboy = (b: Banco, motoboyId: string): number =>
-  (b.saldosADevolver ?? [])
-    .filter((s) => s.motoboyId === motoboyId && s.status === "pendente")
-    .reduce((s, x) => s + x.valor, 0);
+  Math.round(
+    (b.saldosADevolver ?? [])
+      .filter((s) => s.motoboyId === motoboyId && s.status === "pendente")
+      .reduce((s, x) => s + x.valor, 0) * 100,
+  ) / 100;
 
 // Saldo a receber: bruto menos o que ele ainda tem a devolver. Quando a
 // loja confirma o recebimento, o valor para de interferir.
@@ -609,6 +615,7 @@ export function concluirEntregaLocal(
     valor: p.valorRota ?? 0,
     descricao: `Entrega pedido ${p.codigo} (${p.bairro})`,
     pedidoCodigo: p.codigo,
+    pedidoId: p.id,
     autor: "sistema",
   });
   contabilizarDiariaTurno(b, p);
@@ -746,9 +753,15 @@ export function concluirPedidoIfood(b: Banco, pedidoId: string, em = agora()) {
       valor: p.valorRota ?? 0,
       descricao: `Entrega pedido ${p.codigo} (${p.bairro}) — conclusão confirmada pelo iFood`,
       pedidoCodigo: p.codigo,
+      pedidoId: p.id,
       autor: "iFood",
     });
     contabilizarDiariaTurno(b, p);
+    // Dinheiro/maquininha recebido na entrega também vira saldo a
+    // devolver nesta via (antes só nascia na confirmação local e o
+    // valor sumia do acerto quando o iFood concluía primeiro).
+    // Idempotente por pedidoId dentro de registrarSaldoADevolver.
+    registrarSaldoADevolver(b, p, p.motoboyId);
     atualizarStatusMotoboy(b, p.motoboyId);
   } else if (anterior !== "entregue") {
     p.status = "entregue";
@@ -779,9 +792,13 @@ export function encerrarPedidoPreso(b: Banco, pedidoId: string, autor: string, e
         valor: p.valorRota ?? 0,
         descricao: `Entrega pedido ${p.codigo} (${p.bairro}) — encerramento manual pela loja (pedido preso)`,
         pedidoCodigo: p.codigo,
+        pedidoId: p.id,
         autor,
       });
     contabilizarDiariaTurno(b, p);
+    // Idem concluirPedidoIfood: dinheiro/maquininha do pedido preso
+    // encerrado pela loja continua sendo valor a devolver do motoboy.
+    registrarSaldoADevolver(b, p, p.motoboyId);
     atualizarStatusMotoboy(b, p.motoboyId);
   }
   return p;
@@ -938,8 +955,9 @@ export function atualizarTabela(
   return nova;
 }
 
-// Localização errada: motoboy relata e captura a correta; loja aprova e a
-// diferença de valor entra como ajuste no faturamento.
+// Localização errada: motoboy relata e captura a correta; loja aprova e o
+// valor da rota é recalculado (ajuste lançado só se a taxa já saiu — ver
+// aprovarLocalizacaoErrada).
 export function relatarLocalizacaoErrada(
   b: Banco,
   pedidoId: string,
@@ -982,22 +1000,52 @@ export function aprovarLocalizacaoErrada(b: Banco, pedidoId: string, aprovar: bo
     const diferenca = Math.round((novoValor - (p.valorRota ?? 0)) * 100) / 100;
     p.lat = p.localizacaoErrada.latCorreta;
     p.lng = p.localizacaoErrada.lngCorreta;
-    if (diferenca !== 0) {
-      lancar(b, {
-        motoboyId: p.motoboyId,
-        tipo: "ajuste_localizacao",
-        valor: diferenca,
-        descricao: `Ajuste de localização pedido ${p.codigo}: rota recalculada`,
-        pedidoCodigo: p.codigo,
-        autor,
-      });
-      p.valorRota = novoValor;
+    p.valorRota = novoValor;
+    // A diferença só vira lançamento se a taxa JÁ foi lançada. Antes da
+    // entrega, a taxa ainda vai nascer com o valorRota novo — lançar o
+    // ajuste também pagava a diferença em dobro (rota 7→20 creditava
+    // ajuste 13 + taxa 20 = 33). Rota cancelada com decisão pendente:
+    // atualiza o valor congelado da pendência, sem lançamento (a decisão
+    // da loja é que lança). Decisão já tomada: ajuste proporcional à
+    // opção decidida (integral = diferença cheia, parcial = metade,
+    // nenhum = sem ajuste).
+    const pendencia = p.pagamentoRotaCancelada;
+    if (pendencia?.status === "pendente") {
+      pendencia.valorRota = novoValor;
+    } else if (diferenca !== 0) {
+      const taxaLancada = p.status === "entregue" || pendencia?.status === "decidido";
+      if (taxaLancada) {
+        const fator =
+          pendencia?.status === "decidido"
+            ? pendencia.opcao === "integral"
+              ? 1
+              : pendencia.opcao === "parcial"
+                ? 0.5
+                : 0
+            : 1;
+        const ajuste = Math.round(diferenca * fator * 100) / 100;
+        if (ajuste !== 0) {
+          lancar(b, {
+            motoboyId: p.motoboyId,
+            tipo: "ajuste_localizacao",
+            valor: ajuste,
+            descricao: `Ajuste de localização pedido ${p.codigo}: rota recalculada`,
+            pedidoCodigo: p.codigo,
+            pedidoId: p.id,
+            autor,
+          });
+        }
+      }
     }
   }
   return p;
 }
 
 // Pagamento e vale: loja solicita, motoboy confirma/aceita no app dele.
+// Idempotência de clique duplo/retry: solicitação PENDENTE idêntica
+// (mesmo motoboy, tipo e valor) não duplica — devolve a existente, com o
+// mesmo id, para a loja/motoboy verem uma pendência só. Depois de
+// resolvida (confirmada ou recusada), solicitar de novo cria outra.
 export function solicitarFinanceiro(
   b: Banco,
   motoboyId: string,
@@ -1008,11 +1056,20 @@ export function solicitarFinanceiro(
     throw new ErroDominio("Valor deve ser positivo");
   }
   if (tipo !== "pagamento" && tipo !== "vale") throw new ErroDominio("Tipo inválido");
+  const valorArredondado = Math.round(valor * 100) / 100;
+  const existente = b.solicitacoes.find(
+    (x) =>
+      x.motoboyId === motoboyId &&
+      x.tipo === tipo &&
+      x.status === "pendente" &&
+      Math.round(x.valor * 100) / 100 === valorArredondado,
+  );
+  if (existente) return existente;
   const s = {
     id: novoId(),
     motoboyId,
     tipo,
-    valor: Math.round(valor * 100) / 100,
+    valor: valorArredondado,
     status: "pendente" as const,
     criadoEm: agora(),
   };

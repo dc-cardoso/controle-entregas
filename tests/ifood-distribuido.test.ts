@@ -311,7 +311,7 @@ test("refresh recusado marca precisa reconectar; desconectar apaga tokens e mant
   assert.equal(estadoC.dados.integracaoIfood.distribuido.precisaReconectar, true);
 
   const desconectar = await chamar("/api/ifood/desconectar", {
-    metodo: "POST", token: lojaA.token, corpo: {},
+    metodo: "POST", token: lojaA.token, corpo: { senhaConfirmacao: "senha-forte-123" },
   });
   assert.equal(desconectar.status, 200);
   assert.match(desconectar.dados.mensagem, /merchantId foi mantido/i);

@@ -243,7 +243,7 @@ test("administrador desativa outro administrador e exportação pede senha", asy
   const criado = await chamar("/api/usuarios", {
     metodo: "POST", token: admin.dados.token,
     corpo: { nome: "Admin Extra", login: "extra@loja.demo",
-      senhaTemporaria: "temp-extra-123", perfil: "administrador" },
+      senhaTemporaria: "temp-extra-123", perfil: "administrador", senhaConfirmacao: "admin45678" },
   });
   assert.equal(criado.status, 201, JSON.stringify(criado.dados));
   const usuarios = await chamar("/api/usuarios", { token: admin.dados.token });

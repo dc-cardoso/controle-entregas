@@ -585,7 +585,8 @@ export async function processarEventoIfood(
         const antes = JSON.stringify([
           existente.codigo, existente.cliente, existente.itensResumo, existente.endereco,
           existente.bairro, existente.lat, existente.lng, existente.pagamento,
-          existente.trocoPara, existente.valorPedido, existente.observacaoCliente,
+          existente.trocoPara, existente.valorPedido, existente.valorACobrar,
+          existente.observacaoCliente,
         ]);
         existente.codigo = dados.codigo;
         existente.cliente = dados.cliente;
@@ -598,6 +599,10 @@ export async function processarEventoIfood(
         if (dados.trocoPara === undefined) delete existente.trocoPara;
         else existente.trocoPara = dados.trocoPara;
         existente.valorPedido = dados.valorPedido;
+        // ORDER_PATCHED pode mudar o pendente a cobrar na entrega: sem
+        // atualizar aqui, o saldo a devolver nascia com o valor velho.
+        if (dados.valorACobrar === undefined) delete existente.valorACobrar;
+        else existente.valorACobrar = dados.valorACobrar;
         existente.observacaoCliente = dados.observacaoCliente ?? "";
         if (dados.localizador) existente.localizador = dados.localizador;
         existente.bebidaSugerida = sugereBebida(dados.itensResumo);
@@ -605,9 +610,26 @@ export async function processarEventoIfood(
         const depois = JSON.stringify([
           existente.codigo, existente.cliente, existente.itensResumo, existente.endereco,
           existente.bairro, existente.lat, existente.lng, existente.pagamento,
-          existente.trocoPara, existente.valorPedido, existente.observacaoCliente,
+          existente.trocoPara, existente.valorPedido, existente.valorACobrar,
+          existente.observacaoCliente,
         ]);
         if (antes !== depois) mudou = true;
+      } else if (
+        detalhes &&
+        evento.codigo === "ORDER_PATCHED" &&
+        !["entregue", "cancelado", "devolvido", "nao_devolvido", "devolucao_pendente"]
+          .includes(existente.status)
+      ) {
+        // Já despachado: endereço/itens congelados na rota, mas o valor a
+        // cobrar ainda pode ser corrigido pelo iFood antes da entrega —
+        // é ele que vira saldo a devolver na conclusão. Terminal não
+        // mexe (saldo já nasceu; correção é ajuste manual da loja).
+        const { dados } = mapearDetalhesPedidoIfood(detalhes, evento, b.loja);
+        if (dados.valorACobrar !== existente.valorACobrar) {
+          if (dados.valorACobrar === undefined) delete existente.valorACobrar;
+          else existente.valorACobrar = dados.valorACobrar;
+          mudou = true;
+        }
       }
       const statusAntes = existente.status;
       const cancelamentoAntes = JSON.stringify(existente.cancelamentoIfood ?? null);
