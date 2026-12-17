@@ -73,7 +73,7 @@ document.documentElement.dataset.tema=__t;}catch(e){}</script>
   #btnEntrar:disabled{opacity:.65;cursor:wait}
   .passos-ifood{line-height:1.55;padding-left:22px}
   .passos-ifood li{margin:0 0 8px}
-  .passos-ifood code{word-break:break-all;background:var(--fundo);padding:2px 6px;border-radius:6px}
+  .passos-ifood code{word-break:break-all;background:var(--papel);color:var(--texto);padding:2px 6px;border-radius:6px}
   .lojas-autorizadas{display:grid;gap:8px;margin:10px 0}
   .loja-autorizada{display:flex;align-items:center;gap:10px;flex-wrap:wrap;border:1px solid var(--linha);
     border-radius:12px;padding:10px 12px;background:var(--cartao)}
@@ -670,7 +670,7 @@ document.documentElement.dataset.tema=__t;}catch(e){}</script>
 </div>
 
 <main id="app">
-  <div id="avisoAssinatura" role="alert" style="display:none;margin-bottom:14px;padding:16px;border-radius:12px;border:2px solid var(--alerta,#b3261e);background:var(--superficie,#fff)"></div>
+  <div id="avisoAssinatura" role="alert" style="display:none;margin-bottom:14px;padding:16px;border-radius:12px;border:2px solid var(--alerta,#b3261e);background:var(--cartao);color:var(--texto)"></div>
   <div class="kpis">
     <div class="kpi"><div class="num" id="kpiFila">–</div><div class="rot">Pedidos na fila</div></div>
     <div class="kpi"><div class="num" id="kpiRota">–</div><div class="rot">Em rota agora</div></div>
@@ -1716,9 +1716,9 @@ function renderAvisoAssinatura(){
   }
   caixa.style.display='block';
   if(a.pausada){
-    caixa.innerHTML = '<h2 style="margin-top:0">Serviço pausado</h2>' +
-      '<p><b>Favor entrar em contato com o administrador do RotaCerta para reativar.</b></p>' +
-      '<p class="muted">' + esc(a.mensagem || '') + ' Seus dados estão preservados.</p>' +
+    caixa.innerHTML = '<h2 style="margin-top:0;color:var(--texto)">Serviço pausado</h2>' +
+      '<p style="color:var(--texto)"><b>Favor entrar em contato com o administrador do RotaCerta para reativar.</b></p>' +
+      '<p class="muted">Seus dados estão preservados e voltam assim que o serviço for reativado.</p>' +
       '<button class="sec" onclick="recarregar()">Já reativei, verificar</button> ' +
       '<button class="sec" onclick="sair()">Sair</button>';
     if(app) app.querySelectorAll(':scope > *:not(#avisoAssinatura)').forEach(el=>{ el.style.display='none'; });

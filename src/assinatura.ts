@@ -117,6 +117,7 @@ export interface DadosPagamento {
   periodoFim?: unknown;
   pausaAutomatica?: unknown;
   observacao?: unknown;
+  chaveIdempotencia?: unknown;
 }
 
 /**
@@ -173,6 +174,21 @@ export async function registrarPagamentoERenovar(
       throw new ErroValidacao("O fim do período precisa ser depois do início");
     if (Date.parse(fim) - Date.parse(inicio) > 400 * DIA_MS)
       throw new ErroValidacao("Período longo demais (máximo ~13 meses por registro)");
+    // Clique duplo/reenvio com a MESMA chave de idempotência não
+    // empilha mês em dobro (v1.20); confirmar outro pagamento de
+    // verdade usa chave nova. Sem chave (API antiga), segue como antes.
+    const chave = typeof dados.chaveIdempotencia === "string"
+      ? dados.chaveIdempotencia.trim().slice(0, 80) || null : null;
+    if (chave) {
+      const { rows: ja } = await tx.query(
+        "SELECT id FROM pagamentos_assinatura WHERE chave_idempotencia = $1 LIMIT 1",
+        [chave],
+      );
+      if (ja.length)
+        throw new ErroValidacao(
+          "Este pagamento já foi confirmado (clique duplo ou reenvio). Nada foi cobrado/renovado de novo.",
+        );
+    }
     const pausaAutomatica =
       dados.pausaAutomatica === undefined
         ? loja.assinatura_pausa_automatica === true
@@ -180,10 +196,10 @@ export async function registrarPagamentoERenovar(
     await tx.query(
       `INSERT INTO pagamentos_assinatura
          (id, loja_id, valor, forma_pagamento, periodo_inicio, periodo_fim,
-          observacao, registrado_por, registrado_em)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+          observacao, registrado_por, registrado_em, chave_idempotencia)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
       [novoId(), lojaId, Math.round(valor * 100) / 100, forma, inicio, fim,
-       observacao || null, autor.nome, agoraIso],
+       observacao || null, autor.nome, agoraIso, chave],
     );
     await tx.query(
       `UPDATE lojas

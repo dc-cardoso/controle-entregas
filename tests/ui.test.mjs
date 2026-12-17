@@ -1424,5 +1424,24 @@ for (const [rotulo, caminho] of [
   ok(htmlMotoV119.includes("lojaPausada") && htmlMotoV119.includes("Serviço pausado"),
      "v1.19 motoboy: selo de loja pausada sem esconder extrato");
 
+  // v1.20: card pausado legível, extrato de pagamentos, rotas por loja
+  ok(!htmlPainelV119.includes("var(--superficie") && !htmlPainelV119.includes("var(--fundo)")
+     && /id="avisoAssinatura"[^>]*background:var\(--cartao\);color:var\(--texto\)/.test(htmlPainelV119)
+     && htmlPainelV119.split("Favor entrar em contato com o administrador do RotaCerta para reativar").length - 1 === 1,
+     "v1.20 painel: card pausado com fundo do tema, texto legível e sem duplicar");
+  ok(htmlPlatV119.includes("Extrato de pagamentos")
+     && htmlPlatV119.includes("exportarExtratoPagamentos('pdf')")
+     && htmlPlatV119.includes("exportarExtratoPagamentos('xlsx')")
+     && htmlPlatV119.includes("/api/plataforma/pagamentos"),
+     "v1.20 plataforma: extrato de pagamentos com filtro, total e PDF/Excel");
+  ok(htmlPlatV119.includes("Lojas e rotas realizadas")
+     && htmlPlatV119.includes("Rota realizada = entrega concluída")
+     && htmlPlatV119.includes("/api/plataforma/rotas-por-loja")
+     && htmlPlatV119.includes('value="30" selected'),
+     "v1.20 plataforma: rotas por loja 30 dias com definição visível e total geral");
+  ok(htmlMotoV119.includes("dados.lojaPausada")
+     && htmlMotoV119.includes("concluir a rota já despachada"),
+     "v1.20 motoboy: aviso de loja pausada sem esconder rota em andamento/extrato");
+
 console.log(`\nUI: ${passou} passaram, ${falhou} falharam`);
 process.exit(falhou ? 1 : 0);

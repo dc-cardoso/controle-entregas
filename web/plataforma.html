@@ -73,7 +73,7 @@ document.documentElement.dataset.tema=__t;}catch(e){}</script>
   #btnEntrar:disabled{opacity:.65;cursor:wait}
   .passos-ifood{line-height:1.55;padding-left:22px}
   .passos-ifood li{margin:0 0 8px}
-  .passos-ifood code{word-break:break-all;background:var(--fundo);padding:2px 6px;border-radius:6px}
+  .passos-ifood code{word-break:break-all;background:var(--papel);color:var(--texto);padding:2px 6px;border-radius:6px}
   .manter-conectado{display:flex;gap:9px;align-items:flex-start;font-size:13.5px;line-height:1.35;margin:4px 0 14px;cursor:pointer}
   #login .manter-conectado input{width:auto;margin:2px 0 0;flex:none}
   .manter-conectado small{display:block;color:var(--suave)}
@@ -328,6 +328,9 @@ document.documentElement.dataset.tema=__t;}catch(e){}</script>
     html[data-tema="automatico"] #loginErro,html[data-tema="automatico"] #novaLojaErro,
     html[data-tema="automatico"] #minhaSenhaErro,html[data-tema="automatico"] .erro-local,
     html[data-tema="automatico"] button.perigo{color:#ffab9e!important}}
+  table.tabela{border-collapse:collapse;width:100%;font-size:14px}
+  table.tabela th,table.tabela td{border-bottom:1px solid var(--linha);padding:8px 10px;text-align:left;color:var(--texto)}
+  table.tabela th{color:var(--suave);font-size:12.5px;text-transform:uppercase;letter-spacing:.04em}
 </style>
 </head>
 <body>
@@ -429,6 +432,48 @@ document.documentElement.dataset.tema=__t;}catch(e){}</script>
     </div>
     <div id="senhaTemporariaBox"></div>
     <div id="listaLojas" style="margin-top:14px"></div>
+  </section>
+
+  <section class="bloco" id="blocoExtratoPagamentos">
+    <h2>Extrato de pagamentos</h2>
+    <p class="desc">Pagamentos de assinatura de todas as lojas: data, loja, valor, forma, período renovado e quem confirmou.</p>
+    <div class="linha-form">
+      <select id="pgLoja" aria-label="Filtrar por loja" style="flex:1;min-width:180px"><option value="">Todas as lojas</option></select>
+      <label>De <input id="pgInicio" type="date" aria-label="Data inicial"></label>
+      <label>Até <input id="pgFim" type="date" aria-label="Data final"></label>
+      <button class="btn" onclick="carregarExtratoPagamentos()">Filtrar</button>
+      <button class="sec" onclick="limparFiltroPagamentos()">Limpar</button>
+    </div>
+    <div class="linha-form" style="margin-top:10px">
+      <b>Exportar extrato:</b>
+      <button class="btn" onclick="exportarExtratoPagamentos('pdf')">Gerar PDF</button>
+      <button class="btn" onclick="exportarExtratoPagamentos('xlsx')">Gerar Excel (.xlsx)</button>
+      <span class="muted">A exportação pede sua senha e fica registrada.</span>
+    </div>
+    <p id="pgTotal" style="font-weight:800;margin:14px 0 6px"></p>
+    <div id="listaPagamentos" style="overflow-x:auto"></div>
+  </section>
+
+  <section class="bloco" id="blocoRotasPorLoja">
+    <h2>Lojas e rotas realizadas</h2>
+    <p class="desc" id="rotasDefinicao">Rota realizada = entrega concluída (pedido entregue) no período. Pedido cancelado, devolvido ou não devolvido não conta.</p>
+    <div class="linha-form">
+      <label>Período
+        <select id="rotasDias" aria-label="Período em dias" onchange="carregarRotasPorLoja()">
+          <option value="7">Últimos 7 dias</option>
+          <option value="30" selected>Últimos 30 dias</option>
+          <option value="90">Últimos 90 dias</option>
+        </select></label>
+      <input id="rotasBusca" placeholder="Buscar loja…" maxlength="120" style="flex:1;min-width:180px"
+        oninput="carregarRotasPorLoja()" aria-label="Buscar loja">
+      <label>Ordenar
+        <select id="rotasOrdenar" aria-label="Ordenar" onchange="carregarRotasPorLoja()">
+          <option value="rotas" selected>Mais rotas</option>
+          <option value="loja">Nome da loja</option>
+        </select></label>
+    </div>
+    <p id="rotasTotal" style="font-weight:800;margin:14px 0 6px"></p>
+    <div id="listaRotasPorLoja" style="overflow-x:auto"></div>
   </section>
 
   <section class="bloco">
@@ -542,6 +587,7 @@ async function carregar(){
     mostrarApp();
     $('euInfo').innerHTML = '<b>' + esc(estado.eu.nome) + '</b> · ' + esc(estado.eu.login);
     renderLojas();
+    prepararRelatoriosAdmin();
   }catch(e){
     restaurandoSessao = false;
     if(!estado){ mostrarLoginLimpo(); }
@@ -616,7 +662,7 @@ function blocoAssinatura(l){
   const forma = a.formaPagamento || 'pix';
   const opcao = (v,rotulo)=>`<option value="${v}"${forma===v?' selected':''}>${rotulo}</option>`;
   return `
-  <div class="assinatura-bloco" id="assinatura-${l.id}" style="margin:12px 0;padding:12px;border:1px solid var(--borda,#ccc);border-radius:10px">
+  <div class="assinatura-bloco" id="assinatura-${l.id}" style="margin:12px 0;padding:12px;border:1px solid var(--linha);background:var(--cartao);color:var(--texto);border-radius:10px">
     <div><b>Assinatura</b>
       <span class="selo ${a.pausada?'inativa':alerta?'temporaria':'ativa'}">${ROTULO_ASSINATURA[a.status]||a.status}</span>
       <span class="muted">${a.periodoFim ? 'vence em ' + dataBR(a.periodoFim) +
@@ -654,10 +700,14 @@ async function confirmarPagamentoRenovar(lojaId){
     toast('Informe o valor recebido (ex.: 149,90).', true); return;
   }
   if(!confirm('Confirmar o pagamento de ' + brlPlat(valor) + ' e renovar +1 mês de uso desta loja?')) return;
+  // Chave por confirmação: clique duplo/reenvio não renova em dobro.
+  const chaveIdempotencia = (window.crypto && crypto.randomUUID)
+    ? crypto.randomUUID() : 'pg-' + Date.now() + '-' + Math.random().toString(36).slice(2);
   try{
     const r = await api('/api/plataforma/lojas/' + lojaId + '/assinatura/confirmar-pagamento','POST',{
       valor, formaPagamento: $('assinForma-' + lojaId).value,
       pausaAutomatica: $('assinPausaAuto-' + lojaId).checked,
+      chaveIdempotencia,
     });
     toast('Pagamento confirmado. ' + (r.assinatura ? r.assinatura.mensagem : ''));
     await carregar();
@@ -755,6 +805,81 @@ async function exportarMotoboys(formato){
     const salvo = await baixarArquivo(blob, nome);
     toast('Lista exportada: ' + (salvo.nome || nome) + ' (' + (salvo.destino || 'Downloads') + ').');
   }catch(e){ toast(e.message, true); }
+}
+
+// ---- extrato de pagamentos + rotas por loja (v1.20) ----
+const rotuloFormaPg = f => ({pix:'Pix',cartao:'Cartão',boleto:'Boleto',dinheiro:'Dinheiro',transferencia:'Transferência',outro:'Outro'})[f] || f || '—';
+function filtroPagamentos(){
+  return { lojaId: $('pgLoja').value || undefined,
+    inicio: $('pgInicio').value || undefined, fim: $('pgFim').value || undefined };
+}
+async function carregarExtratoPagamentos(){
+  try{
+    const f = filtroPagamentos();
+    const qs = new URLSearchParams(Object.entries(f).filter(([,v])=>v)).toString();
+    const d = await api('/api/plataforma/pagamentos' + (qs ? '?' + qs : ''));
+    $('pgTotal').textContent = 'Total no período: ' + brlPlat(d.total) +
+      ' · ' + d.quantidade + ' pagamento(s)' +
+      (d.truncado ? ' · mostrando os ' + d.pagamentos.length + ' mais recentes' : '');
+    $('listaPagamentos').innerHTML = d.pagamentos.length
+      ? '<table class="tabela"><thead><tr><th>Data</th><th>Loja</th><th>Valor</th><th>Forma</th><th>Período renovado</th><th>Confirmado por</th></tr></thead><tbody>' +
+        d.pagamentos.map(pg=>'<tr><td>' + esc(dataBR(pg.registradoEm)) + '</td><td>' + esc(pg.lojaNome) +
+          '</td><td>' + esc(brlPlat(pg.valor)) + '</td><td>' + esc(rotuloFormaPg(pg.formaPagamento)) +
+          '</td><td>' + esc(dataBR(pg.periodoInicio)) + ' a ' + esc(dataBR(pg.periodoFim)) +
+          '</td><td>' + esc(pg.registradoPor) + '</td></tr>').join('') + '</tbody></table>'
+      : '<p class="muted">Nenhum pagamento no período selecionado.</p>';
+  }catch(e){ toast(e.message, true); }
+}
+function limparFiltroPagamentos(){
+  $('pgLoja').value=''; $('pgInicio').value=''; $('pgFim').value='';
+  carregarExtratoPagamentos();
+}
+async function exportarExtratoPagamentos(formato){
+  const senha = prompt('Confirme sua senha da plataforma para exportar o extrato de pagamentos:');
+  if(!senha) return;
+  try{
+    const r = await fetch('/api/plataforma/pagamentos/exportar',{
+      method:'POST', headers:{'Content-Type':'application/json','X-RotaCerta':'1'},
+      credentials:'same-origin',
+      body: JSON.stringify({formato, senhaConfirmacao: senha, ...filtroPagamentos()}),
+    });
+    if(!r.ok){ const d = await r.json().catch(()=>({})); throw new Error(d.erro || ('HTTP ' + r.status)); }
+    const blob = await r.blob();
+    const nome = ((r.headers.get('Content-Disposition')||'').match(/filename="([^"]+)"/)||[])[1]
+      || ('extrato-pagamentos-rotacerta.' + formato);
+    const salvo = await baixarArquivo(blob, nome);
+    toast('Extrato exportado: ' + (salvo.nome || nome) + ' (' + (salvo.destino || 'Downloads') + ').');
+  }catch(e){ toast(e.message, true); }
+}
+let rotasTimer = null;
+async function carregarRotasPorLoja(){
+  clearTimeout(rotasTimer);
+  rotasTimer = setTimeout(async ()=>{
+    try{
+      const qs = new URLSearchParams({ dias: $('rotasDias').value,
+        busca: $('rotasBusca').value.trim(), ordenar: $('rotasOrdenar').value }).toString();
+      const d = await api('/api/plataforma/rotas-por-loja?' + qs);
+      $('rotasDefinicao').textContent = d.definicao;
+      $('rotasTotal').textContent = 'Total geral (últimos ' + d.dias + ' dias): ' +
+        d.totalRotas + ' rota(s) realizada(s) em todas as lojas';
+      $('listaRotasPorLoja').innerHTML = d.lojas.length
+        ? '<table class="tabela"><thead><tr><th>Loja</th><th>Rotas realizadas</th><th>Situação</th></tr></thead><tbody>' +
+          d.lojas.map(l=>'<tr><td>' + esc(l.lojaNome) + '</td><td><b>' + l.rotasRealizadas + '</b></td><td>' +
+            (l.servicoPausado ? 'serviço pausado' : l.ativa ? 'ativa' : 'desativada') + '</td></tr>').join('') +
+          '</tbody></table>'
+        : '<p class="muted">Nenhuma loja encontrada.</p>';
+    }catch(e){ toast(e.message, true); }
+  }, 250);
+}
+function prepararRelatoriosAdmin(){
+  if(estado && estado.lojas){
+    const sel = $('pgLoja'); const atual = sel.value;
+    sel.innerHTML = '<option value="">Todas as lojas</option>' +
+      estado.lojas.map(l=>'<option value="' + esc(l.id) + '">' + esc(l.nome) + '</option>').join('');
+    sel.value = atual;
+  }
+  carregarExtratoPagamentos().catch(()=>{});
+  carregarRotasPorLoja();
 }
 
 function mostrarSenhaTemporaria(titulo, login, senha){

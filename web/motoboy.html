@@ -971,7 +971,10 @@ function render(){
   renderSaldoDevolver();
   const devolucoes = dados.pedidos.filter(p=>p.status==='devolucao_pendente');
   const aguardandoDecisao = dados.pedidos.filter(p=>p.pagamentoRotaCancelada?.status==='pendente');
-  $('alertas').innerHTML = (devolucoes.length
+  $('alertas').innerHTML = (dados.lojaPausada
+    ? `<div class="alerta" role="alert">${ICO.alerta}<div>O serviço desta loja está pausado.
+       <small>Você pode concluir a rota já despachada e seu extrato/acerto continuam em Minhas lojas. Nenhum despacho novo chega até a loja ser reativada.</small></div></div>` : '')
+    + (devolucoes.length
     ? `<div class="alerta">${ICO.alerta}<div>${devolucoes.length} ${devolucoes.length===1?'pedido cancelado':'pedidos cancelados'}: devolver na loja.
        <small>Não impede novas rotas — devolva quando passar pela loja e peça o código de devolução.</small></div></div>` : '')
     + (aguardandoDecisao.length

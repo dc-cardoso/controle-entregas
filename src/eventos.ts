@@ -19,6 +19,7 @@ export type TipoEvento =
   | "pagamento_resolvido"
   | "valor_confirmado"
   | "entrega_confirmada"
+  | "assinatura"
   | "atualizar";
 
 export interface EventoTempoReal {
@@ -26,7 +27,7 @@ export interface EventoTempoReal {
   tipo: TipoEvento;
   lojaId: string;
   /** Quem deve ser avisado. */
-  destino: "loja" | "motoboy";
+  destino: "loja" | "motoboy" | "loja_e_motoboys";
   /** Vínculo do motoboy envolvido (destino motoboy ou conversa da loja). */
   motoboyId?: string;
   titulo: string;
@@ -127,4 +128,22 @@ export async function aguardarEventos(
     eventos = coletar();
   }
   return { seq: seqAtual, eventos };
+}
+
+/**
+ * Mudança de assinatura (pausar/reativar/renovar, v1.20): avisa a loja
+ * E todos os motoboys vinculados a ela no mesmo evento — antes só a
+ * loja era avisada e o motoboy só percebia no polling de 8s (e a loja,
+ * se o long-poll estivesse entre ciclos, também demorava a refletir).
+ * Quem filtra é o servidor: loja casa por lojaId, motoboy casa se tem
+ * vínculo com a loja do evento.
+ */
+export function publicarEventoAssinatura(
+  lojaId: string,
+  titulo: string,
+  texto: string,
+): EventoTempoReal {
+  return publicarEvento({
+    tipo: "assinatura", lojaId, destino: "loja_e_motoboys", titulo, texto,
+  });
 }

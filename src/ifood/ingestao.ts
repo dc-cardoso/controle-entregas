@@ -582,7 +582,8 @@ export async function processarEventoIfood(
           pedidoCodigo: pedido.codigo,
           status: pedido.status,
         });
-        publicarEvento({
+        // Loja pausada não recebe aviso operacional de pedido novo.
+        if (!loja!.servicoPausado) publicarEvento({
           tipo: "pedido_novo", lojaId: loja!.id, destino: "loja",
           titulo: "Pedido novo no iFood",
           texto: `Pedido #${pedido.codigo} chegou para a loja.`,

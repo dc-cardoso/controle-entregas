@@ -612,6 +612,21 @@ CREATE INDEX IF NOT EXISTS idx_pagamentos_assinatura_loja
   ON pagamentos_assinatura(loja_id, registrado_em);
 `,
   },
+  {
+    // v1.20: idempotência do confirmar pagamento (clique duplo/reenvio
+    // não empilha mês em dobro) + índices dos relatórios do admin.
+    versao: 19,
+    sql: `
+ALTER TABLE pagamentos_assinatura ADD COLUMN IF NOT EXISTS chave_idempotencia TEXT;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_pagamentos_chave_idempotencia
+  ON pagamentos_assinatura(chave_idempotencia)
+  WHERE chave_idempotencia IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_pedidos_entregue_loja
+  ON pedidos(loja_id, entregue_em) WHERE status = 'entregue';
+CREATE INDEX IF NOT EXISTS idx_pagamentos_registrado_em
+  ON pagamentos_assinatura(registrado_em);
+`,
+  },
 ];
 
 // Constraint de dono único da sessão, idempotente: só adiciona se ainda
