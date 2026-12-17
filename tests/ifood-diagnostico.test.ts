@@ -162,7 +162,7 @@ test("polling 403/429/500 gera log sanitizado com operação, endpoint, status e
     "um registro por status, com a operação certa",
   );
   for (const erro of polling) {
-    assert.equal(erro.endpoint, "/events/v1.0/events:polling");
+    assert.equal(erro.endpoint, "/events/v1.0/events:polling?excludeHeartbeat=true");
     assert.equal(erro.metodo, "GET");
     assert.equal(erro.codigoErro, `ERRO_${erro.statusHttp}`);
     assert.ok(erro.mensagemSimples.length > 10, "mensagem simples presente");

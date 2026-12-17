@@ -25,14 +25,17 @@ import {
   textoValido,
 } from "./seguranca.js";
 
-export const TERMOS_VERSAO = "2026-12-17";
+export const TERMOS_VERSAO = "2026-12-17-v2";
 export const FINALIDADE_CADASTRO =
   "Seus dados de identificação (nome completo, CPF, data de nascimento, " +
   "endereço, telefone e placa) são usados para criar sua conta única " +
   "de motoboy no RotaCerta, permitir o vínculo com as lojas onde você " +
   "trabalhar, registrar entregas, diárias, taxas e saldos, e identificar " +
   "você perante a loja e, se necessário, judicialmente em caso de problema " +
-  "com uma entrega. Dados sensíveis ficam cifrados, aparecem mascarados " +
+  "com uma entrega. Nas entregas de pedidos do iFood, seu nome, telefone " +
+  "e tipo de veículo (moto) são enviados ao iFood para identificar você " +
+  "na entrega perante a loja e o cliente. Dados sensíveis ficam cifrados, " +
+  "aparecem mascarados " +
   "para as lojas e só são exibidos completos com registro de quem viu e por quê.";
 
 const DIA_MS = 24 * 3600_000;

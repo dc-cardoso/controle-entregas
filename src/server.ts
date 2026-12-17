@@ -51,6 +51,7 @@ import {
   registrarErroIfood,
   registrarErroManualIfood,
 } from "./ifood/diagnostico.js";
+import { avancarLogistica, avancarLogisticaEmSegundoPlano } from "./ifood/logistica.js";
 import type { Banco, Usuario } from "./tipos.js";
 import { aguardarEventos, publicarEvento } from "./eventos.js";
 import { agora, mascararCpf, novoId } from "./util.js";
@@ -465,9 +466,9 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
         // testa o banco, para diagnóstico manual.
         if (url.searchParams.get("detalhe") === "1") {
           await pool.query("SELECT 1");
-          return responder(res, 200, { ok: true, versao: "1.16", banco: true, ifoodLigado: ifoodLigado(), em: agora() });
+          return responder(res, 200, { ok: true, versao: "1.17", banco: true, ifoodLigado: ifoodLigado(), em: agora() });
         }
-        return responder(res, 200, { ok: true, versao: "1.16", ifoodLigado: ifoodLigado(), em: agora() });
+        return responder(res, 200, { ok: true, versao: "1.17", ifoodLigado: ifoodLigado(), em: agora() });
       }
 
       // ---- webhook iFood (assinatura HMAC; sem segredo = desligado) ----
@@ -1525,6 +1526,20 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
               // Última verificação/pedido/erro da ingestão (polling/webhook).
               sincronizacao: sincronizacaoIfood,
               diagnostico: diagnosticoIfood,
+              // Etapas Logistics recentes (homologação): só código do
+              // pedido + etapas/horários, sem dado pessoal nem código
+              // de entrega.
+              logistica: b.pedidos
+                .filter((p) => p.ifoodOrderId && p.logistica)
+                .slice(-20)
+                .reverse()
+                .map((p) => ({
+                  codigo: p.codigo,
+                  status: p.status,
+                  chegouEm: p.logistica?.chegouEm ?? null,
+                  codigoSolicitadoEm: p.logistica?.codigoSolicitadoEm ?? null,
+                  etapas: p.logistica?.etapas ?? {},
+                })),
             },
           };
         });
@@ -2461,7 +2476,7 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
         if (!ehLoja) return responder(res, 403, { erro: "Sem acesso" });
         const pedidoIds = listaIdsValida(corpo.pedidoIds, "pedidos");
         const motoboyId = textoValido(corpo.motoboyId, "motoboy", { max: 64 });
-        const { pedidos, orderIdsIfood } = await naLoja(async (b, tx) => {
+        const { pedidos, orderIdsIfood, idsIfoodInternos } = await naLoja(async (b, tx) => {
           const despachados = dom.despachar(b, pedidoIds, motoboyId);
           await db.auditar(tx, lojaId, usuario.id, "pedidos.despachados", {
             motoboyId,
@@ -2472,6 +2487,9 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
             orderIdsIfood: despachados
               .map((p) => p.ifoodOrderId)
               .filter((x): x is string => Boolean(x)),
+            idsIfoodInternos: despachados
+              .filter((p) => p.ifoodOrderId)
+              .map((p) => p.id),
           };
         });
         // Dispatch oficial por pedido do iFood, com o token da loja, em
@@ -2482,6 +2500,13 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
           avisarIfoodEmSegundoPlano("dispatch", () =>
             despacharDaLoja(pool, lojaId, orderId),
           );
+        }
+        // Módulo Logistics (v1.17): sequência automatizada até "saiu
+        // para entrega" — assignDriver → goingToOrigin →
+        // arrivedAtOrigin → dispatch, em segundo plano, idempotente.
+        // Pedido manual não entra aqui (sem ifoodOrderId).
+        for (const pedidoIdInterno of idsIfoodInternos) {
+          avancarLogisticaEmSegundoPlano(pool, lojaId, pedidoIdInterno, "dispatch");
         }
         publicarEvento({
           tipo: "despacho", lojaId, destino: "motoboy", motoboyId,
@@ -2655,6 +2680,28 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
         }
         if (usuario.perfil === "motoboy" && usuario.motoboyId) {
           const meuId = usuario.motoboyId;
+          if (acao === "cheguei") {
+            // Botão CHEGUEI (v1.17): registra a chegada ao cliente
+            // (persistida; idempotente) e avisa o iFood em segundo
+            // plano (arrivedAtDestination, retomando etapas pendentes
+            // antes). Falha do iFood não bloqueia o campo do código.
+            // Pedido manual: só registro local. Cancelado/devolução:
+            // registrarChegada recusa (fluxo próprio, sem CHEGUEI).
+            const { pedido, ehIfood } = await naLoja(async (b, tx) => {
+              const p = dom.registrarChegada(b, id, meuId);
+              await db.auditar(tx, lojaId, usuario.id, "pedido.chegou_ao_cliente", {
+                codigo: p.codigo,
+              });
+              return { pedido: pedidoParaMotoboy(p), ehIfood: Boolean(p.ifoodOrderId) };
+            });
+            if (ehIfood) {
+              avancarLogisticaEmSegundoPlano(pool, lojaId, id, "arrivedAtDestination");
+            }
+            return responder(res, 200, {
+              pedido,
+              mensagem: "Chegada registrada. Peça o código ao cliente e confirme a entrega.",
+            });
+          }
           if (acao === "confirmar-entrega") {
             const codigoBruto = textoValido(corpo.codigoCliente, "código do cliente", { max: 32 });
             const gps =
@@ -2678,6 +2725,8 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
                 codigo,
                 ifoodOrderId: p.ifoodOrderId,
                 codigoEsperado: p.codigoClienteEsperado,
+                chegou: Boolean(p.logistica?.chegouEm),
+                chegadaAvisada: Boolean(p.logistica?.etapas?.arrivedAtDestination),
               };
             });
             const { codigo } = preparo;
@@ -2710,6 +2759,17 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
                 return responder(res, 503, {
                   erro: "A integração com o iFood está desligada no servidor, então não consigo validar o código agora. O pedido continua em rota — fale com a loja.",
                 });
+              }
+              // CHEGUEI avisa arrivedAtDestination em segundo plano;
+              // se o motoboy digitar o código antes de confirmar, o
+              // iFood pode recusar o verify com 412 (chegada não
+              // registrada). Espera a etapa concluir (teto curto)
+              // antes de validar — só quando ela está pendente.
+              if (preparo.chegou && !preparo.chegadaAvisada) {
+                await Promise.race([
+                  avancarLogistica(pool, lojaId, id, "arrivedAtDestination"),
+                  new Promise((r) => setTimeout(r, 8_000)),
+                ]).catch(() => {});
               }
               try {
                 await confirmarEntregaDaLoja(pool, lojaId, preparo.ifoodOrderId, codigo);

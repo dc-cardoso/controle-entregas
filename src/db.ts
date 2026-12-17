@@ -572,6 +572,14 @@ CREATE INDEX IF NOT EXISTS idx_sessoes_conta_motoboy ON sessoes(conta_motoboy_id
     versao: 16,
     sql: "",
   },
+  {
+    // Módulo Logistics do iFood + botão CHEGUEI (v1.17): chegada ao
+    // cliente e etapas confirmadas por pedido, em JSONB aditivo.
+    versao: 17,
+    sql: `
+ALTER TABLE pedidos ADD COLUMN IF NOT EXISTS logistica JSONB;
+`,
+  },
 ];
 
 // Constraint de dono único da sessão, idempotente: só adiciona se ainda
@@ -1011,6 +1019,7 @@ export async function carregarLoja(
       retornosDespacho: json(p.retornos_despacho) as Banco["pedidos"][number]["retornosDespacho"],
       naoDevolucao: json(p.nao_devolucao) as Banco["pedidos"][number]["naoDevolucao"],
       ultimoEventoIfood: json(p.ultimo_evento_ifood) as Banco["pedidos"][number]["ultimoEventoIfood"],
+      logistica: json(p.logistica) as Banco["pedidos"][number]["logistica"],
       localizacaoErrada: json(p.localizacao_errada) as Banco["pedidos"][number]["localizacaoErrada"],
     })),
     tabelas: tabelas.map((t) => ({
@@ -1387,7 +1396,7 @@ export async function salvarLoja(
      "distancia_confirmacao_m", "tentativas_codigo", "valor_recebido",
      "codigo_devolucao_cifrado", "pagamento_rota_cancelada", "localizacao_errada",
      "cancelamento_ifood", "itens_ifood", "conclusao_ifood", "ultimo_evento_ifood",
-     "codigo_cliente_esperado_cifrado", "codigo_bloqueado_ate", "encerramento_manual", "retornos_despacho", "valor_a_cobrar", "nao_devolucao"],
+     "codigo_cliente_esperado_cifrado", "codigo_bloqueado_ate", "encerramento_manual", "retornos_despacho", "valor_a_cobrar", "nao_devolucao", "logistica"],
     alterados(b.pedidos, antes?.pedidos, (p) => p.id).map((p) => [
       p.id, lojaId, p.codigo, cifrar(p.localizador), p.ifoodOrderId ?? null, p.cliente,
       p.itensResumo, p.endereco, p.bairro, p.lat, p.lng, p.pagamento, p.trocoPara ?? null,
@@ -1410,6 +1419,7 @@ export async function salvarLoja(
       p.retornosDespacho ? JSON.stringify(p.retornosDespacho) : null,
       p.valorACobrar ?? null,
       p.naoDevolucao ? JSON.stringify(p.naoDevolucao) : null,
+      p.logistica ? JSON.stringify(p.logistica) : null,
     ]),
     "(id)",
     ["codigo", "localizador_cifrado", "ifood_order_id", "cliente", "itens_resumo",
@@ -1421,7 +1431,7 @@ export async function salvarLoja(
      "tentativas_codigo", "valor_recebido", "codigo_devolucao_cifrado",
      "pagamento_rota_cancelada", "localizacao_errada", "cancelamento_ifood",
      "itens_ifood", "conclusao_ifood", "ultimo_evento_ifood",
-     "codigo_cliente_esperado_cifrado", "codigo_bloqueado_ate", "encerramento_manual", "retornos_despacho", "valor_a_cobrar", "nao_devolucao"],
+     "codigo_cliente_esperado_cifrado", "codigo_bloqueado_ate", "encerramento_manual", "retornos_despacho", "valor_a_cobrar", "nao_devolucao", "logistica"],
   );
   await apagarRemovidos(tx, "pedidos", lojaId, removidos(b.pedidos, antes?.pedidos, (p) => p.id));
   // Tabelas de valores são versionadas: chave natural (loja_id, versao).

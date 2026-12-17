@@ -30,6 +30,12 @@ const ROTULO_OPERACAO: Record<OperacaoIfood, string> = {
   ready_to_pickup: "aviso de pedido pronto",
   dispatch: "aviso de despacho",
   verify_delivery_code: "confirmação de entrega",
+  logistica_detalhes: "detalhes do pedido (Logistics)",
+  logistica_assign_driver: "atribuição do motoboy (Logistics)",
+  logistica_going_to_origin: "motoboy a caminho da loja (Logistics)",
+  logistica_arrived_at_origin: "motoboy chegou na loja (Logistics)",
+  logistica_dispatch: "saiu para entrega (Logistics)",
+  logistica_arrived_at_destination: "motoboy chegou no cliente (Logistics)",
   webhook: "webhook",
   processar_evento: "processamento do evento",
 };

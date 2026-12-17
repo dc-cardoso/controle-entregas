@@ -50,6 +50,12 @@ export type OperacaoIfood =
   | "ready_to_pickup"
   | "dispatch"
   | "verify_delivery_code"
+  | "logistica_detalhes"
+  | "logistica_assign_driver"
+  | "logistica_going_to_origin"
+  | "logistica_arrived_at_origin"
+  | "logistica_dispatch"
+  | "logistica_arrived_at_destination"
   | "webhook"
   | "processar_evento";
 
@@ -463,7 +469,9 @@ export async function buscarEventos(
   let dados: unknown;
   try {
     dados = await chamar(
-      "/events/v1.0/events:polling", "GET", undefined, tokenDaLoja, headers,
+      // excludeHeartbeat=true: exigido pelo checklist de homologação
+      // Logistics (sem ele a loja pode parecer aberta indevidamente).
+      "/events/v1.0/events:polling?excludeHeartbeat=true", "GET", undefined, tokenDaLoja, headers,
       "polling_eventos",
     );
   } catch (e) {
@@ -596,6 +604,72 @@ export function erroCodigoEntregaRecusado(e: unknown): boolean {
   // 400 genérico de payload não é culpa do código; só conta quando a
   // resposta fala do código de confirmação/entrega.
   return /code|código|codigo|confirmation|delivery/.test(texto);
+}
+
+// ------------------------------------------------ módulo Logistics
+// Checklist de homologação (developer.ifood.com.br, Logistics workflow/
+// endpoints/homologation): sequência assignDriver → goingToOrigin →
+// arrivedAtOrigin → dispatch → arrivedAtDestination → verifyDeliveryCode,
+// respostas 200/202 (assíncrono, confirmação também via evento), 409 =
+// operação inválida para o estado atual (ex.: atribuir duas vezes).
+// Base oficial: https://merchant-api.ifood.com.br/logistics/v1.0/orders/{id}/...
+// O motoboy sempre está na loja: as etapas de coleta são automatizadas
+// no despacho (src/ifood/logistica.ts), sem toques extras.
+import type { EtapaLogisticaIfood } from "../tipos.js";
+
+export const OPERACAO_ETAPA_LOGISTICA: Record<EtapaLogisticaIfood, OperacaoIfood> = {
+  assignDriver: "logistica_assign_driver",
+  goingToOrigin: "logistica_going_to_origin",
+  arrivedAtOrigin: "logistica_arrived_at_origin",
+  dispatch: "logistica_dispatch",
+  arrivedAtDestination: "logistica_arrived_at_destination",
+};
+
+// Detalhes pela visão de logística (checklist: cliente/endereço/
+// pagamento/itens, com tratamento de 404 por quem chama).
+export const detalhesPedidoLogistica = (orderId: string, tokenDaLoja?: string) =>
+  chamar(
+    `/logistics/v1.0/orders/${encodeURIComponent(orderId)}`,
+    "GET", undefined, tokenDaLoja, undefined, "logistica_detalhes",
+  );
+
+// Atribui o motoboy da loja ao pedido: nome/telefone/veículo são
+// enviados ao iFood para identificação na entrega (finalidade no
+// cadastro do motoboy). Telefone só dígitos, sem código do país.
+// Valores oficiais de workerVehicleType: BICYCLE, ONFOOT, PATINETE,
+// EBIKE, SUPERBIKE, CAR, MOTORCYCLE, MOTORBIKE — frota é moto.
+export async function atribuirMotoboyIfood(
+  orderId: string,
+  motoboy: { nome: string; telefone: string },
+  tokenDaLoja?: string,
+): Promise<{ statusHttp: number }> {
+  const telefone = motoboy.telefone.replace(/\D/g, "").replace(/^55(?=\d{10,11}$)/, "");
+  const { statusHttp } = await chamarComStatus(
+    `/logistics/v1.0/orders/${encodeURIComponent(orderId)}/assignDriver`,
+    "POST",
+    {
+      workerName: motoboy.nome.trim().slice(0, 120),
+      workerPhone: telefone,
+      workerVehicleType: "MOTORCYCLE",
+    },
+    tokenDaLoja, undefined, "logistica_assign_driver",
+  );
+  return { statusHttp };
+}
+
+// Etapa de deslocamento sem payload (goingToOrigin, arrivedAtOrigin,
+// dispatch, arrivedAtDestination). Devolve o status (200/202) para o
+// registro da etapa; erro sobe como ErroIfood sanitizado.
+export async function etapaLogisticaIfood(
+  orderId: string,
+  etapa: Exclude<EtapaLogisticaIfood, "assignDriver">,
+  tokenDaLoja?: string,
+): Promise<{ statusHttp: number }> {
+  const { statusHttp } = await chamarComStatus(
+    `/logistics/v1.0/orders/${encodeURIComponent(orderId)}/${etapa}`,
+    "POST", {}, tokenDaLoja, undefined, OPERACAO_ETAPA_LOGISTICA[etapa],
+  );
+  return { statusHttp };
 }
 
 // Cancelamento NÃO é solicitado pelo RotaCerta (logística): a loja cancela

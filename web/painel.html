@@ -914,6 +914,7 @@ document.documentElement.dataset.tema=__t;}catch(e){}</script>
       <div class="acoes-local" style="margin-top:6px">
         <button type="button" class="sec" onclick="copiarDiagnosticoIfood()">Copiar diagnóstico</button>
       </div>
+      <div id="cfgLogisticaIfood" class="diagnostico-ifood"></div>
       <div id="cfgErrosIfood" class="diagnostico-ifood"></div>
     </div>
     <hr class="sep">
@@ -2129,6 +2130,7 @@ function renderConfiguracoes(){
   if(btnTestar) btnTestar.textContent = (dist.conectado || dist.precisaReconectar)
     ? 'Verificar sincronização' : 'Testar conexão com o iFood';
   renderDiagnosticoIfood(integ.diagnostico || [], ehAdmin);
+  renderLogisticaIfood(integ.logistica || [], ehAdmin);
   const sinc = integ.sincronizacao || {};
   const stSinc = $('cfgStatusSincronizacao');
   if(stSinc){
@@ -2223,6 +2225,33 @@ function textoDiagnosticoIfood(erros){
       + (e.tentativa ? ' · tentativa ' + e.tentativa : '')
       + (e.repeticoes > 1 ? ' · repetiu ' + e.repeticoes + 'x' : ''),
   ].join('\n')).join('\n\n');
+}
+const ROTULO_ETAPA_LOGISTICA = {
+  assignDriver:'motoboy atribuído', goingToOrigin:'a caminho da loja',
+  arrivedAtOrigin:'chegou na loja', dispatch:'saiu para entrega',
+  arrivedAtDestination:'chegou no cliente',
+};
+function renderLogisticaIfood(itens, ehAdmin){
+  const caixa = $('cfgLogisticaIfood');
+  if(!caixa) return;
+  caixa.innerHTML = '';
+  if(!ehAdmin || !itens.length) return;
+  const titulo = document.createElement('p');
+  titulo.className = 'muted';
+  titulo.textContent = 'Etapas de entrega avisadas ao iFood (Logistics), pedidos recentes:';
+  caixa.appendChild(titulo);
+  itens.forEach(p => {
+    const linha = document.createElement('div');
+    linha.className = 'erro-integracao';
+    const etapas = Object.entries(p.etapas || {})
+      .map(([etapa, r]) => (ROTULO_ETAPA_LOGISTICA[etapa] || etapa)
+        + ' ' + new Date(r.em).toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'})
+        + (r.jaEstava ? ' (já estava)' : ''))
+      .join(' · ');
+    linha.textContent = '#' + p.codigo + ' — ' + (etapas || 'nenhuma etapa confirmada ainda')
+      + (p.codigoSolicitadoEm ? ' · código solicitado pelo iFood' : '');
+    caixa.appendChild(linha);
+  });
 }
 function renderDiagnosticoIfood(erros, ehAdmin){
   const caixa = $('cfgErrosIfood');

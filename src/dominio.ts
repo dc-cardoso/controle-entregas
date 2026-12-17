@@ -481,6 +481,12 @@ export function despachar(b: Banco, pedidoIds: string[], motoboyId: string) {
     }
     p.status = "despachado";
     p.motoboyId = motoboyId;
+    // Nova rota: o CHEGUEI anterior (retorno/troca de motoboy) não vale
+    // para esta saída — o botão volta a aparecer antes do código. As
+    // etapas Logistics já confirmadas ficam (idempotência no iFood).
+    if (p.logistica?.chegouEm || p.logistica?.codigoSolicitadoEm) {
+      p.logistica = { ...p.logistica, chegouEm: undefined, codigoSolicitadoEm: undefined };
+    }
     p.ordemEntrega = ordemBase + i + 1;
     p.valorRota = calcularValorRota(b, p.lat, p.lng, tabela);
     p.tabelaVersao = tabela.versao;
@@ -530,6 +536,21 @@ export function codigoEntregaValido(codigoCliente: string): string {
     );
   }
   return codigo;
+}
+
+// Botão CHEGUEI (v1.17): o motoboy chegou no cliente. Registra a
+// chegada (persistida — fechar/reabrir o app mantém a etapa), some o
+// botão e aparece o campo do código. Idempotente: apertar de novo não
+// muda o horário nem reenvia nada. Vale para pedido manual também
+// (registro local; a chamada arrivedAtDestination é da camada iFood e
+// só acontece em pedido iFood). Cancelado/devolução tem fluxo próprio:
+// pedidoEmRota recusa qualquer status que não seja "despachado".
+export function registrarChegada(b: Banco, pedidoId: string, motoboyId: string): Pedido {
+  const p = pedidoEmRota(b, pedidoId, motoboyId);
+  if (!p.logistica?.chegouEm) {
+    p.logistica = { ...p.logistica, chegouEm: agora() };
+  }
+  return p;
 }
 
 function pedidoEmRota(b: Banco, pedidoId: string, motoboyId: string): Pedido {

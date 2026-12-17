@@ -105,6 +105,7 @@ const CODIGOS_RELEVANTES = new Set([
   "DELIVERY_RETURNING_TO_ORIGIN",
   "DELIVERY_RETURNED_TO_ORIGIN",
   "DELIVERY_RETURN_CODE_REQUESTED",
+  "DELIVERY_DROP_CODE_REQUESTED",
   "RECOMMENDED_PREPARATION_START",
   "DELIVERY_GROUP_ASSOCIATED",
 ]);
@@ -120,6 +121,7 @@ const CODIGOS_INFORMATIVOS = new Set([
   "ARRIVED_AT_DESTINATION",
   "DELIVERY_RETURNING_TO_ORIGIN",
   "DELIVERY_RETURN_CODE_REQUESTED",
+  "DELIVERY_DROP_CODE_REQUESTED",
   "RECOMMENDED_PREPARATION_START",
   "DELIVERY_GROUP_ASSOCIATED",
 ]);
@@ -708,6 +710,15 @@ function aplicarStatusDoEvento(b: Banco, pedido: Pedido, evento: EventoNormaliza
   if (CODIGOS_INFORMATIVOS.has(codigo)) {
     if (pedido.ultimoEventoIfood?.codigo !== codigo) {
       pedido.ultimoEventoIfood = { codigo, em: evento.createdAt ?? agoraIso };
+    }
+    // Checklist Logistics: monitorar DELIVERY_DROP_CODE_REQUESTED —
+    // registra quando o iFood pediu o código de entrega (diagnóstico/
+    // homologação), sem mudar status nem travar o fluxo do CHEGUEI.
+    if (codigo === "DELIVERY_DROP_CODE_REQUESTED" && !pedido.logistica?.codigoSolicitadoEm) {
+      pedido.logistica = {
+        ...pedido.logistica,
+        codigoSolicitadoEm: evento.createdAt ?? agoraIso,
+      };
     }
     return;
   }

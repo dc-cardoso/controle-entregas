@@ -162,6 +162,29 @@ export interface NaoDevolucao {
   lancamentoId?: string;
 }
 
+// Etapas do módulo Logistics do iFood (checklist de homologação,
+// 17/12/2026): o motoboy sempre está na loja, então assignDriver →
+// goingToOrigin → arrivedAtOrigin → dispatch são automatizados no
+// despacho, sem toques extras; arrivedAtDestination sai do botão
+// CHEGUEI do motoboy. Cada etapa confirmada pelo iFood fica registrada
+// (idempotência/retry: etapa registrada nunca é reenviada).
+export type EtapaLogisticaIfood =
+  | "assignDriver"
+  | "goingToOrigin"
+  | "arrivedAtOrigin"
+  | "dispatch"
+  | "arrivedAtDestination";
+
+export interface LogisticaPedido {
+  // Botão CHEGUEI pressionado (vale também p/ pedido manual: só local).
+  chegouEm?: string;
+  // Evento DELIVERY_DROP_CODE_REQUESTED recebido do iFood.
+  codigoSolicitadoEm?: string;
+  etapas?: Partial<
+    Record<EtapaLogisticaIfood, { em: string; statusHttp?: number; jaEstava?: boolean }>
+  >;
+}
+
 export interface Pedido {
   id: string;
   codigo: string; // código em destaque da comanda/nota (ex.: "1234")
@@ -219,6 +242,8 @@ export interface Pedido {
   // Último evento informativo do iFood registrado (rastreamento etc.),
   // para auditar sem duplicar em repetição de polling/webhook.
   ultimoEventoIfood?: { codigo: string; em: string };
+  // Chegada ao cliente (botão CHEGUEI) + etapas Logistics confirmadas.
+  logistica?: LogisticaPedido;
   localizacaoErrada?: {
     latCorreta: number;
     lngCorreta: number;

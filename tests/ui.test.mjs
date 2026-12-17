@@ -718,6 +718,25 @@ for (const caminho of [join(raiz, "web", "motoboy.html"), join(apkWww, "motoboy.
      "pedido aberto que sai da lista é fechado sem quebrar a tela");
   // Reabre p1 para os testes de rota/teclado abaixo
   d.querySelector('[data-pedido="p1"] .resumo-pedido').click();
+  // v1.17 CHEGUEI: antes do campo do código, botão grande; ao
+  // pressionar, some e aparece o campo do código + confirmar.
+  ok(!!d.getElementById("cheguei-p1") && !d.getElementById("cod-p1")
+     && d.getElementById("cheguei-p1").textContent.includes("CHEGUEI"),
+     "CHEGUEI aparece antes do campo do código");
+  w.eval(`window.__cheguei = [];
+    api = async (caminho, metodo, corpo) => {
+      window.__cheguei.push(caminho);
+      return { pedido: { id:'p1', logistica:{ chegouEm:new Date().toISOString() } },
+               mensagem:'Chegada registrada.' };
+    };
+    recarregar = async () => {};`);
+  d.getElementById("cheguei-p1").click();
+  await new Promise(r => setTimeout(r, 50));
+  ok(w.eval("window.__cheguei.length") === 1
+     && w.eval("window.__cheguei[0]") === "/api/pedidos/p1/cheguei",
+     "CHEGUEI chama a rota de chegada uma vez");
+  ok(!d.getElementById("cheguei-p1") && !!d.getElementById("cod-p1"),
+     "após CHEGUEI o botão some e o campo do código aparece");
   // UM botão "Iniciar rota" com intenção genérica geo: (popup do Android
   // "só uma vez / sempre"), sem botões separados Waze/Maps
   const botoesRota = [...d.querySelectorAll("button.rota")];
