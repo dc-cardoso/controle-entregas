@@ -54,6 +54,20 @@ import {
 import { avancarLogistica, avancarLogisticaEmSegundoPlano } from "./ifood/logistica.js";
 import type { Banco, Usuario } from "./tipos.js";
 import { aguardarEventos, publicarEvento } from "./eventos.js";
+import {
+  aplicarPausasAutomaticas,
+  assinaturaDaLoja,
+  configurarPausaAutomatica,
+  historicoPagamentos,
+  pausarServico,
+  reativarServico,
+  registrarPagamentoERenovar,
+} from "./assinatura.js";
+import {
+  dadosExportacaoMotoboys,
+  gerarPdfMotoboys,
+  gerarXlsxMotoboys,
+} from "./exportacao-motoboys.js";
 import { agora, mascararCpf, novoId } from "./util.js";
 import {
   ErroValidacao,
@@ -466,9 +480,9 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
         // testa o banco, para diagnóstico manual.
         if (url.searchParams.get("detalhe") === "1") {
           await pool.query("SELECT 1");
-          return responder(res, 200, { ok: true, versao: "1.18", banco: true, ifoodLigado: ifoodLigado(), em: agora() });
+          return responder(res, 200, { ok: true, versao: "1.19", banco: true, ifoodLigado: ifoodLigado(), em: agora() });
         }
-        return responder(res, 200, { ok: true, versao: "1.18", ifoodLigado: ifoodLigado(), em: agora() });
+        return responder(res, 200, { ok: true, versao: "1.19", ifoodLigado: ifoodLigado(), em: agora() });
       }
 
       // ---- webhook iFood (assinatura HMAC; sem segredo = desligado) ----
@@ -877,6 +891,7 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
         };
 
         if (metodo === "GET" && caminho === "/api/plataforma/estado") {
+          await aplicarPausasAutomaticas(pool).catch(() => []);
           const [lojas, cadastroAberto] = await Promise.all([
             db.listarLojasPlataforma(pool),
             cadastroPublicoLojasAberto(pool),
@@ -1068,6 +1083,114 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
           });
           if (!resultado) return responder(res, 404, { erro: "Administrador não encontrado nesta loja" });
           return responder(res, 200, { ok: true, ...resultado });
+        }
+
+
+        // ---- assinatura mensal da loja (v1.19) ----
+        // Fluxo principal (Daniel): a loja paga (Pix etc.), o admin
+        // confirma aqui e o sistema renova +1 mês automaticamente
+        // (empilha se renovar antes de vencer; reativa se pausada).
+        const rotaAssinatura = caminho.match(
+          /^\/api\/plataforma\/lojas\/([^/]+)\/assinatura(?:\/(confirmar-pagamento|pausar|reativar|pausa-automatica))?$/,
+        );
+        if (rotaAssinatura && (metodo === "GET" || metodo === "POST")) {
+          const [, lojaAlvoId, acaoAssinatura] = rotaAssinatura;
+          if (metodo === "GET" && !acaoAssinatura) {
+            await aplicarPausasAutomaticas(pool, lojaAlvoId).catch(() => []);
+            const assinatura = await assinaturaDaLoja(pool, lojaAlvoId);
+            if (!assinatura) return responder(res, 404, { erro: "Loja não encontrada" });
+            return responder(res, 200, {
+              assinatura,
+              pagamentos: await historicoPagamentos(pool, lojaAlvoId),
+            });
+          }
+          if (metodo === "POST" && acaoAssinatura === "confirmar-pagamento") {
+            const resultado = await registrarPagamentoERenovar(
+              pool, lojaAlvoId, adminPlat, corpo,
+            );
+            if (!resultado.encontrada)
+              return responder(res, 404, { erro: "Loja não encontrada" });
+            publicarEvento({
+              tipo: "atualizar", lojaId: lojaAlvoId, destino: "loja",
+              titulo: "Assinatura renovada",
+              texto: resultado.assinatura?.mensagem ?? "Pagamento confirmado.",
+            });
+            return responder(res, 200, { ok: true, assinatura: resultado.assinatura });
+          }
+          if (metodo === "POST" && acaoAssinatura === "pausar") {
+            if (corpo.confirmar !== true)
+              throw new ErroValidacao("Confirme a pausa do serviço para continuar");
+            await confirmarSenhaPlataforma();
+            const resultado = await pausarServico(pool, lojaAlvoId, adminPlat, corpo.motivo);
+            if (!resultado.encontrada)
+              return responder(res, 404, { erro: "Loja não encontrada" });
+            publicarEvento({
+              tipo: "atualizar", lojaId: lojaAlvoId, destino: "loja",
+              titulo: "Serviço pausado",
+              texto: "Favor entrar em contato com o administrador do RotaCerta.",
+            });
+            return responder(res, 200, { ok: true, assinatura: resultado.assinatura });
+          }
+          if (metodo === "POST" && acaoAssinatura === "reativar") {
+            const resultado = await reativarServico(pool, lojaAlvoId, adminPlat);
+            if (!resultado.encontrada)
+              return responder(res, 404, { erro: "Loja não encontrada" });
+            publicarEvento({
+              tipo: "atualizar", lojaId: lojaAlvoId, destino: "loja",
+              titulo: "Serviço reativado", texto: "O RotaCerta voltou a funcionar para a sua loja.",
+            });
+            return responder(res, 200, { ok: true, assinatura: resultado.assinatura });
+          }
+          if (metodo === "POST" && acaoAssinatura === "pausa-automatica") {
+            const resultado = await configurarPausaAutomatica(
+              pool, lojaAlvoId, adminPlat, corpo.ligada === true,
+            );
+            if (!resultado.encontrada)
+              return responder(res, 404, { erro: "Loja não encontrada" });
+            // Ligar com período já vencido além da carência pausa já.
+            await aplicarPausasAutomaticas(pool, lojaAlvoId).catch(() => []);
+            return responder(res, 200, {
+              ok: true,
+              assinatura: await assinaturaDaLoja(pool, lojaAlvoId),
+            });
+          }
+        }
+        // Exportação da lista de motoboys (PDF/Excel): ação sensível —
+        // confirmação de senha, auditoria, CPF mascarado por padrão.
+        if (metodo === "POST" && caminho === "/api/plataforma/motoboys/exportar") {
+          const formato = corpo.formato === "xlsx" ? "xlsx" : "pdf";
+          const cpfCompleto = corpo.cpfCompleto === true;
+          await confirmarSenhaPlataforma();
+          const linhas = await dadosExportacaoMotoboys(pool, { cpfCompleto });
+          await db.auditar(pool, null, adminPlat.id, "plataforma.motoboys_exportados", {
+            formato, cpfCompleto, total: linhas.length,
+          });
+          const hojeArquivo = new Date().toLocaleDateString("en-CA", {
+            timeZone: "America/Sao_Paulo",
+          });
+          if (formato === "xlsx") {
+            const arquivo = gerarXlsxMotoboys(linhas);
+            res.writeHead(200, {
+              "Content-Type":
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+              "Content-Disposition":
+                `attachment; filename="motoboys-rotacerta-${hojeArquivo}.xlsx"`,
+              "Content-Length": arquivo.length,
+              "Cache-Control": "no-store",
+              "X-RotaCerta-Total": String(linhas.length),
+            });
+            return res.end(arquivo);
+          }
+          const pdf = gerarPdfMotoboys(linhas, { emitidoEm: agora(), cpfCompleto });
+          res.writeHead(200, {
+            "Content-Type": "application/pdf",
+            "Content-Disposition":
+              `attachment; filename="motoboys-rotacerta-${hojeArquivo}.pdf"`,
+            "Content-Length": pdf.length,
+            "Cache-Control": "no-store",
+            "X-RotaCerta-Total": String(linhas.length),
+          });
+          return res.end(pdf);
         }
 
         // ---- base de motoboys (plataforma) ----
@@ -1275,6 +1398,27 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
         .replace(/^\/api\/motoboy\/financeiro\//, "/api/financeiro/");
       const lojaId = usuario.lojaId;
       const contaMotoboyId = sessao.contaMotoboyId;
+      // Assinatura (v1.19): pausa automática devida é aplicada antes de
+      // qualquer operação da loja; loja pausada só vê a mensagem de
+      // serviço pausado (estado/logout/senha), sem operar. Motoboy não
+      // é bloqueado: extrato/acerto seguem, despacho novo é da loja.
+      let assinaturaAtual: Awaited<ReturnType<typeof assinaturaDaLoja>> = null;
+      if (ehLoja && lojaId) {
+        await aplicarPausasAutomaticas(pool, lojaId).catch(() => []);
+        assinaturaAtual = await assinaturaDaLoja(pool, lojaId).catch(() => null);
+        const rotaLivrePausada =
+          (metodo === "GET" && rota === "/api/estado") ||
+          (metodo === "GET" && rota === "/api/eventos/aguardar") ||
+          (metodo === "POST" &&
+            ["/api/logout", "/api/logout/todos", "/api/minha-senha"].includes(rota));
+        if (assinaturaAtual?.pausada && !rotaLivrePausada) {
+          return responder(res, 403, {
+            erro: "Serviço pausado. Favor entrar em contato com o administrador do RotaCerta para reativar.",
+            servicoPausado: true,
+            assinatura: assinaturaAtual,
+          });
+        }
+      }
       // Motoboy sem loja ativa: conta/convites/faturamento funcionam;
       // operacao (pedidos) pede para escolher a loja primeiro.
       if (
@@ -1486,7 +1630,7 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
             : undefined;
           return {
             eu: usuarioPublico(usuario),
-            loja: { ...b.loja, turnos: dom.turnosDaLoja(b) },
+            loja: { ...b.loja, turnos: dom.turnosDaLoja(b), assinatura: assinaturaAtual },
             motoboys: b.motoboys.map((m) => ({
               ...motoboyPublico(m),
               presenca:
@@ -3210,7 +3354,7 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
             const alvo = (
               await tx.query(
                 `SELECT m.id, m.loja_id, m.status_vinculo, l.nome AS loja_nome,
-                        l.ativa AS loja_ativa
+                        l.ativa AS loja_ativa, l.servico_pausado_em
                    FROM motoboys m JOIN lojas l ON l.id = m.loja_id
                   WHERE m.id = $1 AND m.conta_id = $2`,
                 [vinculoId, contaMotoboyId],
@@ -3221,6 +3365,11 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
             }
             if (alvo.loja_ativa === false) {
               throw new dom.ErroDominio("Esta loja está desativada no RotaCerta");
+            }
+            if (alvo.servico_pausado_em) {
+              throw new dom.ErroDominio(
+                "O serviço desta loja está pausado. Seu extrato e acerto continuam em Minhas lojas.",
+              );
             }
             if (conta.identificacao_pendente &&
                 conta.loja_ativa_id && conta.loja_ativa_id !== alvo.loja_id) {
@@ -3286,7 +3435,7 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
             statusVinculo: v.statusVinculo,
             saldoFinal: mb.classificarSaldoFinal(v.saldo),
             pendenciaFinanceira: v.pendenciaFinanceira,
-            desligadoEm: v.desligadoEm,
+            desligadoEm: v.desligadoEm, lojaPausada: v.lojaPausada,
           });
           return responder(res, 200, {
             lojas: vinculos.filter(comHistorico).map(resumoLoja),

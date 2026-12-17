@@ -373,6 +373,18 @@ export interface Banco {
     ativa?: boolean; // false = loja desativada pela plataforma (ninguém entra; dados preservados)
     desativadaEm?: string;
     desativadaPor?: string;
+    // Assinatura mensal (v1.19): período pago e pausa do serviço.
+    // Gravados só pelas operações da plataforma (src/assinatura.ts);
+    // o salvarLoja comum não toca nestas colunas.
+    assinaturaInicio?: string;
+    assinaturaFim?: string;
+    assinaturaValor?: number;
+    assinaturaForma?: string;
+    assinaturaPausaAutomatica?: boolean;
+    servicoPausadoEm?: string;
+    servicoPausadoPor?: string;
+    servicoPausadoMotivo?: string;
+    servicoPausaTipo?: string;
     criadaEm?: string;
   };
   usuarios: Usuario[];

@@ -440,6 +440,14 @@ document.documentElement.dataset.tema=__t;}catch(e){}</script>
       <button class="btn" onclick="buscarMotoboys()">Buscar</button>
       <button class="sec" onclick="$('buscaMotoboy').value='';buscarMotoboys()">Ver todos</button>
     </div>
+    <div class="linha-form" style="margin-top:12px" id="exportarMotoboys">
+      <b>Exportar lista de motoboys:</b>
+      <button class="btn" onclick="exportarMotoboys('pdf')">Gerar PDF</button>
+      <button class="btn" onclick="exportarMotoboys('xlsx')">Gerar Excel (.xlsx)</button>
+      <label class="muted"><input type="checkbox" id="exportarCpfCompleto">
+        incluir CPF completo (sensível; fica registrado)</label>
+      <span class="muted">Por padrão o CPF sai mascarado. A exportação pede sua senha.</span>
+    </div>
     <div id="listaMotoboys" style="margin-top:14px"></div>
     <div id="fichaMotoboy" style="margin-top:14px"></div>
   </section>
@@ -570,6 +578,7 @@ function renderLojas(){
             : `<button class="btn mini" onclick="reativarLoja('${l.id}')">Reativar loja</button>`}
         </div>
       </div>
+      ${blocoAssinatura(l)}
       <h4>Administradores</h4>
       ${l.administradores.length ? l.administradores.map(a => `
         <div class="admin-linha">
@@ -591,6 +600,163 @@ function renderLojas(){
     </article>`).join('')
     : '<p class="muted">Nenhuma loja encontrada.</p>';
 }
+
+// ---- assinatura mensal (v1.19) ----
+// Fluxo principal: a loja paga, o admin confirma aqui e o sistema
+// renova +1 mês automaticamente (empilha se antes de vencer).
+const ROTULO_ASSINATURA = {
+  sem_assinatura:'Sem assinatura', ativa:'Assinatura ativa', vencendo:'Vencendo',
+  carencia:'Em carência (vencida)', vencida:'Vencida',
+  pausada_manual:'Serviço pausado', pausada_automatica:'Pausado automaticamente',
+};
+function blocoAssinatura(l){
+  const a = l.assinatura || {status:'sem_assinatura',pausada:false,pausaAutomatica:false};
+  const alerta = ['vencendo','carencia','vencida'].includes(a.status) || a.pausada;
+  const valor = a.valor != null ? Number(a.valor).toFixed(2).replace('.',',') : '';
+  const forma = a.formaPagamento || 'pix';
+  const opcao = (v,rotulo)=>`<option value="${v}"${forma===v?' selected':''}>${rotulo}</option>`;
+  return `
+  <div class="assinatura-bloco" id="assinatura-${l.id}" style="margin:12px 0;padding:12px;border:1px solid var(--borda,#ccc);border-radius:10px">
+    <div><b>Assinatura</b>
+      <span class="selo ${a.pausada?'inativa':alerta?'temporaria':'ativa'}">${ROTULO_ASSINATURA[a.status]||a.status}</span>
+      <span class="muted">${a.periodoFim ? 'vence em ' + dataBR(a.periodoFim) +
+        (a.diasRestantes != null ? (a.diasRestantes >= 0
+          ? ' (' + a.diasRestantes + ' dia(s) restantes)'
+          : ' (' + Math.abs(a.diasRestantes) + ' dia(s) de atraso)') : '') : 'nenhum período pago registrado'}
+      ${a.carenciaAte && a.status==='carencia' ? '· carência até ' + dataBR(a.carenciaAte) : ''}
+      ${a.pausada && a.pausadoMotivo ? '· ' + esc(a.pausadoMotivo) : ''}</span>
+    </div>
+    <div class="linha-form" style="margin-top:10px">
+      <label>Valor R$ <input id="assinValor-${l.id}" inputmode="decimal" value="${valor}"
+        placeholder="ex.: 149,90" style="width:110px" aria-label="Valor do pagamento"></label>
+      <label>Forma <select id="assinForma-${l.id}" aria-label="Forma de pagamento">
+        ${opcao('pix','Pix')}${opcao('cartao','Cartão')}${opcao('boleto','Boleto')}
+        ${opcao('dinheiro','Dinheiro')}${opcao('transferencia','Transferência')}${opcao('outro','Outro')}
+      </select></label>
+      <label class="muted"><input type="checkbox" id="assinPausaAuto-${l.id}" ${a.pausaAutomatica?'checked':''}
+        onchange="configurarPausaAutomatica('${l.id}', this.checked)">
+        Pausar automaticamente se não renovar em 5 dias após o vencimento</label>
+    </div>
+    <div class="linha-form" style="margin-top:10px">
+      <button class="primario" onclick="confirmarPagamentoRenovar('${l.id}')">Confirmar pagamento e renovar mês</button>
+      ${a.pausada
+        ? `<button class="btn" onclick="reativarServico('${l.id}')">Reativar serviço</button>`
+        : `<button class="perigo" onclick="pausarServico('${l.id}',${escJs(l.nome)})">Pausar serviço</button>`}
+      <button class="sec" onclick="historicoAssinatura('${l.id}')">Histórico de pagamentos</button>
+    </div>
+    <div id="assinHistorico-${l.id}" class="muted" style="margin-top:8px"></div>
+  </div>`;
+}
+async function confirmarPagamentoRenovar(lojaId){
+  const valorTexto = $('assinValor-' + lojaId).value.trim();
+  const valor = parseNumero(valorTexto);
+  if(!valorTexto || !Number.isFinite(valor) || valor < 0){
+    toast('Informe o valor recebido (ex.: 149,90).', true); return;
+  }
+  if(!confirm('Confirmar o pagamento de ' + brlPlat(valor) + ' e renovar +1 mês de uso desta loja?')) return;
+  try{
+    const r = await api('/api/plataforma/lojas/' + lojaId + '/assinatura/confirmar-pagamento','POST',{
+      valor, formaPagamento: $('assinForma-' + lojaId).value,
+      pausaAutomatica: $('assinPausaAuto-' + lojaId).checked,
+    });
+    toast('Pagamento confirmado. ' + (r.assinatura ? r.assinatura.mensagem : ''));
+    await carregar();
+  }catch(e){ toast(e.message, true); }
+}
+async function pausarServico(lojaId, nome){
+  const motivo = prompt('Pausar o serviço da loja "' + nome + '" agora?\n\nA loja verá "serviço pausado, favor entrar em contato com o administrador" e não conseguirá operar. Dados, extrato e acertos dos motoboys ficam preservados.\n\nMotivo (opcional):');
+  if(motivo === null) return;
+  const senha = prompt('Para confirmar, digite a SUA senha da plataforma:');
+  if(!senha) return;
+  try{
+    await api('/api/plataforma/lojas/' + lojaId + '/assinatura/pausar','POST',
+      {confirmar:true, motivo, senhaConfirmacao:senha});
+    toast('Serviço pausado.');
+    await carregar();
+  }catch(e){ toast(e.message, true); }
+}
+async function reativarServico(lojaId){
+  try{
+    await api('/api/plataforma/lojas/' + lojaId + '/assinatura/reativar','POST',{});
+    toast('Serviço reativado.');
+    await carregar();
+  }catch(e){ toast(e.message, true); }
+}
+async function configurarPausaAutomatica(lojaId, ligada){
+  try{
+    await api('/api/plataforma/lojas/' + lojaId + '/assinatura/pausa-automatica','POST',{ligada});
+    toast(ligada
+      ? 'Pausa automática ligada: sem renovação em 5 dias após o vencimento, o serviço pausa.'
+      : 'Pausa automática desligada.');
+    await carregar();
+  }catch(e){ toast(e.message, true); await carregar(); }
+}
+async function historicoAssinatura(lojaId){
+  const caixa = $('assinHistorico-' + lojaId);
+  try{
+    const r = await api('/api/plataforma/lojas/' + lojaId + '/assinatura');
+    caixa.innerHTML = r.pagamentos && r.pagamentos.length
+      ? r.pagamentos.map(pg =>
+          '• ' + dataBR(pg.registradoEm) + ' — ' + brlPlat(pg.valor) + ' (' + esc(pg.formaPagamento) + ')' +
+          ' · período ' + dataBR(pg.periodoInicio) + ' a ' + dataBR(pg.periodoFim) +
+          ' · confirmado por ' + esc(pg.registradoPor) +
+          (pg.observacao ? ' · ' + esc(pg.observacao) : '')).join('<br>')
+      : 'Nenhum pagamento registrado ainda.';
+  }catch(e){ toast(e.message, true); }
+}
+// ---- exportação de motoboys (PDF/Excel) ----
+async function baixarArquivo(blob, nome){
+  const ponte = window.RotaCertaNativo;
+  if(ponte && ponte.salvarArquivo){
+    const base64 = await new Promise((resolve, reject)=>{
+      const leitor = new FileReader();
+      leitor.onload = ()=> resolve(String(leitor.result).split(',')[1] || '');
+      leitor.onerror = ()=> reject(new Error('não consegui ler o arquivo gerado'));
+      leitor.readAsDataURL(blob);
+    });
+    const mime = blob.type || 'application/octet-stream';
+    let salvo;
+    try{ salvo = await ponte.salvarArquivo(nome, base64, mime); }
+    catch(e){ throw new Error('Não consegui salvar o arquivo no celular: ' + (e.message || e)); }
+    if(ponte.compartilhar && confirm('Arquivo salvo em ' + (salvo.destino || 'Downloads') +
+        ': ' + (salvo.nome || nome) + '\n\nCompartilhar agora?')){
+      try{ await ponte.compartilhar(salvo.nome || nome, base64, mime); }
+      catch(e){ toast('Salvo, mas não consegui abrir o compartilhamento: ' + (e.message || e), true); }
+    }
+    return salvo;
+  }
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = nome;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(()=>URL.revokeObjectURL(a.href), 4000);
+  return { destino: 'download do navegador', nome };
+}
+async function exportarMotoboys(formato){
+  const cpfCompleto = $('exportarCpfCompleto').checked;
+  if(cpfCompleto && !confirm('Exportar com CPF COMPLETO de todos os motoboys?\n\nÉ dado sensível: guarde o arquivo com cuidado. A exportação fica registrada.')) return;
+  const senha = prompt('Confirme sua senha da plataforma para exportar a lista de motoboys:');
+  if(!senha) return;
+  try{
+    const r = await fetch('/api/plataforma/motoboys/exportar',{
+      method:'POST',
+      headers:{'Content-Type':'application/json','X-RotaCerta':'1'},
+      credentials:'same-origin',
+      body: JSON.stringify({formato, cpfCompleto, senhaConfirmacao: senha}),
+    });
+    if(!r.ok){
+      const d = await r.json().catch(()=>({}));
+      throw new Error(d.erro || ('HTTP ' + r.status));
+    }
+    const blob = await r.blob();
+    const disposicao = r.headers.get('Content-Disposition') || '';
+    const nome = (disposicao.match(/filename="([^"]+)"/) || [])[1]
+      || ('motoboys-rotacerta.' + formato);
+    const salvo = await baixarArquivo(blob, nome);
+    toast('Lista exportada: ' + (salvo.nome || nome) + ' (' + (salvo.destino || 'Downloads') + ').');
+  }catch(e){ toast(e.message, true); }
+}
+
 function mostrarSenhaTemporaria(titulo, login, senha){
   $('senhaTemporariaBox').innerHTML = `
     <div class="senha-temp" role="alert">

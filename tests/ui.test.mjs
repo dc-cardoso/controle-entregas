@@ -1401,5 +1401,28 @@ for (const [rotulo, caminho] of [
   }
 }
 
+  // v1.19: assinatura no admin, exportação de motoboys, loja pausada
+  const htmlPlatV119 = readFileSync(join(raiz, "web", "plataforma.html"), "utf8");
+  const htmlPainelV119 = readFileSync(join(raiz, "web", "painel.html"), "utf8");
+  const htmlMotoV119 = readFileSync(join(raiz, "web", "motoboy.html"), "utf8");
+  ok(htmlPlatV119.includes("Confirmar pagamento e renovar mês")
+     && htmlPlatV119.includes("blocoAssinatura")
+     && htmlPlatV119.includes("/assinatura/confirmar-pagamento")
+     && htmlPlatV119.includes("Pausar serviço")
+     && htmlPlatV119.includes("Pausar automaticamente se não renovar em 5 dias"),
+     "v1.19 plataforma: confirmar pagamento e renovar mês é a ação principal, com pausa manual/automática");
+  ok(htmlPlatV119.includes("exportarMotoboys('pdf')")
+     && htmlPlatV119.includes("exportarMotoboys('xlsx')")
+     && htmlPlatV119.includes("exportarCpfCompleto")
+     && htmlPlatV119.includes("/api/plataforma/motoboys/exportar")
+     && htmlPlatV119.includes("baixarArquivo"),
+     "v1.19 plataforma: exportar motoboys PDF/Excel com CPF mascarado por padrão e download nativo");
+  ok(htmlPainelV119.includes("avisoAssinatura")
+     && htmlPainelV119.includes("Serviço pausado")
+     && htmlPainelV119.includes("entrar em contato com o administrador"),
+     "v1.19 painel: tela de serviço pausado e aviso de assinatura");
+  ok(htmlMotoV119.includes("lojaPausada") && htmlMotoV119.includes("Serviço pausado"),
+     "v1.19 motoboy: selo de loja pausada sem esconder extrato");
+
 console.log(`\nUI: ${passou} passaram, ${falhou} falharam`);
 process.exit(falhou ? 1 : 0);

@@ -670,6 +670,7 @@ document.documentElement.dataset.tema=__t;}catch(e){}</script>
 </div>
 
 <main id="app">
+  <div id="avisoAssinatura" role="alert" style="display:none;margin-bottom:14px;padding:16px;border-radius:12px;border:2px solid var(--alerta,#b3261e);background:var(--superficie,#fff)"></div>
   <div class="kpis">
     <div class="kpi"><div class="num" id="kpiFila">–</div><div class="rot">Pedidos na fila</div></div>
     <div class="kpi"><div class="num" id="kpiRota">–</div><div class="rot">Em rota agora</div></div>
@@ -1699,6 +1700,35 @@ function cardPedido(p, ehAdmin){
         </div>`:''}`}
     </article>`;
 }
+
+// Assinatura (v1.19): aviso de vencimento/carência e tela de serviço
+// pausado. Pausada, o servidor recusa operar; aqui a mensagem é clara
+// e o resto do painel fica escondido até reativar.
+function renderAvisoAssinatura(){
+  const caixa = $('avisoAssinatura');
+  if(!caixa) return;
+  const a = estado && estado.loja ? estado.loja.assinatura : null;
+  const app = $('app');
+  if(!a || a.status==='sem_assinatura' || a.status==='ativa'){
+    caixa.style.display='none'; caixa.innerHTML='';
+    if(app) app.querySelectorAll(':scope > *:not(#avisoAssinatura)').forEach(el=>{ el.style.display=''; });
+    return;
+  }
+  caixa.style.display='block';
+  if(a.pausada){
+    caixa.innerHTML = '<h2 style="margin-top:0">Serviço pausado</h2>' +
+      '<p><b>Favor entrar em contato com o administrador do RotaCerta para reativar.</b></p>' +
+      '<p class="muted">' + esc(a.mensagem || '') + ' Seus dados estão preservados.</p>' +
+      '<button class="sec" onclick="recarregar()">Já reativei, verificar</button> ' +
+      '<button class="sec" onclick="sair()">Sair</button>';
+    if(app) app.querySelectorAll(':scope > *:not(#avisoAssinatura)').forEach(el=>{ el.style.display='none'; });
+    const fab = $('chatFab'); if(fab) fab.classList.remove('visivel');
+    return;
+  }
+  if(app) app.querySelectorAll(':scope > *:not(#avisoAssinatura)').forEach(el=>{ el.style.display=''; });
+  caixa.innerHTML = '<b>Assinatura:</b> ' + esc(a.mensagem || '');
+}
+
 function render(){
   if(!estado) return;
   const campos = capturarCampos();
@@ -1710,6 +1740,7 @@ function render(){
   const ehAdmin = estado.eu && estado.eu.perfil==='administrador';
   $('subTopo').textContent = 'PAINEL DA LOJA';
   $('lojaInfo').innerHTML = `<b>${esc(estado.loja.nome)}</b> · ${estado.loja.aberta?'aberta':'fechada'} · iFood ${estado.ifoodLigado?'ligado':'desligado'}`;
+  renderAvisoAssinatura();
   $('btnLoja').textContent = estado.loja.aberta ? 'Fechar loja' : 'Abrir loja';
   $('btnLoja').style.display = ehAdmin ? '' : 'none';
   $('kpiSaldoCaixa').style.display = ehAdmin ? '' : 'none';
@@ -1721,6 +1752,7 @@ function render(){
   if(cadastroAdmin) cadastroAdmin.style.display = ehAdmin ? '' : 'none';
   if(!ehAdmin && ['mapa','config','faturamento'].includes(abaAtual)) trocarAba('pedidos');
   $('chatFab').classList.add('visivel');
+  if(estado.loja.assinatura && estado.loja.assinatura.pausada) $('chatFab').classList.remove('visivel');
   atualizarBolinhaChat();
   const ativos = estado.motoboys.filter(m=>m.ativoHoje && m.statusVinculo==='ativo' && m.presenca==='nesta_loja');
   const fila = estado.pedidos.filter(p=>['aguardando_confirmacao','confirmado','pronto'].includes(p.status));

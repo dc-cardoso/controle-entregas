@@ -11,6 +11,7 @@
 // é concatenado em SQL. Campos sensíveis (CPF, localizador, código do
 // cliente, código de devolução) são cifrados (AES-256-GCM, src/seguranca.ts).
 import pg from "pg";
+import { statusAssinatura, type AssinaturaLoja } from "./assinatura-status.js";
 import type { Banco, Usuario } from "./tipos.js";
 import { agora, novoId } from "./util.js";
 import {
@@ -580,6 +581,37 @@ CREATE INDEX IF NOT EXISTS idx_sessoes_conta_motoboy ON sessoes(conta_motoboy_id
 ALTER TABLE pedidos ADD COLUMN IF NOT EXISTS logistica JSONB;
 `,
   },
+  {
+    // Assinatura mensal por loja (v1.19): período pago, pausa manual/
+    // automática do serviço e histórico de pagamentos confirmados pelo
+    // administrador (sem dado de cartão). Lojas existentes nascem sem
+    // assinatura registrada = funcionam como hoje até o admin ativar.
+    versao: 18,
+    sql: `
+ALTER TABLE lojas ADD COLUMN IF NOT EXISTS assinatura_inicio TEXT;
+ALTER TABLE lojas ADD COLUMN IF NOT EXISTS assinatura_fim TEXT;
+ALTER TABLE lojas ADD COLUMN IF NOT EXISTS assinatura_valor DOUBLE PRECISION;
+ALTER TABLE lojas ADD COLUMN IF NOT EXISTS assinatura_forma TEXT;
+ALTER TABLE lojas ADD COLUMN IF NOT EXISTS assinatura_pausa_automatica BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE lojas ADD COLUMN IF NOT EXISTS servico_pausado_em TEXT;
+ALTER TABLE lojas ADD COLUMN IF NOT EXISTS servico_pausado_por TEXT;
+ALTER TABLE lojas ADD COLUMN IF NOT EXISTS servico_pausado_motivo TEXT;
+ALTER TABLE lojas ADD COLUMN IF NOT EXISTS servico_pausa_tipo TEXT;
+CREATE TABLE IF NOT EXISTS pagamentos_assinatura (
+  id TEXT PRIMARY KEY,
+  loja_id TEXT NOT NULL REFERENCES lojas(id),
+  valor DOUBLE PRECISION NOT NULL,
+  forma_pagamento TEXT NOT NULL,
+  periodo_inicio TEXT NOT NULL,
+  periodo_fim TEXT NOT NULL,
+  observacao TEXT,
+  registrado_por TEXT NOT NULL,
+  registrado_em TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_pagamentos_assinatura_loja
+  ON pagamentos_assinatura(loja_id, registrado_em);
+`,
+  },
 ];
 
 // Constraint de dono único da sessão, idempotente: só adiciona se ainda
@@ -918,6 +950,15 @@ export async function carregarLoja(
       ativa: loja.ativa !== false,
       desativadaEm: loja.desativada_em ?? undefined,
       desativadaPor: loja.desativada_por ?? undefined,
+      assinaturaInicio: loja.assinatura_inicio ?? undefined,
+      assinaturaFim: loja.assinatura_fim ?? undefined,
+      assinaturaValor: loja.assinatura_valor ?? undefined,
+      assinaturaForma: loja.assinatura_forma ?? undefined,
+      assinaturaPausaAutomatica: loja.assinatura_pausa_automatica === true,
+      servicoPausadoEm: loja.servico_pausado_em ?? undefined,
+      servicoPausadoPor: loja.servico_pausado_por ?? undefined,
+      servicoPausadoMotivo: loja.servico_pausado_motivo ?? undefined,
+      servicoPausaTipo: loja.servico_pausa_tipo ?? undefined,
       criadaEm: loja.criada_em ?? undefined,
     },
     usuarios: usuarios.map((u) => ({
@@ -1608,12 +1649,15 @@ export async function buscarLojaIdPorMerchantId(
 export async function buscarLojaPorMerchantId(
   pool: Consultavel,
   merchantId: string,
-): Promise<{ id: string; ativa: boolean } | null> {
+): Promise<{ id: string; ativa: boolean; servicoPausado: boolean } | null> {
   const { rows } = await pool.query(
-    "SELECT id, ativa FROM lojas WHERE ifood_merchant_id = $1",
+    "SELECT id, ativa, servico_pausado_em FROM lojas WHERE ifood_merchant_id = $1",
     [merchantId],
   );
-  return rows[0] ? { id: rows[0].id, ativa: rows[0].ativa !== false } : null;
+  return rows[0]
+    ? { id: rows[0].id, ativa: rows[0].ativa !== false,
+        servicoPausado: Boolean(rows[0].servico_pausado_em) }
+    : null;
 }
 
 
@@ -1863,9 +1907,9 @@ export async function listarPedidosIfoodAtivos(
 export async function buscarLojaPorPedidoIfood(
   pool: Consultavel,
   ifoodOrderId: string,
-): Promise<{ id: string; ativa: boolean; merchantId: string | null } | null> {
+): Promise<{ id: string; ativa: boolean; merchantId: string | null; servicoPausado: boolean } | null> {
   const { rows } = await pool.query(
-    `SELECT l.id, l.ativa, l.ifood_merchant_id
+    `SELECT l.id, l.ativa, l.ifood_merchant_id, l.servico_pausado_em
        FROM pedidos p JOIN lojas l ON l.id = p.loja_id
       WHERE p.ifood_order_id = $1
       LIMIT 2`,
@@ -1876,7 +1920,7 @@ export async function buscarLojaPorPedidoIfood(
   if (rows.length !== 1) return null;
   const r = rows[0];
   return r
-    ? { id: r.id, ativa: r.ativa !== false, merchantId: r.ifood_merchant_id ?? null }
+    ? { id: r.id, ativa: r.ativa !== false, merchantId: r.ifood_merchant_id ?? null, servicoPausado: Boolean(r.servico_pausado_em) }
     : null;
 }
 
@@ -3009,6 +3053,7 @@ export interface LojaPlataforma {
     em: string; operacao: string; statusHttp: number | null; mensagemSimples: string;
   } | null;
   totalMotoboys: number;
+  assinatura: AssinaturaLoja;
   administradores: {
     id: string; nome: string; login: string; ativo: boolean; senhaTemporaria: boolean;
   }[];
@@ -3059,6 +3104,7 @@ export async function listarLojasPlataforma(pool: Consultavel): Promise<LojaPlat
     ifoodMerchantId: l.ifood_merchant_id ?? null,
     ifoodErroRecente: errosRecentes.get(l.id) ?? null,
     totalMotoboys: totalPorLoja.get(l.id) ?? 0,
+    assinatura: statusAssinatura(l),
     administradores: admins
       .filter((a) => a.loja_id === l.id)
       .map((a) => ({

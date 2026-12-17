@@ -38,6 +38,7 @@ import {
   type EventoIfood,
 } from "./cliente.js";
 import { tokenDaLoja, tokenParaLoja } from "./conexao.js";
+import { aplicarPausasAutomaticas } from "../assinatura.js";
 import { mensagemSimplesErroIfood, registrarErroIfood } from "./diagnostico.js";
 
 export const INTERVALO_POLLING_MS = 30_000; // mínimo oficial recomendado
@@ -432,6 +433,7 @@ interface LojaAlvo {
   id: string;
   ativa: boolean;
   merchantId: string | null;
+  servicoPausado?: boolean;
 }
 
 export interface OpcoesProcessarEvento {
@@ -489,6 +491,14 @@ export async function processarEventoIfood(
       .catch(() => {});
     return { resultado: "ignorado", lojaId: loja.id };
   }
+  // Pausa automática da assinatura (v1.19): vencida além da carência,
+  // pausa antes de processar — evento continua registrado abaixo.
+  await aplicarPausasAutomaticas(pool, loja.id).catch(() => []);
+  if (loja.servicoPausado === undefined) {
+    const { rows } = await pool.query(
+      "SELECT servico_pausado_em FROM lojas WHERE id = $1", [loja.id]);
+    loja = { ...loja, servicoPausado: Boolean(rows[0]?.servico_pausado_em) };
+  }
   if (!loja.ativa) {
     // Loja desativada pela plataforma: só auditoria, nenhum pedido criado.
     await db.auditar(pool, loja.id, null, "ifood.evento_loja_desativada", {
@@ -500,6 +510,18 @@ export async function processarEventoIfood(
   }
   if (!CODIGOS_RELEVANTES.has(evento.codigo)) {
     return { resultado: "ignorado", lojaId: loja.id };
+  }
+  if (loja.servicoPausado) {
+    // Loja pausada (assinatura): pedido é REGISTRADO e auditado para
+    // não perder o evento (ack normal), mas nada é despachado — o
+    // painel da loja está bloqueado e o motoboy não recebe despacho
+    // novo. Diagnóstico mostra o motivo.
+    await db.auditar(pool, loja.id, null, "ifood.evento_loja_pausada", {
+      origem: opcoes.origem, code: evento.codigo, orderId: evento.orderId,
+    });
+    await db.registrarSincronizacaoIfood(pool, loja.id, {
+      erro: "Serviço pausado (assinatura): pedidos do iFood são registrados, mas não despachados até a reativação pelo administrador.",
+    }).catch(() => {});
   }
 
   try {

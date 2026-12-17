@@ -255,7 +255,7 @@ test("M9: migrar é idempotente (segunda subida não reaplica nem quebra)", asyn
   await db.migrar(p);
   const { rows } = await p.query("SELECT versao FROM schema_migracoes ORDER BY versao");
   assert.equal(rows.length, db.MIGRACOES.length);
-  assert.equal(Number(rows.at(-1).versao), 17); // v1.17: migração 17 (logistica)
+  assert.equal(Number(rows.at(-1).versao), 18); // v1.19: migração 18 (assinatura)
   await p.end?.();
 });
 

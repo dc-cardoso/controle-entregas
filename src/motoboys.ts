@@ -231,6 +231,7 @@ export interface VinculoResumo {
   lojaId: string;
   lojaNome: string;
   lojaAtivaPlataforma: boolean;
+  lojaPausada: boolean; // serviço pausado (assinatura): sem despacho novo, extrato segue visível
   statusVinculo: string;
   diaria: number;
   ativoHoje: boolean;
@@ -262,7 +263,7 @@ export async function vinculosDaConta(
 ): Promise<VinculoResumo[]> {
   const conta = await buscarContaPorId(pool, contaId);
   const { rows } = await pool.query(
-    `SELECT m.id AS vinculo_id, m.loja_id, l.nome AS loja_nome, l.ativa AS loja_ativa,
+    `SELECT m.id AS vinculo_id, m.loja_id, l.nome AS loja_nome, l.ativa AS loja_ativa, l.servico_pausado_em,
             m.status_vinculo, m.diaria, m.ativo_hoje, m.status, m.convidado_em,
             m.convite_expira_em, m.ultima_atividade_em, m.desligado_em, m.desligado_por
        FROM motoboys m JOIN lojas l ON l.id = m.loja_id
@@ -329,6 +330,7 @@ export async function vinculosDaConta(
       lojaId: r.loja_id,
       lojaNome: r.loja_nome,
       lojaAtivaPlataforma: r.loja_ativa !== false,
+      lojaPausada: Boolean(r.servico_pausado_em),
       statusVinculo: r.status_vinculo,
       diaria: Number(r.diaria) || 0,
       ativoHoje: r.ativo_hoje === true,

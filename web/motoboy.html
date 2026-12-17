@@ -1459,7 +1459,8 @@ function renderLojas(){
   if(badge){ badge.hidden = convites.length===0; badge.textContent = convites.length; }
   const rotuloSaldo = v => (v.saldoLiquido ?? v.saldo) > 0 ? 'a receber da loja'
     : (v.saldoLiquido ?? v.saldo) < 0 ? 'você deve à loja' : 'zerado';
-  const selo = v => v.lojaAtiva || v.ehLojaAtiva ? '<span class="selo ativa">Trabalhando aqui</span>'
+  const selo = v => v.lojaPausada ? '<span class="selo desligado">Serviço pausado</span>'
+    : v.lojaAtiva || v.ehLojaAtiva ? '<span class="selo ativa">Trabalhando aqui</span>'
     : v.statusVinculo==='pendente' ? '<span class="selo convite">Convite pendente</span>'
     : v.statusVinculo==='recusado' ? '<span class="selo desligado">Convite recusado</span>'
     : v.statusVinculo==='desligado' ? '<span class="selo desligado">Desligado</span>'
@@ -1629,7 +1630,7 @@ async function verExtrato(id){
         <br><small class="muted">confirmado por ${esc(x.confirmadoPor||'')} em ${x.confirmadoEm?new Date(x.confirmadoEm).toLocaleString('pt-BR'):''}</small></span>
         <span class="valor pos">${brl(x.valor)}</span></div>`).join('') : ''}
       <div class="acoes" style="display:flex;gap:8px;flex-wrap:wrap;margin-top:14px">
-        ${v.statusVinculo==='ativo' && !v.ehLojaAtiva ? `<button class="primario" style="flex:1" onclick="trabalharNaLoja('${v.vinculoId}')">Trabalhar nesta loja</button>` : ''}
+        ${v.statusVinculo==='ativo' && !v.ehLojaAtiva && !v.lojaPausada ? `<button class="primario" style="flex:1" onclick="trabalharNaLoja('${v.vinculoId}')">Trabalhar nesta loja</button>` : ''}
         ${e.chatAberto ? `<button class="sec" onclick="abrirChatAcerto('${v.vinculoId}')">Chat com esta loja</button>` : ''}
         ${['ativo','suspenso'].includes(v.statusVinculo) ? `<button class="sec" onclick="sairDaLoja('${v.vinculoId}',${escJs(v.lojaNome)})">Sair desta loja</button>` : ''}
       </div>`;
