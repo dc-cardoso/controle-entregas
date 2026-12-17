@@ -14,6 +14,24 @@ logística**, do despacho em diante, e não solicita cancelamento.
 - Checklist de homologação iFood: [`docs/homologacao-ifood.md`](docs/homologacao-ifood.md)
 - Sandbox do iFood: [`docs/ifood-sandbox.md`](docs/ifood-sandbox.md)
 
+## Mudanças v1.12 (17/12/2026, aguardando publicação)
+
+- **Acerto pós-desligamento**: extrato, valores a devolver e saldo continuam
+  visíveis para motoboy e loja depois do desligamento, até zerar. Tela
+  **Lojas** do motoboy lista todas as lojas (ativas e desligadas) com status
+  e saldo final; tocar abre o detalhe do período. Quitação dos dois lados
+  (loja solicita pagamento, motoboy confirma; loja confirma devolução),
+  auditada e idempotente.
+- **Cadastro sem CNH**: só CPF identifica; endereço começa pelo CEP com
+  preenchimento automático (ViaCEP, fallback manual). Código identificador
+  saiu da tela inicial e fica em **Configurações**.
+- **Extrato geral da loja**: consulta na tela (Faturamento) com filtros de
+  período e motoboy — pedido, despacho, entrega, motoboy (inclusive
+  desligado) e forma de pagamento — e botão **Emitir PDF** com totais.
+- **Redesign v2** (painel, motoboy, plataforma e APKs): identidade
+  "sinalização viária", navegação inferior no celular, alvos de toque
+  grandes, foco visível.
+
 ## Estado atual (v1.7 — hospedável para teste)
 
 - **Banco PostgreSQL real** com migrations versionadas, transações e

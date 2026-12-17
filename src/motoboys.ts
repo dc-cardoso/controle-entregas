@@ -3,7 +3,7 @@
 //
 // Desenho (estudo 13/12/2026 + decisões aprovadas, D3 alterada):
 //  - conta única com identificação COMPLETA (nome completo, CPF validado,
-//    telefone, data de nascimento, endereço completo, placa e CNH), para a
+//    telefone, data de nascimento, endereço completo e placa), para a
 //    loja poder identificar o motoboy judicialmente se houver problema;
 //  - dados sensíveis cifrados (AES-256-GCM), exibição mascarada por padrão
 //    e visualização completa só com senha + motivo, sempre auditada;
@@ -25,10 +25,10 @@ import {
   textoValido,
 } from "./seguranca.js";
 
-export const TERMOS_VERSAO = "2026-12-13";
+export const TERMOS_VERSAO = "2026-12-17";
 export const FINALIDADE_CADASTRO =
   "Seus dados de identificação (nome completo, CPF, data de nascimento, " +
-  "endereço, telefone, placa e CNH) são usados para criar sua conta única " +
+  "endereço, telefone e placa) são usados para criar sua conta única " +
   "de motoboy no RotaCerta, permitir o vínculo com as lojas onde você " +
   "trabalhar, registrar entregas, diárias, taxas e saldos, e identificar " +
   "você perante a loja e, se necessário, judicialmente em caso de problema " +
@@ -48,7 +48,6 @@ export interface DadosIdentificacao {
   dataNascimento: string;
   endereco: ContaMotoboy["endereco"];
   placa: string;
-  cnh: ContaMotoboy["cnh"];
 }
 
 const UFS = "AC AL AP AM BA CE DF ES GO MA MT MS MG PA PB PR PE PI RJ RN RS RO RR SC SP SE TO".split(" ");
@@ -81,7 +80,7 @@ export function validarIdentificacao(corpo: Record<string, unknown>): DadosIdent
   }
   const idadeAnos = (Date.now() - nascMs) / (365.25 * DIA_MS);
   if (idadeAnos < 18 || idadeAnos > 100) {
-    throw new ErroValidacao("Data de nascimento inválida: é preciso ter 18 anos ou mais (CNH categoria A)");
+    throw new ErroValidacao("Data de nascimento inválida: é preciso ter 18 anos ou mais");
   }
   const end = (corpo.endereco ?? {}) as Record<string, unknown>;
   const uf = textoValido(end.uf, "UF do endereço", { max: 2 }).toUpperCase();
@@ -102,28 +101,12 @@ export function validarIdentificacao(corpo: Record<string, unknown>): DadosIdent
   if (!/^[A-Z]{3}[0-9][A-Z0-9][0-9]{2}$/.test(placa)) {
     throw new ErroValidacao("Placa inválida: formato ABC1D23 (Mercosul) ou ABC1234");
   }
-  const cnhBruta = (corpo.cnh ?? {}) as Record<string, unknown>;
-  const cnhNumero = String(cnhBruta.numero ?? "").replace(/\D/g, "");
-  if (cnhNumero.length < 9 || cnhNumero.length > 11) {
-    throw new ErroValidacao("Número da CNH inválido");
-  }
-  const categoria = textoValido(cnhBruta.categoria, "categoria da CNH", { max: 3 }).toUpperCase();
-  if (!/^[A-E]{1,2}$/.test(categoria) || !categoria.includes("A")) {
-    throw new ErroValidacao("Categoria da CNH precisa incluir A (moto)");
-  }
-  const validade = textoValido(cnhBruta.validade, "validade da CNH", { max: 10 });
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(validade) || !Number.isFinite(Date.parse(validade))) {
-    throw new ErroValidacao("Validade da CNH inválida (use AAAA-MM-DD)");
-  }
   let email: string | undefined;
   if (corpo.email !== undefined && corpo.email !== "") {
     email = textoValido(corpo.email, "e-mail", { max: 160 }).toLowerCase();
     if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) throw new ErroValidacao("E-mail inválido");
   }
-  return {
-    nome, telefone, email, cpf, dataNascimento, endereco, placa,
-    cnh: { numero: cnhNumero, categoria, validade },
-  };
+  return { nome, telefone, email, cpf, dataNascimento, endereco, placa };
 }
 
 // ------------------------------------------------------------ conta
@@ -181,9 +164,6 @@ export async function buscarContaPorCodigo(
 export function contaMascarada(c: LinhaConta) {
   const cpf = decifrar(c.cpf_cifrado);
   const nascimento = decifrar(c.data_nascimento_cifrada);
-  const cnh = decifrar(c.cnh_cifrada);
-  let cnhCategoria = "";
-  try { cnhCategoria = JSON.parse(cnh || "{}").categoria ?? ""; } catch { /* legado */ }
   return {
     id: c.id,
     nome: c.nome,
@@ -192,7 +172,6 @@ export function contaMascarada(c: LinhaConta) {
     placa: c.placa,
     cpf: mascararCpf(cpf),
     dataNascimento: nascimento ? `**/**/${nascimento.slice(0, 4)}` : "",
-    cnhCategoria,
     ativo: c.ativo !== false,
     identificacaoPendente: c.identificacao_pendente === true,
     lojaAtivaId: c.loja_ativa_id ?? undefined,
@@ -210,7 +189,6 @@ export function contaCompleta(c: LinhaConta) {
     cpf: decifrar(c.cpf_cifrado),
     dataNascimento: decifrar(c.data_nascimento_cifrada),
     endereco: parse(c.endereco_cifrado),
-    cnh: parse(c.cnh_cifrada),
     codigoIdentificador: decifrar(c.codigo_cifrado),
     termosAceitosEm: c.termos_aceitos_em ?? undefined,
     termosVersao: c.termos_versao ?? undefined,
@@ -235,7 +213,7 @@ export async function criarConta(
         id, dados.nome, dados.telefone, dados.email ?? null, senhaHash,
         cifrar(dados.cpf), hashSensivel(dados.cpf, "cpf"),
         cifrar(dados.dataNascimento), cifrar(JSON.stringify(dados.endereco)),
-        cifrar(JSON.stringify(dados.cnh)), dados.placa,
+        "", dados.placa,
         hashSensivel(codigo, "codigo"), cifrar(codigo), agora(), TERMOS_VERSAO,
       ],
     );
@@ -428,6 +406,58 @@ export async function extratoVinculo(
       lidaPeloMotoboyEm: m.lida_motoboy_em ?? undefined,
     })),
   };
+}
+
+
+// Pendências financeiras de TODAS as lojas da conta (ativas, suspensas e
+// desligadas): saldo a devolver e solicitações de pagamento aguardando o
+// motoboy nunca somem com o desligamento — é o acerto que continua aberto
+// dos dois lados até zerar.
+export async function pendenciasDaConta(pool: db.Consultavel, contaId: string) {
+  const vinculos = await vinculosDaConta(pool, contaId);
+  const relevantes = vinculos.filter((v) =>
+    ["ativo", "suspenso", "desligado"].includes(v.statusVinculo));
+  if (!relevantes.length) {
+    return { saldosADevolver: [], solicitacoes: [], totalADevolver: 0 };
+  }
+  const ids = relevantes.map((v) => v.vinculoId);
+  const marcadores = ids.map((_, i) => `$${i + 1}`).join(",");
+  const porVinculo = new Map(relevantes.map((v) => [v.vinculoId, v]));
+  const [saldos, solic] = await Promise.all([
+    pool.query(
+      `SELECT id, loja_id, motoboy_id, pedido_codigo, valor, forma, status,
+              criado_em, confirmado_por, confirmado_em
+         FROM saldos_a_devolver WHERE motoboy_id IN (${marcadores})
+        ORDER BY criado_em`,
+      ids,
+    ),
+    pool.query(
+      `SELECT id, loja_id, motoboy_id, tipo, valor, status, criado_em, resolvido_em
+         FROM solicitacoes WHERE motoboy_id IN (${marcadores})
+          AND status = 'pendente' ORDER BY criado_em`,
+      ids,
+    ),
+  ]);
+  const saldosADevolver = saldos.rows.map((x) => ({
+    id: x.id, vinculoId: x.motoboy_id, lojaId: x.loja_id,
+    lojaNome: porVinculo.get(x.motoboy_id)?.lojaNome ?? "",
+    statusVinculo: porVinculo.get(x.motoboy_id)?.statusVinculo ?? "",
+    pedidoCodigo: x.pedido_codigo, valor: Number(x.valor), forma: x.forma,
+    status: x.status, criadoEm: x.criado_em,
+    confirmadoPor: x.confirmado_por ?? undefined,
+    confirmadoEm: x.confirmado_em ?? undefined,
+  }));
+  const solicitacoes = solic.rows.map((x) => ({
+    id: x.id, vinculoId: x.motoboy_id, lojaId: x.loja_id,
+    lojaNome: porVinculo.get(x.motoboy_id)?.lojaNome ?? "",
+    statusVinculo: porVinculo.get(x.motoboy_id)?.statusVinculo ?? "",
+    tipo: x.tipo, valor: Number(x.valor), status: x.status,
+    criadoEm: x.criado_em, resolvidoEm: x.resolvido_em ?? undefined,
+  }));
+  const totalADevolver = arredonda(
+    saldosADevolver.filter((x) => x.status === "pendente")
+      .reduce((a, x) => a + x.valor, 0));
+  return { saldosADevolver, solicitacoes, totalADevolver };
 }
 
 // ------------------------------------------------- desvinculo automático

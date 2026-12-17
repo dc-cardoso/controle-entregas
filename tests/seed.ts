@@ -137,8 +137,7 @@ export async function vincularMotoboyTeste(
         cidade: "Brasília", uf: "DF", cep: "70000000",
       },
       placa: dados.placa ?? "ABC1D23",
-      cnh: { numero: "12345678901", categoria: "AB", validade: "2030-01-01" },
-      senha: dados.senha,
+          senha: dados.senha,
       aceiteTermos: true,
     },
   });

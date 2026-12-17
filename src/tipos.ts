@@ -10,8 +10,7 @@ export type StatusVinculo = "pendente" | "ativo" | "recusado" | "suspenso" | "de
 
 // Conta global do motoboy (base de motoboys da plataforma). Identificação
 // completa obrigatória no cadastro (decisão D3 alterada): CPF validado,
-// nome completo, telefone, data de nascimento, endereço completo, placa e
-// CNH — para a loja poder identificá-lo judicialmente se houver problema.
+// nome completo, telefone, data de nascimento, endereço completo, placa — para a loja poder identificá-lo judicialmente se houver problema.
 // Dados sensíveis ficam cifrados no banco e mascarados na exibição.
 export interface ContaMotoboy {
   id: string;
@@ -30,7 +29,6 @@ export interface ContaMotoboy {
     uf: string;
     cep: string;
   };
-  cnh: { numero: string; categoria: string; validade: string };
   codigoIdentificador: string; // RC-XXXX-XXXX (cifrado no banco)
   lojaAtivaId?: string;
   ativo: boolean;

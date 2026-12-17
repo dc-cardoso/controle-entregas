@@ -446,6 +446,95 @@
   .erro-local{color:var(--alerta);font-weight:650;font-size:13.5px;min-height:1.2em;margin:8px 0 0}
   .acoes-local{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
   .acoes-local .btn-geo{width:auto;margin:0;flex:1;min-width:190px}
+
+  /* ===== RotaCerta v2 · sinalização viária, leitura rápida =====
+     Identidade: asfalto (tinta), verde-rota, amarelo-sinalização.
+     Superfícies planas, hierarquia por tamanho/peso, números tabulares,
+     alvos de toque grandes. Nada de cartão genérico com sombra mole. */
+  :root{
+    --tinta:#0b1713; --papel:#f2f5f1; --cartao:#ffffff; --linha:#dde5dd;
+    --texto:#12201a; --suave:#5a6d63; --rota:#067a57; --rota-escuro:#055c42;
+    --rota-claro:#e3f2ea; --sinal:#ffb300; --sinal-fundo:#fff3d6;
+    --raio:14px; --raio-p:10px;
+    --sombra:0 1px 0 rgba(11,23,19,.05),0 12px 28px -18px rgba(11,23,19,.35);
+  }
+  @media (prefers-color-scheme:dark){
+    :root{--papel:#0a120f;--cartao:#121e19;--linha:#22332b;--texto:#e9f2ec;
+      --suave:#93a89b;--rota-claro:#103126;--sinal-fundo:#382b07}
+  }
+  body{letter-spacing:-.005em}
+  header.topo{background:var(--tinta);border-bottom:3px solid var(--sinal)}
+  .marca .nome{font-weight:900;letter-spacing:-.03em}
+  section.bloco{border-radius:var(--raio);box-shadow:none;padding:20px 18px}
+  section.bloco>h2{font-size:19px;font-weight:850}
+  .pedido,.motoboy,.fin{border-radius:var(--raio);box-shadow:none}
+  button.primario,button.rota,#btnDespachar{border-radius:12px;min-height:54px}
+  button.sec,.btn{min-height:44px;border-radius:11px}
+  input,select,textarea{border-radius:11px;min-height:48px}
+  .kpi{border-radius:var(--raio);box-shadow:none}
+  .kpi .num{font-variant-numeric:tabular-nums;letter-spacing:-.03em}
+  nav.abas button{min-height:50px;border-radius:999px}
+  /* formulário em seções (cadastro do motoboy) */
+  .form-secao{border:1px solid var(--linha);border-radius:var(--raio);
+    padding:16px 14px 6px;margin:14px 0;background:var(--cartao)}
+  .form-secao>h3{margin:0 0 4px;font-size:15px;font-weight:850;
+    display:flex;align-items:center;gap:8px}
+  .form-secao>h3 .passo{display:inline-flex;align-items:center;justify-content:center;
+    width:24px;height:24px;border-radius:50%;background:var(--tinta);color:var(--sinal);
+    font-size:13px;font-weight:900;flex:none}
+  .form-secao .ajuda{color:var(--suave);font-size:13px;margin:0 0 12px}
+  .campo{margin-bottom:12px}
+  .campo label{display:block;font-weight:750;font-size:13.5px;margin-bottom:6px}
+  .campo .dica{color:var(--suave);font-size:12.5px;margin-top:5px}
+  .campo .erro-campo{color:var(--alerta);font-size:13px;font-weight:700;margin-top:5px;display:none}
+  .campo.invalido input{border-color:var(--alerta)}
+  .campo.invalido .erro-campo{display:block}
+  .grade-2{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+  .grade-cep{display:grid;grid-template-columns:1.2fr .8fr;gap:12px}
+  @media (max-width:420px){.grade-2{grid-template-columns:1fr 1fr}}
+  /* lista de lojas do motoboy */
+  .loja-linha{display:flex;align-items:center;gap:12px;width:100%;text-align:left;
+    background:var(--cartao);border:1.5px solid var(--linha);border-radius:var(--raio);
+    padding:16px;margin:10px 0;color:inherit;font:inherit;min-height:72px}
+  .loja-linha:hover{border-color:var(--rota)}
+  .loja-linha .avatar-loja{width:46px;height:46px;border-radius:13px;flex:none;
+    display:flex;align-items:center;justify-content:center;font-weight:900;font-size:18px;
+    background:var(--rota-claro);color:var(--rota-escuro)}
+  @media (prefers-color-scheme:dark){.loja-linha .avatar-loja{color:#7fd8bb}}
+  .loja-linha .info{flex:1;min-width:0}
+  .loja-linha .nome-loja{font-weight:850;font-size:16.5px;white-space:nowrap;
+    overflow:hidden;text-overflow:ellipsis}
+  .loja-linha .meta-loja{color:var(--suave);font-size:13px;margin-top:2px}
+  .loja-linha .saldo-loja{text-align:right;flex:none}
+  .loja-linha .saldo-loja b{font-size:16px;font-variant-numeric:tabular-nums}
+  .loja-linha .saldo-loja small{display:block;color:var(--suave);font-size:11.5px;font-weight:700}
+  .selo{display:inline-block;padding:3px 9px;border-radius:999px;font-size:11px;
+    font-weight:850;letter-spacing:.04em;text-transform:uppercase;vertical-align:2px}
+  .selo.ativa{background:var(--rota);color:#fff}
+  .selo.vinculado{background:var(--rota-claro);color:var(--rota-escuro)}
+  .selo.desligado{background:var(--papel);color:var(--suave);border:1px solid var(--linha)}
+  .selo.convite{background:var(--sinal);color:#2b1d00}
+  .selo.pendencia{background:var(--alerta);color:#fff}
+  @media (prefers-color-scheme:dark){.selo.vinculado{color:#7fd8bb}}
+  .codigo-config{background:var(--tinta);color:#eef6f2;border-radius:var(--raio);
+    padding:20px;text-align:center;margin:12px 0}
+  .codigo-config .codigo-grande{font-size:30px;font-weight:900;letter-spacing:.14em;
+    color:var(--sinal);font-variant-numeric:tabular-nums;margin:6px 0}
+  .codigo-config small{color:#9db8ad}
+  /* navegação inferior do motoboy (polegar, luva, pressa) */
+  @media (max-width:760px){
+    nav.abas{position:fixed;left:0;right:0;bottom:0;z-index:40;margin:0;
+      background:var(--cartao);border-top:1.5px solid var(--linha);
+      padding:8px 10px calc(8px + env(safe-area-inset-bottom,0px));gap:6px}
+    nav.abas button{flex-direction:column;gap:2px;padding:9px 4px;font-size:12.5px;
+      border:0;background:transparent;border-radius:14px;min-height:58px;position:relative}
+    nav.abas button.ativa{background:var(--tinta);color:#eef6f2}
+    nav.abas .badge{position:absolute;top:4px;right:calc(50% - 24px)}
+    main{padding-bottom:calc(96px + env(safe-area-inset-bottom,0px))}
+    #chatFab{bottom:calc(92px + env(safe-area-inset-bottom,0px))}
+    #chatPainel{bottom:calc(162px + env(safe-area-inset-bottom,0px))}
+    #toast{bottom:calc(96px + env(safe-area-inset-bottom,0px))}
+  }
 </style>
 </head>
 <body>
@@ -798,7 +887,7 @@
 
   <section class="bloco" data-aba="valores">
     <h2>Valores a receber dos motoboys</h2>
-    <p class="desc">Dinheiro e notinhas da maquininha recebidos nas entregas. Selecione o motoboy e toque no valor quando ele entregar o dinheiro ou o comprovante — enquanto não confirmar, o valor desconta do saldo a receber dele.</p>
+    <p class="desc">Dinheiro e notinhas da maquininha recebidos nas entregas — inclusive de motoboys já desligados. Selecione o motoboy e toque no valor quando ele entregar o dinheiro ou o comprovante — enquanto não confirmar, o valor desconta do saldo a receber dele.</p>
     <div class="linha-form">
       <select id="valoresMotoboy" style="flex:1" aria-label="Motoboy dos valores a receber" onchange="motoboyValoresSel=this.value;renderValoresReceber()"></select>
     </div>
@@ -807,8 +896,18 @@
 
   <section class="bloco" data-aba="faturamento">
     <h2>Faturamento</h2>
-    <p class="desc">Diária + taxas de cada motoboy, com extrato completo. Pagamento e vale só valem depois que ele confirma no app.</p>
+    <p class="desc">Diária + taxas de cada motoboy, com extrato completo — inclusive motoboys desligados com acerto aberto. Pagamento e vale só valem depois que ele confirma no app.</p>
     <div id="faturamento"></div>
+    <h3>Extrato geral de entregas</h3>
+    <p class="desc">Consulte as entregas concluídas do período — número do pedido, hora de despacho, hora de entrega, motoboy que saiu (inclusive já desligado) e forma de pagamento. O PDF é opcional, pelo botão.</p>
+    <div class="linha-form" style="flex-wrap:wrap">
+      <label>De <input type="date" id="extratoInicio" aria-label="Data inicial do extrato"></label>
+      <label>Até <input type="date" id="extratoFim" aria-label="Data final do extrato"></label>
+      <select id="extratoMotoboy" style="flex:1;min-width:170px" aria-label="Motoboy do extrato"></select>
+      <button class="btn" onclick="consultarExtratoGeral()">Consultar</button>
+      <button class="sec" onclick="emitirExtratoPdf()">Emitir PDF</button>
+    </div>
+    <div id="extratoGeral"></div>
     <h3>Pagamento / vale</h3>
     <div class="linha-form">
       <select id="finMotoboy" style="flex:1" aria-label="Motoboy do pagamento ou vale"></select>
@@ -1467,7 +1566,19 @@ function render(){
   else motoboyDespachoSel = $('motoboyDespacho').value;
   if($('finMotoboy')){
     const selFin = $('finMotoboy').value;
-    $('finMotoboy').innerHTML = estado.motoboys.filter(m=>['ativo','suspenso','desligado'].includes(m.statusVinculo)).map(m=>`<option value="${m.id}">${esc(m.nome)}</option>`).join('');
+    $('finMotoboy').innerHTML = estado.motoboys.filter(m=>['ativo','suspenso','desligado'].includes(m.statusVinculo)).map(m=>`<option value="${m.id}">${esc(m.nome)}${m.statusVinculo==='desligado'?' (desligado)':''}</option>`).join('');
+    const selExtrato = $('extratoMotoboy');
+    if(selExtrato){
+      const atual = selExtrato.value;
+      selExtrato.innerHTML = '<option value="">Todos os motoboys</option>' +
+        estado.motoboys.filter(m=>['ativo','suspenso','desligado'].includes(m.statusVinculo))
+          .map(m=>`<option value="${m.id}">${esc(m.nome)}${m.statusVinculo==='desligado'?' (desligado)':''}</option>`).join('');
+      selExtrato.value = atual;
+      const hoje = new Date().toLocaleDateString('en-CA');
+      if(!$('extratoFim').value) $('extratoFim').value = hoje;
+      if(!$('extratoInicio').value)
+        $('extratoInicio').value = new Date(Date.now()-29*24*3600_000).toLocaleDateString('en-CA');
+    }
     if(selFin) $('finMotoboy').value = selFin;
   }
 
@@ -1566,6 +1677,7 @@ function render(){
     const caixa = estado.resumo?.caixaPorMotoboy?.[m.id] ?? estado.pedidos.filter(p=>p.motoboyId===m.id&&p.valorRecebido).reduce((s,p)=>s+p.valorRecebido,0);
     return `<div class="fin">
       <div class="cab"><span class="nome">${esc(m.nome)}</span>
+        ${m.statusVinculo==='desligado'?'<span class="selo desligado">Desligado — acerto aberto</span>':''}
         <span class="saldo ${saldo<0?'neg':''}">${brl(saldo)}</span></div>
       <div class="meta">${rotas} entregas · caixa a devolver ${brl(caixa)}</div>
       <div class="lancamentos">${ls.slice(-8).reverse().map(l=>`
@@ -2249,8 +2361,6 @@ async function verIdentificacao(id, nome){
       'Nascimento: ' + i.dataNascimento + '\n' +
       'Telefone: ' + i.telefone + '\n' +
       'Placa: ' + i.placa + '\n' +
-      'CNH: ' + (i.cnh?.numero || '') + ' (' + (i.cnh?.categoria || '') +
-        ', validade ' + (i.cnh?.validade || '') + ')\n' +
       'Endereço: ' + [i.endereco?.logradouro, i.endereco?.numero,
         i.endereco?.complemento, i.endereco?.bairro, i.endereco?.cidade,
         i.endereco?.uf, i.endereco?.cep].filter(Boolean).join(', '));
@@ -2331,6 +2441,55 @@ async function confirmarResetSenha(){
     recarregar(); toast(d.aviso || 'Senha resetada.');
   }catch(e){ $('resetSenhaErro').textContent = e.message; }
 }
+
+// ---- extrato geral de entregas: consulta na tela + PDF opcional ----
+function parametrosExtrato(){
+  const q = new URLSearchParams();
+  if($('extratoInicio').value) q.set('inicio', $('extratoInicio').value);
+  if($('extratoFim').value) q.set('fim', $('extratoFim').value);
+  if($('extratoMotoboy').value) q.set('motoboyId', $('extratoMotoboy').value);
+  return q.toString();
+}
+async function consultarExtratoGeral(){
+  const caixa = $('extratoGeral');
+  caixa.innerHTML = '<p class="muted">Consultando…</p>';
+  try{
+    const d = await api('/api/loja/extrato-geral?' + parametrosExtrato());
+    const forma = f => f==='dinheiro' ? 'Dinheiro' : f==='maquininha' ? 'Maquininha' : 'Pago online';
+    const hora = iso => iso ? new Date(iso).toLocaleString('pt-BR',
+      {day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'}) : '—';
+    caixa.innerHTML = (d.linhas.length
+      ? `<div style="overflow-x:auto"><table class="extrato-tabela" style="width:100%;border-collapse:collapse;font-size:14px">
+          <thead><tr>${['Pedido','Despacho','Entrega','Motoboy','Pagamento','Valor da rota','Recebido']
+            .map(t=>`<th style="text-align:left;padding:10px 8px;border-bottom:2px solid var(--linha)">${t}</th>`).join('')}</tr></thead>
+          <tbody>${d.linhas.map(l=>`<tr>
+            <td style="padding:9px 8px;border-bottom:1px dashed var(--linha)"><b>#${esc(l.pedidoCodigo)}</b></td>
+            <td style="padding:9px 8px;border-bottom:1px dashed var(--linha)">${hora(l.despachadoEm)}</td>
+            <td style="padding:9px 8px;border-bottom:1px dashed var(--linha)">${hora(l.entregueEm)}</td>
+            <td style="padding:9px 8px;border-bottom:1px dashed var(--linha)">${esc(l.motoboyNome)}${l.motoboyDesligado?' <span class="selo desligado">Desligado</span>':''}</td>
+            <td style="padding:9px 8px;border-bottom:1px dashed var(--linha)">${forma(l.pagamento)}</td>
+            <td style="padding:9px 8px;border-bottom:1px dashed var(--linha)">${brl(l.valorRota)}</td>
+            <td style="padding:9px 8px;border-bottom:1px dashed var(--linha)">${l.valorRecebido>0?brl(l.valorRecebido):'—'}</td>
+          </tr>`).join('')}</tbody></table></div>`
+      : '<p class="muted">Nenhuma entrega concluída no período selecionado.</p>')
+      + `<p><b>Totais:</b> ${d.totais.entregas} entrega(s) · valor das rotas ${brl(d.totais.valorRotas)} · recebido dos clientes ${brl(d.totais.valorRecebido)}</p>`;
+  }catch(e){ caixa.innerHTML = '<p class="muted">' + esc(e.message) + '</p>'; }
+}
+async function emitirExtratoPdf(){
+  try{
+    const r = await fetch('/api/loja/extrato-geral.pdf?' + parametrosExtrato(),
+      {headers:{'X-RotaCerta':'1'}, credentials:'same-origin'});
+    if(!r.ok){ const d = await r.json().catch(()=>({})); throw new Error(d.erro || ('HTTP '+r.status)); }
+    const blob = await r.blob();
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'extrato-geral.pdf';
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(()=>URL.revokeObjectURL(a.href), 4000);
+    toast('PDF do extrato gerado.');
+  }catch(e){ toast(e.message); }
+}
+
 async function solicitarFinanceiro(){
   try{
     await api('/api/financeiro/solicitar','POST',{motoboyId:$('finMotoboy').value,tipo:$('finTipo').value,valor:parseNumero($('finValor').value)});
@@ -2417,7 +2576,7 @@ function renderValoresReceber(){
   if(!opcoes.some(m=>m.id===motoboyValoresSel)) motoboyValoresSel = opcoes[0]?.id || '';
   sel.innerHTML = opcoes.map(m=>{
     const total = saldos.filter(x=>x.motoboyId===m.id && x.status==='pendente').reduce((a,x)=>a+x.valor,0);
-    return `<option value="${m.id}" ${m.id===motoboyValoresSel?'selected':''}>${esc(m.nome)}${total?` — ${brl(total)} a receber`:''}</option>`;
+    return `<option value="${m.id}" ${m.id===motoboyValoresSel?'selected':''}>${esc(m.nome)}${m.statusVinculo==='desligado'?' (desligado)':''}${total?` — ${brl(total)} a receber`:''}</option>`;
   }).join('');
   const doMotoboy = saldos.filter(x=>x.motoboyId===motoboyValoresSel);
   const pendentes = doMotoboy.filter(x=>x.status==='pendente');

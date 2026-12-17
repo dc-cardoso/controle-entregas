@@ -285,6 +285,95 @@
     font-size:12.5px;font-weight:850;padding:0 6px}
   section.bloco[data-aba]{display:none}
   section.bloco[data-aba].ativa{display:block}
+
+  /* ===== RotaCerta v2 · sinalização viária, leitura rápida =====
+     Identidade: asfalto (tinta), verde-rota, amarelo-sinalização.
+     Superfícies planas, hierarquia por tamanho/peso, números tabulares,
+     alvos de toque grandes. Nada de cartão genérico com sombra mole. */
+  :root{
+    --tinta:#0b1713; --papel:#f2f5f1; --cartao:#ffffff; --linha:#dde5dd;
+    --texto:#12201a; --suave:#5a6d63; --rota:#067a57; --rota-escuro:#055c42;
+    --rota-claro:#e3f2ea; --sinal:#ffb300; --sinal-fundo:#fff3d6;
+    --raio:14px; --raio-p:10px;
+    --sombra:0 1px 0 rgba(11,23,19,.05),0 12px 28px -18px rgba(11,23,19,.35);
+  }
+  @media (prefers-color-scheme:dark){
+    :root{--papel:#0a120f;--cartao:#121e19;--linha:#22332b;--texto:#e9f2ec;
+      --suave:#93a89b;--rota-claro:#103126;--sinal-fundo:#382b07}
+  }
+  body{letter-spacing:-.005em}
+  header.topo{background:var(--tinta);border-bottom:3px solid var(--sinal)}
+  .marca .nome{font-weight:900;letter-spacing:-.03em}
+  section.bloco{border-radius:var(--raio);box-shadow:none;padding:20px 18px}
+  section.bloco>h2{font-size:19px;font-weight:850}
+  .pedido,.motoboy,.fin{border-radius:var(--raio);box-shadow:none}
+  button.primario,button.rota,#btnDespachar{border-radius:12px;min-height:54px}
+  button.sec,.btn{min-height:44px;border-radius:11px}
+  input,select,textarea{border-radius:11px;min-height:48px}
+  .kpi{border-radius:var(--raio);box-shadow:none}
+  .kpi .num{font-variant-numeric:tabular-nums;letter-spacing:-.03em}
+  nav.abas button{min-height:50px;border-radius:999px}
+  /* formulário em seções (cadastro do motoboy) */
+  .form-secao{border:1px solid var(--linha);border-radius:var(--raio);
+    padding:16px 14px 6px;margin:14px 0;background:var(--cartao)}
+  .form-secao>h3{margin:0 0 4px;font-size:15px;font-weight:850;
+    display:flex;align-items:center;gap:8px}
+  .form-secao>h3 .passo{display:inline-flex;align-items:center;justify-content:center;
+    width:24px;height:24px;border-radius:50%;background:var(--tinta);color:var(--sinal);
+    font-size:13px;font-weight:900;flex:none}
+  .form-secao .ajuda{color:var(--suave);font-size:13px;margin:0 0 12px}
+  .campo{margin-bottom:12px}
+  .campo label{display:block;font-weight:750;font-size:13.5px;margin-bottom:6px}
+  .campo .dica{color:var(--suave);font-size:12.5px;margin-top:5px}
+  .campo .erro-campo{color:var(--alerta);font-size:13px;font-weight:700;margin-top:5px;display:none}
+  .campo.invalido input{border-color:var(--alerta)}
+  .campo.invalido .erro-campo{display:block}
+  .grade-2{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+  .grade-cep{display:grid;grid-template-columns:1.2fr .8fr;gap:12px}
+  @media (max-width:420px){.grade-2{grid-template-columns:1fr 1fr}}
+  /* lista de lojas do motoboy */
+  .loja-linha{display:flex;align-items:center;gap:12px;width:100%;text-align:left;
+    background:var(--cartao);border:1.5px solid var(--linha);border-radius:var(--raio);
+    padding:16px;margin:10px 0;color:inherit;font:inherit;min-height:72px}
+  .loja-linha:hover{border-color:var(--rota)}
+  .loja-linha .avatar-loja{width:46px;height:46px;border-radius:13px;flex:none;
+    display:flex;align-items:center;justify-content:center;font-weight:900;font-size:18px;
+    background:var(--rota-claro);color:var(--rota-escuro)}
+  @media (prefers-color-scheme:dark){.loja-linha .avatar-loja{color:#7fd8bb}}
+  .loja-linha .info{flex:1;min-width:0}
+  .loja-linha .nome-loja{font-weight:850;font-size:16.5px;white-space:nowrap;
+    overflow:hidden;text-overflow:ellipsis}
+  .loja-linha .meta-loja{color:var(--suave);font-size:13px;margin-top:2px}
+  .loja-linha .saldo-loja{text-align:right;flex:none}
+  .loja-linha .saldo-loja b{font-size:16px;font-variant-numeric:tabular-nums}
+  .loja-linha .saldo-loja small{display:block;color:var(--suave);font-size:11.5px;font-weight:700}
+  .selo{display:inline-block;padding:3px 9px;border-radius:999px;font-size:11px;
+    font-weight:850;letter-spacing:.04em;text-transform:uppercase;vertical-align:2px}
+  .selo.ativa{background:var(--rota);color:#fff}
+  .selo.vinculado{background:var(--rota-claro);color:var(--rota-escuro)}
+  .selo.desligado{background:var(--papel);color:var(--suave);border:1px solid var(--linha)}
+  .selo.convite{background:var(--sinal);color:#2b1d00}
+  .selo.pendencia{background:var(--alerta);color:#fff}
+  @media (prefers-color-scheme:dark){.selo.vinculado{color:#7fd8bb}}
+  .codigo-config{background:var(--tinta);color:#eef6f2;border-radius:var(--raio);
+    padding:20px;text-align:center;margin:12px 0}
+  .codigo-config .codigo-grande{font-size:30px;font-weight:900;letter-spacing:.14em;
+    color:var(--sinal);font-variant-numeric:tabular-nums;margin:6px 0}
+  .codigo-config small{color:#9db8ad}
+  /* navegação inferior do motoboy (polegar, luva, pressa) */
+  @media (max-width:760px){
+    nav.abas{position:fixed;left:0;right:0;bottom:0;z-index:40;margin:0;
+      background:var(--cartao);border-top:1.5px solid var(--linha);
+      padding:8px 10px calc(8px + env(safe-area-inset-bottom,0px));gap:6px}
+    nav.abas button{flex-direction:column;gap:2px;padding:9px 4px;font-size:12.5px;
+      border:0;background:transparent;border-radius:14px;min-height:58px;position:relative}
+    nav.abas button.ativa{background:var(--tinta);color:#eef6f2}
+    nav.abas .badge{position:absolute;top:4px;right:calc(50% - 24px)}
+    main{padding-bottom:calc(96px + env(safe-area-inset-bottom,0px))}
+    #chatFab{bottom:calc(92px + env(safe-area-inset-bottom,0px))}
+    #chatPainel{bottom:calc(162px + env(safe-area-inset-bottom,0px))}
+    #toast{bottom:calc(96px + env(safe-area-inset-bottom,0px))}
+  }
 </style>
 </head>
 <body>
@@ -331,35 +420,69 @@
   <p id="loginErro"></p>
   <div id="cadastro" style="display:none;text-align:left">
     <h2>Criar minha conta de motoboy</h2>
-    <p class="muted">Conta única: você usa o mesmo login em todas as lojas que te convidarem pelo seu código identificador.</p>
-    <input id="cadNome" placeholder="nome completo" autocomplete="name" aria-label="Nome completo">
-    <input id="cadTelefone" placeholder="telefone com DDD (será seu login)" inputmode="tel" autocomplete="tel" aria-label="Telefone com DDD">
-    <input id="cadCpf" placeholder="CPF" inputmode="numeric" aria-label="CPF">
-    <label class="muted">Data de nascimento <input id="cadNascimento" type="date" aria-label="Data de nascimento"></label>
-    <input id="cadEmail" placeholder="e-mail (opcional)" type="email" autocomplete="email" aria-label="E-mail opcional">
-    <input id="cadLogradouro" placeholder="endereço (rua/avenida)" autocomplete="street-address" aria-label="Endereço">
-    <input id="cadNumero" placeholder="número" aria-label="Número do endereço">
-    <input id="cadComplemento" placeholder="complemento (opcional)" aria-label="Complemento">
-    <input id="cadBairro" placeholder="bairro" aria-label="Bairro">
-    <input id="cadCidade" placeholder="cidade" aria-label="Cidade">
-    <input id="cadUf" placeholder="UF" maxlength="2" aria-label="UF">
-    <input id="cadCep" placeholder="CEP" inputmode="numeric" aria-label="CEP">
-    <input id="cadPlaca" placeholder="placa da moto" aria-label="Placa da moto">
-    <input id="cadCnhNumero" placeholder="número da CNH" inputmode="numeric" aria-label="Número da CNH">
-    <input id="cadCnhCategoria" placeholder="categoria da CNH (ex.: AB)" aria-label="Categoria da CNH">
-    <label class="muted">Validade da CNH <input id="cadCnhValidade" type="date" aria-label="Validade da CNH"></label>
-    <input id="cadSenha" type="password" placeholder="crie sua senha (10+ caracteres, letras e números)" autocomplete="new-password" aria-label="Crie sua senha">
-    <p class="muted" id="cadFinalidade">Seus dados de identificação (nome, CPF, nascimento, endereço, telefone, placa e CNH) são usados para criar sua conta, vincular você às lojas que convidarem, registrar entregas e valores e permitir que a loja vinculada identifique você em caso de problema, inclusive judicialmente. CPF, nascimento, endereço e CNH ficam guardados cifrados, aparecem mascarados no dia a dia e a visualização completa pela loja vinculada ou pela plataforma exige motivo e fica registrada.</p>
+    <p class="muted">Conta única: você usa o mesmo login em todas as lojas que te convidarem pelo seu código identificador (ele fica em Configurações, depois do cadastro).</p>
+    <div class="form-secao">
+      <h3><span class="passo">1</span> Dados pessoais</h3>
+      <p class="ajuda">O CPF é sua identificação perante as lojas. O telefone será seu login.</p>
+      <div class="campo"><label for="cadNome">Nome completo</label>
+        <input id="cadNome" placeholder="como está no documento" autocomplete="name"></div>
+      <div class="campo"><label for="cadCpf">CPF</label>
+        <input id="cadCpf" placeholder="000.000.000-00" inputmode="numeric" autocomplete="off"
+          oninput="mascaraCpf(this)">
+        <p class="erro-campo" id="erroCadCpf">Confira os 11 dígitos do CPF.</p></div>
+      <div class="grade-2">
+        <div class="campo"><label for="cadTelefone">Telefone com DDD</label>
+          <input id="cadTelefone" placeholder="(61) 99999-9999" inputmode="tel" autocomplete="tel"
+            oninput="mascaraTelefone(this)"></div>
+        <div class="campo"><label for="cadNascimento">Data de nascimento</label>
+          <input id="cadNascimento" type="date"></div>
+      </div>
+      <div class="campo"><label for="cadEmail">E-mail <span class="muted">(opcional)</span></label>
+        <input id="cadEmail" placeholder="voce@exemplo.com" type="email" autocomplete="email"></div>
+    </div>
+    <div class="form-secao">
+      <h3><span class="passo">2</span> Endereço</h3>
+      <p class="ajuda">Comece pelo CEP: rua, bairro, cidade e UF preenchem sozinhos. Você só confirma e coloca o número.</p>
+      <div class="grade-cep">
+        <div class="campo"><label for="cadCep">CEP</label>
+          <input id="cadCep" placeholder="00000-000" inputmode="numeric" autocomplete="postal-code"
+            oninput="mascaraCep(this);buscarCep('cad')">
+          <p class="dica" id="cadCepAviso"></p></div>
+        <div class="campo"><label for="cadNumero">Número</label>
+          <input id="cadNumero" placeholder="123" autocomplete="address-line2"></div>
+      </div>
+      <div class="campo"><label for="cadLogradouro">Rua / avenida</label>
+        <input id="cadLogradouro" placeholder="preenchido pelo CEP" autocomplete="street-address"></div>
+      <div class="campo"><label for="cadComplemento">Complemento <span class="muted">(opcional)</span></label>
+        <input id="cadComplemento" placeholder="bloco, apto, casa dos fundos…"></div>
+      <div class="grade-2">
+        <div class="campo"><label for="cadBairro">Bairro</label>
+          <input id="cadBairro" placeholder="bairro"></div>
+        <div class="campo"><label for="cadCidade">Cidade</label>
+          <input id="cadCidade" placeholder="cidade"></div>
+      </div>
+      <div class="campo" style="max-width:120px"><label for="cadUf">UF</label>
+        <input id="cadUf" placeholder="DF" maxlength="2" style="text-transform:uppercase"></div>
+    </div>
+    <div class="form-secao">
+      <h3><span class="passo">3</span> Moto e acesso</h3>
+      <div class="campo"><label for="cadPlaca">Placa da moto</label>
+        <input id="cadPlaca" placeholder="ABC1D23" style="text-transform:uppercase"
+          oninput="this.value=this.value.toUpperCase().replace(/[^A-Z0-9]/g,'').slice(0,7)"></div>
+      <div class="campo"><label for="cadSenha">Crie sua senha</label>
+        <input id="cadSenha" type="password" placeholder="10+ caracteres, letras e números" autocomplete="new-password">
+        <p class="erro-campo" id="erroCadSenha">A senha precisa ter 10+ caracteres, com letras e números.</p></div>
+    </div>
+    <p class="muted" id="cadFinalidade">Seus dados de identificação (nome, CPF, nascimento, endereço, telefone e placa) são usados para criar sua conta, vincular você às lojas que convidarem, registrar entregas e valores e permitir que a loja vinculada identifique você em caso de problema, inclusive judicialmente. CPF, nascimento e endereço ficam guardados cifrados, aparecem mascarados no dia a dia e a visualização completa pela loja vinculada ou pela plataforma exige motivo e fica registrada.</p>
     <label class="manter-conectado"><input type="checkbox" id="cadAceite">
       <span><b>Li e aceito</b><small>Concordo com o uso dos meus dados para as finalidades acima.</small></span></label>
-    <button class="primario" style="width:100%" onclick="cadastrar()">Criar conta e ver meu código</button>
+    <button class="primario" style="width:100%" onclick="cadastrar()">Criar conta</button>
     <p id="cadErro" style="color:var(--alerta);font-weight:600"></p>
   </div>
 </div>
 
 <main id="app">
   <div id="lojaAtivaBar" style="display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap;margin-bottom:12px"></div>
-  <div id="codigoCard"></div>
   <div id="alertas"></div>
 
   <div class="saldo-heroi">
@@ -375,16 +498,17 @@
 
   <nav class="abas" role="tablist" aria-label="Seções">
     <button role="tab" data-aba-btn="entregas" class="ativa" onclick="trocarAba('entregas')">
-      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21s7-6.1 7-11a7 7 0 1 0-14 0c0 4.9 7 11 7 11Z"/><circle cx="12" cy="10" r="2.8"/></svg>
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21s7-6.1 7-11a7 7 0 1 0-14 0c0 4.9 7 11 7 11Z"/><circle cx="12" cy="10" r="2.8"/></svg>
       Entregas <span class="badge" id="badgeEntregas" hidden>0</span></button>
-    <button role="tab" data-aba-btn="devolver" onclick="trocarAba('devolver')">
-      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><rect x="2.5" y="6" width="19" height="12" rx="2.5"/><circle cx="12" cy="12" r="2.6"/></svg>
-      Saldo a devolver <span class="badge" id="badgeDevolver" hidden>0</span></button>
-    <button role="tab" data-aba-btn="faturamento" onclick="trocarAba('faturamento')">
-      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><rect x="3" y="6" width="18" height="13" rx="2.5"/><path d="M3 10h18"/></svg>
-      Faturamento</button>
     <button role="tab" data-aba-btn="lojas" onclick="trocarAba('lojas')">
-      Minhas lojas <span class="badge" id="badgeConvites" hidden>0</span></button>
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10.5 5.5 4h13L20 10.5M4 10.5V20h16v-9.5M4 10.5h16M9.5 20v-5h5v5"/></svg>
+      Lojas <span class="badge" id="badgeConvites" hidden>0</span></button>
+    <button role="tab" data-aba-btn="faturamento" onclick="trocarAba('faturamento')">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><rect x="3" y="6" width="18" height="13" rx="2.5"/><path d="M3 10h18"/></svg>
+      Faturamento <span class="badge" id="badgeDevolver" hidden>0</span></button>
+    <button role="tab" data-aba-btn="config" onclick="trocarAba('config')">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06A1.7 1.7 0 0 0 15 19.4a1.7 1.7 0 0 0-1 1.55V21a2 2 0 1 1-4 0v-.09A1.7 1.7 0 0 0 9 19.4a1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.7 1.7 0 0 0 4.6 15a1.7 1.7 0 0 0-1.55-1H3a2 2 0 1 1 0-4h.09A1.7 1.7 0 0 0 4.6 9a1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.7 1.7 0 0 0 9 4.6a1.7 1.7 0 0 0 1-1.55V3a2 2 0 1 1 4 0v.09c.24.72.86 1.25 1.51 1.51.58.22 1.25.1 1.87-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.7 1.7 0 0 0 19.4 9c.24.65.8 1.13 1.51 1H21a2 2 0 1 1 0 4h-.09c-.72.24-1.25.86-1.51 1Z"/></svg>
+      Configurações</button>
   </nav>
 
   <section class="bloco ativa" data-aba="entregas">
@@ -398,30 +522,34 @@
     <div id="pedidos"></div>
   </section>
 
-  <section class="bloco" data-aba="devolver">
-    <h2>Saldo a devolver</h2>
-    <p class="desc">Dinheiro e notinhas da maquininha que você recebeu nas entregas. Entregue na loja e ela confirma aqui — enquanto não confirmar, o valor desconta do seu saldo a receber.</p>
-    <div id="saldoDevolver"></div>
+  <section class="bloco" data-aba="lojas">
+    <h2>Lojas</h2>
+    <p class="desc">Todas as lojas onde você já trabalhou ou trabalha — inclusive as que te desligaram. Toque numa loja para ver extrato, valores a devolver e o saldo do acerto. Nada some com o desligamento.</p>
+    <div id="minhasLojas"></div>
+    <div id="detalheLoja"></div>
   </section>
 
   <section class="bloco" data-aba="faturamento">
-    <h2><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><rect x="3" y="6" width="18" height="13" rx="2.5"/><path d="M3 10h18"/></svg>Meu faturamento</h2>
+    <h2>Meu faturamento</h2>
+    <p class="desc">Diárias e taxas de todas as lojas, inclusive desligadas com acerto aberto. Pagamento da loja só entra depois que você confirma o recebimento.</p>
     <div id="faturamentoLojas"></div>
     <div id="faturamento"></div>
     <div id="extratoLoja"></div>
+    <h3>Saldo a devolver</h3>
+    <p class="desc">Dinheiro e notinhas da maquininha recebidos nas entregas, de todas as lojas. Entregue na loja e ela confirma — enquanto não confirmar, desconta do seu saldo, mesmo se você foi desligado.</p>
+    <div id="saldoDevolver"></div>
     <h3>Valores por região</h3>
     <div id="tabela"></div>
   </section>
-  <section class="bloco" data-aba="lojas">
-    <h2>Minhas lojas</h2>
-    <div id="minhasLojas"></div>
-    <h3>Lojas onde trabalhei</h3>
-    <div id="lojasTrabalhadas"></div>
+
+  <section class="bloco" data-aba="config">
+    <h2>Configurações</h2>
+    <div id="codigoConfig"></div>
     <h3>Minha conta</h3>
     <div id="minhaConta"></div>
+    <button class="sec sair" onclick="sair()">Sair</button>
+    <button class="sec sair" onclick="sairTodos()">Sair de todos os aparelhos</button>
   </section>
-  <button class="sec sair" onclick="sair()">Sair</button>
-  <button class="sec sair" onclick="sairTodos()">Sair de todos os aparelhos</button>
 </main>
 <button id="chatFab" onclick="alternarChatFlutuante()" aria-label="Abrir chat com a loja">
   <svg width="27" height="27" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a8 8 0 0 1-8 8H4l2.3-2.9A8 8 0 1 1 21 12Z"/></svg>
@@ -745,7 +873,7 @@ function render(){
     </article>`;
   }).join('')
     || `<div class="vazio">${ICO.rotaVazia}<b>Nenhuma entrega agora</b>
-        <p>${dados.semLojaAtiva?'Você não está trabalhando em nenhuma loja agora. Abra Minhas lojas, aceite um convite ou toque em Trabalhar nesta loja.':'Quando a loja despachar um pedido para você, ele aparece aqui com a rota pronta.'}</p></div>`;
+        <p>${dados.semLojaAtiva?'Você não está trabalhando em nenhuma loja agora. Abra Lojas, aceite um convite ou toque numa loja para trabalhar nela.':'Quando a loja despachar um pedido para você, ele aparece aqui com a rota pronta.'}</p></div>`;
 
   $('chatFab').classList.add('visivel');
   atualizarBolinhaChat();
@@ -755,15 +883,15 @@ function render(){
   $('chat').scrollTop = $('chat').scrollHeight;
 
   $('faturamento').innerHTML =
-    dados.solicitacoes.filter(s=>s.status==='pendente').map(s=>`
+    (dados.solicitacoesTodas || dados.solicitacoes).filter(s=>s.status==='pendente').map(s=>`
       <div class="solicitacao">
-        <div class="titulo">${s.tipo==='pagamento'?'Pagamento':'Vale'} de ${brl(s.valor)} aguardando você</div>
+        <div class="titulo">${s.tipo==='pagamento'?'Pagamento':'Vale'} de ${brl(s.valor)}${s.lojaNome?` — ${esc(s.lojaNome)}${s.statusVinculo==='desligado'?' (desligado)':''}`:''} aguardando você</div>
         <div class="muted" style="color:var(--sinal-texto)">${s.tipo==='pagamento'
           ? 'A loja informou que pagou esse valor. Confirme só se o dinheiro caiu.'
           : 'A loja ofereceu esse adiantamento. Ao aceitar, ele entra no seu saldo.'}</div>
         <div class="acoes">
-          <button class="aceitar" onclick="resolverFin('${s.id}',true)">${s.tipo==='pagamento'?'Confirmar recebimento':'Aceitar vale'}</button>
-          <button class="recusar" onclick="resolverFin('${s.id}',false)">Recusar</button>
+          <button class="aceitar" onclick="resolverFin('${s.id}',true,'${s.vinculoId||''}')">${s.tipo==='pagamento'?'Confirmar recebimento':'Aceitar vale'}</button>
+          <button class="recusar" onclick="resolverFin('${s.id}',false,'${s.vinculoId||''}')">Recusar</button>
         </div>
       </div>`).join('') +
     `<div class="lancamentos">${dados.lancamentos.slice().reverse().map(l=>`
@@ -775,7 +903,7 @@ function render(){
   $('tabela').innerHTML = dados.tabela ? `<span class="muted">Versão ${dados.tabela.versao} da tabela da loja</span>
     <div class="chips">${dados.tabela.faixas.map(f=>`<span class="chip">até ${f.ateKm} km · ${brl(f.valor)}</span>`).join('')}
     ${dados.tabela.regioes.map(r=>`<span class="chip regiao">${esc(r.nome)} · ${brl(r.valor)}</span>`).join('')}</div>`
-    : '<span class="muted">Selecione uma loja em Minhas lojas para ver os valores dela.</span>';
+    : '<span class="muted">Selecione uma loja em Lojas para ver os valores dela.</span>';
   restaurarCampos(campos);
   restaurarFoco(foco);
 }
@@ -870,27 +998,24 @@ function atualizarBolinhaChat(){
 async function renderSaldoDevolver(){
   const caixa = $('saldoDevolver');
   if(!caixa || !dados) return;
-  const saldos = dados.saldosADevolver || [];
+  const saldos = dados.saldosADevolverTodas || dados.saldosADevolver || [];
   const pendentes = saldos.filter(x=>x.status==='pendente');
   const devolvidos = saldos.filter(x=>x.status==='devolvido').slice(-20).reverse();
-  const total = dados.totalADevolver ?? pendentes.reduce((a,x)=>a+x.valor,0);
+  const total = dados.totalADevolverTodas ?? pendentes.reduce((a,x)=>a+x.valor,0);
   const badge = $('badgeDevolver');
   if(badge){ badge.hidden = pendentes.length===0; badge.textContent = pendentes.length; }
   const forma = f => f==='dinheiro' ? 'Dinheiro' : 'Maquininha (notinha)';
-  const meta = $('saldoMeta');
-  if(meta && total>0){
-    meta.textContent = `${brl(dados.saldoBruto ?? dados.saldo+total)} de diárias e taxas − ${brl(total)} a devolver = ${brl(dados.saldo)}`;
-  }
   caixa.innerHTML =
     (pendentes.length
       ? `<p><b>Total a devolver: ${brl(total)}</b></p>` + pendentes.map(x=>
           `<div class="lanc"><span class="desc-l"><b>Pedido #${esc(x.pedidoCodigo)}</b> · ${forma(x.forma)}
-            <br><small class="muted">recebido em ${new Date(x.criadoEm).toLocaleString('pt-BR')}</small></span>
+            ${x.lojaNome?`· ${esc(x.lojaNome)}${x.statusVinculo==='desligado'?' (desligado)':''}`:''}
+            <br><small class="muted">recebido em ${new Date(x.criadoEm).toLocaleString('pt-BR')} — entregue na loja para ela confirmar</small></span>
             <span class="valor neg">− ${brl(x.valor)}</span></div>`).join('')
-      : '<p class="muted">Nada a devolver. </p>')
+      : '<p class="muted">Nada a devolver.</p>')
     + (devolvidos.length
       ? '<h3>Já devolvidos</h3>' + devolvidos.map(x=>
-          `<div class="lanc"><span class="desc-l"><b>Pedido #${esc(x.pedidoCodigo)}</b> · ${forma(x.forma)}
+          `<div class="lanc"><span class="desc-l"><b>Pedido #${esc(x.pedidoCodigo)}</b> · ${forma(x.forma)}${x.lojaNome?` · ${esc(x.lojaNome)}`:''}
             <br><small class="muted">recebimento confirmado por ${esc(x.confirmadoPor||'')} em ${x.confirmadoEm?new Date(x.confirmadoEm).toLocaleString('pt-BR'):''}</small></span>
             <span class="valor pos">${brl(x.valor)}</span></div>`).join('')
       : '');
@@ -937,9 +1062,58 @@ async function abrirChatAcerto(vinculoId){
     $('chat').scrollTop = $('chat').scrollHeight;
   }catch(e){ toast(e.message,true); }
 }
-async function resolverFin(id,aceitar){
-  await api(`/api/financeiro/${id}/resolver`,'POST',{aceitar}); recarregar();
+async function resolverFin(id, aceitar, vinculoId){
+  await api(`/api/financeiro/${id}/resolver`,'POST',
+    {aceitar, ...(vinculoId ? {vinculoId} : {})});
+  recarregar();
   toast(aceitar?'Confirmado. Saldo atualizado.':'Solicitação recusada.');
+}
+function mascaraCpf(el){
+  const d = el.value.replace(/\D/g,'').slice(0,11);
+  el.value = d.replace(/(\d{3})(\d)/,'$1.$2').replace(/(\d{3})(\d)/,'$1.$2')
+              .replace(/(\d{3})(\d{1,2})$/,'$1-$2');
+}
+function mascaraTelefone(el){
+  const d = el.value.replace(/\D/g,'').slice(0,11);
+  el.value = d.length > 6 ? `(${d.slice(0,2)}) ${d.slice(2,7)}-${d.slice(7)}`
+    : d.length > 2 ? `(${d.slice(0,2)}) ${d.slice(2)}` : d;
+}
+function mascaraCep(el){
+  const d = el.value.replace(/\D/g,'').slice(0,8);
+  el.value = d.length > 5 ? d.slice(0,5) + '-' + d.slice(5) : d;
+}
+const cepBuscado = {};
+async function buscarCep(prefixo){
+  const campo = $(prefixo+'Cep'); if(!campo) return;
+  const cep = campo.value.replace(/\D/g,'');
+  const aviso = $(prefixo+'CepAviso');
+  if(cep.length !== 8 || cepBuscado[prefixo] === cep) return;
+  cepBuscado[prefixo] = cep;
+  if(aviso) aviso.textContent = 'Buscando endereço…';
+  try{
+    const r = await fetch('https://viacep.com.br/ws/' + cep + '/json/');
+    const d = await r.json();
+    if(d.erro) throw new Error('cep');
+    if($(prefixo+'Logradouro')) $(prefixo+'Logradouro').value = d.logradouro || '';
+    if($(prefixo+'Bairro')) $(prefixo+'Bairro').value = d.bairro || '';
+    if($(prefixo+'Cidade')) $(prefixo+'Cidade').value = d.localidade || '';
+    if($(prefixo+'Uf')) $(prefixo+'Uf').value = d.uf || '';
+    if(aviso) aviso.textContent = 'Endereço preenchido — confira e coloque o número.';
+    const numero = $(prefixo+'Numero'); if(numero && !numero.value) numero.focus();
+  }catch(e){
+    // Sem internet/CEP não encontrado: preenchimento manual continua valendo.
+    if(aviso) aviso.textContent = 'Não achei esse CEP — preencha rua, bairro, cidade e UF manualmente.';
+  }
+}
+function cpfValidoUi(cpf){
+  const d = String(cpf||'').replace(/\D/g,'');
+  if(d.length !== 11 || /^(\d)\1{10}$/.test(d)) return false;
+  for(const t of [9,10]){
+    let soma = 0;
+    for(let i=0;i<t;i++) soma += Number(d[i]) * (t+1-i);
+    if(((soma*10)%11)%10 !== Number(d[t])) return false;
+  }
+  return true;
 }
 
 function alternarCadastro(){
@@ -948,94 +1122,117 @@ function alternarCadastro(){
 }
 async function cadastrar(){
   const v = id => $(id).value.trim();
+  const cpfOk = cpfValidoUi(v('cadCpf'));
+  $('cadCpf').closest('.campo')?.classList.toggle('invalido', !cpfOk);
+  const senha = $('cadSenha').value;
+  const senhaOk = senha.length >= 10 && /[A-Za-zÀ-ÿ]/.test(senha) && /[0-9]/.test(senha);
+  $('cadSenha').closest('.campo')?.classList.toggle('invalido', !senhaOk);
+  if(!cpfOk){ $('cadErro').textContent = 'Confira o CPF.'; $('cadCpf').focus(); return; }
+  if(!senhaOk){ $('cadErro').textContent = 'A senha precisa ter 10+ caracteres, com letras e números.'; $('cadSenha').focus(); return; }
   try{
-    const d = await api('/api/motoboy/cadastro','POST',{
+    await api('/api/motoboy/cadastro','POST',{
       nome:v('cadNome'), telefone:v('cadTelefone'), cpf:v('cadCpf'),
       dataNascimento:v('cadNascimento'), email:v('cadEmail'),
       endereco:{ logradouro:v('cadLogradouro'), numero:v('cadNumero'),
         complemento:v('cadComplemento'), bairro:v('cadBairro'),
         cidade:v('cadCidade'), uf:v('cadUf'), cep:v('cadCep') },
       placa:v('cadPlaca'),
-      cnh:{ numero:v('cadCnhNumero'), categoria:v('cadCnhCategoria'),
-        validade:v('cadCnhValidade') },
-      senha:$('cadSenha').value, aceiteTermos:$('cadAceite').checked,
+      senha, aceiteTermos:$('cadAceite').checked,
     });
-    toast('Conta criada! Seu código é ' + d.codigoIdentificador);
+    toast('Conta criada! Seu código identificador fica em Configurações.');
     await carregar();
-    trocarAba('lojas');
+    trocarAba('config');
   }catch(e){ $('cadErro').textContent = e.message; }
 }
 function renderLojas(){
   const vinculos = dados.vinculos || [];
   const convites = dados.convites || [];
   const trabalhadas = dados.lojasTrabalhadas || [];
-  const ativa = vinculos.find(v=>v.lojaAtiva);
+  const ativa = vinculos.find(v=>v.lojaAtiva || v.ehLojaAtiva);
   $('lojaAtivaBar').innerHTML = ativa
     ? `<span>Você está trabalhando em <b>${esc(ativa.lojaNome)}</b></span>
        <button class="sec" onclick="trocarAba('lojas')">Trocar de loja</button>`
     : `<span><b>Sem loja ativa.</b> Escolha onde trabalhar.</span>
-       <button class="sec" onclick="trocarAba('lojas')">Minhas lojas</button>`;
-  $('codigoCard').innerHTML = dados.codigoIdentificador
-    ? `<div class="alerta" style="margin-bottom:12px"><div>Seu código identificador: <b style="font-size:20px;letter-spacing:1px">${esc(dados.codigoIdentificador)}</b>
-       <small>Informe este código à loja para ela te convidar. Ele não é sua senha.</small></div></div>` : '';
+       <button class="sec" onclick="trocarAba('lojas')">Lojas</button>`;
+  // Código identificador só em Configurações (não na tela inicial).
+  $('codigoConfig').innerHTML = dados.codigoIdentificador
+    ? `<div class="codigo-config"><small>Seu código identificador — informe à loja para ela te convidar</small>
+       <div class="codigo-grande">${esc(dados.codigoIdentificador)}</div>
+       <small>Ele não é sua senha e não dá acesso à sua conta.</small></div>` : '';
   const badge = $('badgeConvites');
   if(badge){ badge.hidden = convites.length===0; badge.textContent = convites.length; }
-  const rotuloSaldo = v => v.classificacaoSaldo==='a_receber' ? 'a receber'
-    : v.classificacaoSaldo==='devido' ? 'você deve' : 'zerado';
+  const rotuloSaldo = v => (v.saldoLiquido ?? v.saldo) > 0 ? 'a receber da loja'
+    : (v.saldoLiquido ?? v.saldo) < 0 ? 'você deve à loja' : 'zerado';
+  const selo = v => v.lojaAtiva || v.ehLojaAtiva ? '<span class="selo ativa">Trabalhando aqui</span>'
+    : v.statusVinculo==='desligado' ? '<span class="selo desligado">Desligado</span>'
+    : v.statusVinculo==='suspenso' ? '<span class="selo desligado">Suspenso</span>'
+    : '<span class="selo vinculado">Vinculado</span>';
+  const linhaLoja = v => {
+    const saldo = v.saldoLiquido ?? v.saldo ?? 0;
+    return `<button type="button" class="loja-linha" onclick="verExtrato('${v.vinculoId}')"
+      aria-label="Abrir ${esc(v.lojaNome)}: extrato, valores a devolver e saldo">
+      <span class="avatar-loja">${esc((v.lojaNome||'?').trim().charAt(0).toUpperCase())}</span>
+      <span class="info"><span class="nome-loja">${esc(v.lojaNome)}</span> ${selo(v)}
+        ${v.pendenciaFinanceira?'<span class="selo pendencia">Acerto aberto</span>':''}
+        <span class="meta-loja" style="display:block">${v.rotas||0} rotas · diária ${brl(v.diaria||0)}${v.statusVinculo==='desligado'&&v.desligadoEm?` · desligado em ${new Date(v.desligadoEm).toLocaleDateString('pt-BR')}`:''}
+        ${v.diasParaDesvinculo!==undefined && v.diasParaDesvinculo<=3 && !v.lojaAtiva ? `<br><b>Atenção:</b> sem atividade, o vínculo será desfeito em ${v.diasParaDesvinculo} dia(s).` : ''}</span></span>
+      <span class="saldo-loja"><b>${brl(Math.abs(saldo))}</b><small>${rotuloSaldo(v)}</small></span>
+    </button>`;
+  };
+  const todas = [...vinculos, ...trabalhadas]
+    .sort((a,b)=>((b.lojaAtiva||b.ehLojaAtiva)?1:0)-((a.lojaAtiva||a.ehLojaAtiva)?1:0)
+      || (a.statusVinculo==='desligado')-(b.statusVinculo==='desligado')
+      || a.lojaNome.localeCompare(b.lojaNome));
   $('minhasLojas').innerHTML =
     (dados.identificacaoPendente ? `<div class="alerta">${ICO.alerta}<div><b>Complete sua identificação</b>
-      <small>Sua conta veio do cadastro antigo da loja. Para aceitar convites novos ou trocar de loja, complete os dados em Minha conta, abaixo.</small></div></div>` : '') +
+      <small>Sua conta veio do cadastro antigo da loja. Para aceitar convites novos ou trocar de loja, complete os dados em Configurações.</small></div></div>` : '') +
     convites.map(v=>`<div class="pedido"><div class="cab"><span class="codigo">${esc(v.lojaNome)}</span>
-      <span class="status">Convite</span></div>
+      <span class="selo convite">Convite</span></div>
       <div class="detalhes">Diária proposta <b>${brl(v.diaria)}</b></div>
-      <div class="acoes" style="display:flex;gap:8px;flex-wrap:wrap">
-        <button class="primario" onclick="responderConvite('${v.vinculoId}','aceitar')">Aceitar</button>
+      <div class="acoes" style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">
+        <button class="primario" style="flex:1" onclick="responderConvite('${v.vinculoId}','aceitar')">Aceitar</button>
         <button class="sec" onclick="responderConvite('${v.vinculoId}','recusar')">Recusar</button>
         <button class="sec" onclick="responderConvite('${v.vinculoId}','bloquear')">Recusar e bloquear loja</button>
       </div></div>`).join('') +
-    (vinculos.map(v=>`<div class="pedido"><div class="cab"><span class="codigo">${esc(v.lojaNome)}</span>
-      <span class="status">${v.lojaAtiva?'Trabalhando aqui':v.statusVinculo==='suspenso'?'Suspenso':'Vinculado'}</span></div>
-      <div class="detalhes">Saldo <b>${brl(v.saldoLiquido)}</b> (${rotuloSaldo(v)}) · diária ${brl(v.diaria)} · ${v.rotas} rotas
-      ${v.diasParaDesvinculo!==undefined && v.diasParaDesvinculo<=3 && !v.lojaAtiva ? `<br><b>Atenção:</b> sem atividade, este vínculo será desfeito em ${v.diasParaDesvinculo} dia(s).` : ''}</div>
-      <div class="acoes" style="display:flex;gap:8px;flex-wrap:wrap">
-        ${v.lojaAtiva ? '' : v.statusVinculo==='ativo'
-          ? `<button class="primario" onclick="trabalharNaLoja('${v.vinculoId}')">Trabalhar nesta loja</button>` : ''}
-        <button class="sec" onclick="verExtrato('${v.vinculoId}')">Ver extrato</button>
-        <button class="sec" onclick="sairDaLoja('${v.vinculoId}',${escJs(v.lojaNome)})">Sair desta loja</button>
-      </div></div>`).join('') ||
-      '<p class="muted">Nenhuma loja vinculada ainda. Informe seu código identificador à loja para receber o convite.</p>');
-  $('lojasTrabalhadas').innerHTML = trabalhadas.map(v=>`<div class="pedido">
-    <div class="cab"><span class="codigo">${esc(v.lojaNome)}</span><span class="status">Desligado</span></div>
-    <div class="detalhes">Saldo final <b>${brl(v.saldoLiquido)}</b> (${rotuloSaldo(v)}) · ${v.rotas} rotas</div>
-    <div class="acoes" style="display:flex;gap:8px;flex-wrap:wrap">
-      <button class="sec" onclick="verExtrato('${v.vinculoId}')">Ver extrato</button>
-      ${v.pendenciaFinanceira ? `<button class="sec" onclick="abrirChatAcerto('${v.vinculoId}')">Chat de acerto</button>` : ''}
-    </div></div>`).join('') || '<p class="muted">Nenhuma loja encerrada.</p>';
+    (todas.map(linhaLoja).join('') ||
+      `<div class="vazio">${ICO.rotaVazia}<b>Nenhuma loja ainda</b>
+       <p>Informe seu código identificador (em Configurações) à loja para receber o convite.</p></div>`);
   $('minhaConta').innerHTML =
-    (dados.identificacaoPendente ? `<div class="pedido">
-      <p><b>Completar identificação</b> (nome e CPF já cadastrados não mudam aqui)</p>
-      <input id="compNascimento" type="date" aria-label="Data de nascimento">
-      <input id="compLogradouro" placeholder="endereço (rua/avenida)" aria-label="Endereço">
-      <input id="compNumero" placeholder="número" aria-label="Número">
-      <input id="compComplemento" placeholder="complemento (opcional)" aria-label="Complemento">
-      <input id="compBairro" placeholder="bairro" aria-label="Bairro">
-      <input id="compCidade" placeholder="cidade" aria-label="Cidade">
-      <input id="compUf" placeholder="UF" maxlength="2" aria-label="UF">
-      <input id="compCep" placeholder="CEP" inputmode="numeric" aria-label="CEP">
-      <input id="compPlaca" placeholder="placa da moto" aria-label="Placa da moto">
-      <input id="compCnhNumero" placeholder="número da CNH" inputmode="numeric" aria-label="Número da CNH">
-      <input id="compCnhCategoria" placeholder="categoria da CNH (ex.: AB)" aria-label="Categoria da CNH">
-      <label class="muted">Validade da CNH <input id="compCnhValidade" type="date" aria-label="Validade da CNH"></label>
+    (dados.identificacaoPendente ? `<div class="form-secao">
+      <h3>Completar identificação</h3>
+      <p class="ajuda">Nome e CPF já cadastrados não mudam aqui. Comece pelo CEP.</p>
+      <div class="campo"><label for="compNascimento">Data de nascimento</label>
+        <input id="compNascimento" type="date"></div>
+      <div class="grade-cep">
+        <div class="campo"><label for="compCep">CEP</label>
+          <input id="compCep" placeholder="00000-000" inputmode="numeric"
+            oninput="mascaraCep(this);buscarCep('comp')"><p class="dica" id="compCepAviso"></p></div>
+        <div class="campo"><label for="compNumero">Número</label>
+          <input id="compNumero" placeholder="123"></div>
+      </div>
+      <div class="campo"><label for="compLogradouro">Rua / avenida</label>
+        <input id="compLogradouro" placeholder="preenchido pelo CEP"></div>
+      <div class="campo"><label for="compComplemento">Complemento (opcional)</label>
+        <input id="compComplemento" placeholder="bloco, apto…"></div>
+      <div class="grade-2">
+        <div class="campo"><label for="compBairro">Bairro</label><input id="compBairro" placeholder="bairro"></div>
+        <div class="campo"><label for="compCidade">Cidade</label><input id="compCidade" placeholder="cidade"></div>
+      </div>
+      <div class="grade-2">
+        <div class="campo"><label for="compUf">UF</label>
+          <input id="compUf" placeholder="DF" maxlength="2" style="text-transform:uppercase"></div>
+        <div class="campo"><label for="compPlaca">Placa da moto</label>
+          <input id="compPlaca" placeholder="ABC1D23" style="text-transform:uppercase"></div>
+      </div>
       <label class="manter-conectado"><input type="checkbox" id="compAceite">
         <span><b>Li e aceito</b><small>Concordo com o uso dos meus dados para identificação perante as lojas vinculadas, inclusive judicialmente, com guarda cifrada e visualização registrada.</small></span></label>
       <button class="primario" style="width:100%" onclick="completarIdentificacao()">Salvar identificação</button>
     </div>` : '') +
     `<button class="sec" onclick="regenerarCodigo()">Gerar novo código identificador</button>
      <p class="muted">Gerar um novo código invalida o anterior (convites já aceitos não mudam). Para trocar CPF ou telefone, fale com o suporte.</p>`;
-  const todas = [...vinculos, ...trabalhadas];
   $('faturamentoLojas').innerHTML = todas.length
     ? `<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px">` +
-      todas.map(v=>`<button class="sec" onclick="verExtrato('${v.vinculoId}')">${esc(v.lojaNome)} · ${brl(v.saldoLiquido)}</button>`).join('') +
+      todas.map(v=>`<button class="sec" onclick="verExtrato('${v.vinculoId}')">${esc(v.lojaNome)}${v.statusVinculo==='desligado'?' (desligado)':''} · ${brl(v.saldoLiquido ?? v.saldo ?? 0)}</button>`).join('') +
       `</div>` : '';
 }
 async function responderConvite(id, resposta){
@@ -1052,26 +1249,54 @@ async function trabalharNaLoja(id){
   }catch(e){ toast(e.message,true); }
 }
 async function sairDaLoja(id, nome){
-  if(!confirm('Sair de ' + nome + '? Seu extrato e saldo ficam em Lojas onde trabalhei.')) return;
+  if(!confirm('Sair de ' + nome + '? Seu extrato, valores a devolver e saldo continuam em Lojas até o acerto zerar.')) return;
   try{
     const d = await api('/api/motoboy/vinculos/'+id+'/sair','POST',{});
-    toast(d.aviso || 'Você saiu da loja.'); recarregar();
+    toast(d.aviso || 'Você saiu da loja. Extrato e acerto continuam em Lojas.'); recarregar();
   }catch(e){ toast(e.message,true); }
 }
 async function verExtrato(id){
   try{
-    const d = await api('/api/motoboy/faturamento/'+id);
-    const e = d.extrato;
-    trocarAba('faturamento');
-    $('extratoLoja').innerHTML = `<h3>Extrato — ${esc(e.lojaNome)}</h3>
-      <p>Saldo <b>${brl(e.saldoLiquido)}</b> (lançamentos ${brl(e.saldo)} − a devolver ${brl(e.totalADevolver)}) · ${e.rotas} rotas</p>
+    const e = await api('/api/motoboy/faturamento/'+id);
+    const v = e.vinculo;
+    const forma = f => f==='dinheiro' ? 'Dinheiro' : 'Maquininha (notinha)';
+    const pendentes = (e.saldosADevolver||[]).filter(x=>x.status==='pendente');
+    const devolvidos = (e.saldosADevolver||[]).filter(x=>x.status==='devolvido');
+    const solicitacoes = (e.solicitacoes||[]).filter(x=>x.status==='pendente');
+    const html = `<h3>${esc(v.lojaNome)} ${v.statusVinculo==='desligado'?'<span class="selo desligado">Desligado</span>':v.ehLojaAtiva?'<span class="selo ativa">Trabalhando aqui</span>':''}</h3>
+      <p>Saldo do acerto <b>${brl(v.saldo)}</b> ${v.saldo>0?'(a loja te deve)':v.saldo<0?'(você deve à loja)':'(zerado)'}
+      · lançamentos ${brl(v.saldoBruto)} − a devolver ${brl(v.totalADevolver)} · ${v.rotas} rotas</p>
+      ${solicitacoes.map(x=>`<div class="solicitacao">
+        <div class="titulo">${x.tipo==='pagamento'?'Pagamento':'Vale'} de ${brl(x.valor)} aguardando você</div>
+        <div class="acoes">
+          <button class="aceitar" onclick="resolverFin('${x.id}',true,'${v.vinculoId}')">${x.tipo==='pagamento'?'Confirmar recebimento':'Aceitar vale'}</button>
+          <button class="recusar" onclick="resolverFin('${x.id}',false,'${v.vinculoId}')">Recusar</button>
+        </div></div>`).join('')}
+      <h3>Extrato</h3>
       <div class="lancamentos">${e.lancamentos.slice().reverse().map(l=>`
         <div class="lanc"><span class="quando">${new Date(l.criadoEm).toLocaleString('pt-BR',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})}</span>
         <span class="desc-l">${esc(l.descricao)}</span>
         <span class="valor ${l.valor>=0?'pos':'neg'}">${l.valor>=0?'+':'−'} ${brl(Math.abs(l.valor))}</span></div>`).join('')
         || '<span class="muted">Sem lançamentos nesta loja.</span>'}</div>
-      ${e.pendenciaFinanceira ? `<button class="sec" onclick="abrirChatAcerto('${e.vinculoId}')">Chat de acerto com esta loja</button>` : ''}`;
-    $('extratoLoja').scrollIntoView({behavior:'smooth'});
+      <h3>Valores a devolver</h3>
+      ${pendentes.length ? pendentes.map(x=>`<div class="lanc">
+        <span class="desc-l"><b>Pedido #${esc(x.pedidoCodigo)}</b> · ${forma(x.forma)}
+        <br><small class="muted">recebido em ${new Date(x.criadoEm).toLocaleString('pt-BR')} — entregue na loja para ela confirmar</small></span>
+        <span class="valor neg">− ${brl(x.valor)}</span></div>`).join('')
+        : '<p class="muted">Nada a devolver nesta loja.</p>'}
+      ${devolvidos.length ? '<h3>Já devolvidos</h3>' + devolvidos.slice().reverse().map(x=>`<div class="lanc">
+        <span class="desc-l"><b>Pedido #${esc(x.pedidoCodigo)}</b> · ${forma(x.forma)}
+        <br><small class="muted">confirmado por ${esc(x.confirmadoPor||'')} em ${x.confirmadoEm?new Date(x.confirmadoEm).toLocaleString('pt-BR'):''}</small></span>
+        <span class="valor pos">${brl(x.valor)}</span></div>`).join('') : ''}
+      <div class="acoes" style="display:flex;gap:8px;flex-wrap:wrap;margin-top:14px">
+        ${v.statusVinculo==='ativo' && !v.ehLojaAtiva ? `<button class="primario" style="flex:1" onclick="trabalharNaLoja('${v.vinculoId}')">Trabalhar nesta loja</button>` : ''}
+        ${e.chatAberto ? `<button class="sec" onclick="abrirChatAcerto('${v.vinculoId}')">Chat com esta loja</button>` : ''}
+        ${['ativo','suspenso'].includes(v.statusVinculo) ? `<button class="sec" onclick="sairDaLoja('${v.vinculoId}',${escJs(v.lojaNome)})">Sair desta loja</button>` : ''}
+      </div>`;
+    trocarAba('lojas');
+    $('detalheLoja').innerHTML = html;
+    $('extratoLoja').innerHTML = html;
+    $('detalheLoja').scrollIntoView({behavior:'smooth'});
   }catch(e){ toast(e.message,true); }
 }
 async function completarIdentificacao(){
@@ -1083,8 +1308,6 @@ async function completarIdentificacao(){
         complemento:v('compComplemento'), bairro:v('compBairro'),
         cidade:v('compCidade'), uf:v('compUf'), cep:v('compCep') },
       placa:v('compPlaca'),
-      cnh:{ numero:v('compCnhNumero'), categoria:v('compCnhCategoria'),
-        validade:v('compCnhValidade') },
       aceiteTermos:$('compAceite').checked,
     });
     toast(d.aviso || 'Identificação completa.'); recarregar();

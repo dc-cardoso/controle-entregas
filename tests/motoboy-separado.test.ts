@@ -53,7 +53,6 @@ const identificacao = (extra: Record<string, unknown> = {}) => ({
     cidade: "Brasília", uf: "DF", cep: "72215-000",
   },
   placa: "ABC1D23",
-  cnh: { numero: "12345678901", categoria: "AB", validade: "2030-01-01" },
   senha: "senhaForte123",
   aceiteTermos: true,
   ...extra,
@@ -106,10 +105,7 @@ test("cadastro único: identificação completa, CPF validado e único", async (
   });
   assert.equal(cpfRuim.status, 400);
   assert.match(cpfRuim.dados.erro, /CPF inválido/);
-  const semCnh = await chamar("/api/motoboy/cadastro", {
-    metodo: "POST", corpo: identificacao({ cnh: { numero: "123", categoria: "B", validade: "2030-01-01" } }),
-  });
-  assert.equal(semCnh.status, 400);
+  // CNH não é mais pedida (17/12/2026): cadastro sem CNH é o normal.
   const ok = await chamar("/api/motoboy/cadastro", {
     metodo: "POST", corpo: identificacao(),
   });

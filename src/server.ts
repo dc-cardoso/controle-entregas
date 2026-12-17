@@ -21,6 +21,7 @@ import { fileURLToPath } from "node:url";
 import * as dom from "./dominio.js";
 import * as db from "./db.js";
 import * as mb from "./motoboys.js";
+import { gerarPdfExtratoGeral, totaisExtrato, type LinhaExtratoGeral } from "./extrato-pdf.js";
 import {
   ErroIfood,
   erroCodigoEntregaRecusado,
@@ -2860,7 +2861,7 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
               contaMotoboyId, dados.nome, dados.email ?? conta.email,
               cifrar(dados.cpf), hashSensivel(dados.cpf, "cpf"),
               cifrar(dados.dataNascimento), cifrar(JSON.stringify(dados.endereco)),
-              cifrar(JSON.stringify(dados.cnh)), dados.placa, agora(), mb.TERMOS_VERSAO,
+              "", dados.placa, agora(), mb.TERMOS_VERSAO,
             ],
           );
           await db.auditar(pool, null, contaMotoboyId, "motoboy.identificacao_completada", {});
@@ -2872,7 +2873,7 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
           const conta = await contaAtual();
           if (conta.identificacao_pendente) {
             return responder(res, 400, {
-              erro: "Complete sua identificação primeiro (nome completo, CPF, nascimento, endereço e CNH).",
+              erro: "Complete sua identificação primeiro (nome completo, CPF, nascimento, endereço).",
               identificacaoPendente: true,
             });
           }
@@ -2885,16 +2886,15 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
             dataNascimento: corpo.dataNascimento ?? atual.dataNascimento,
             endereco: corpo.endereco ?? atual.endereco,
             placa: corpo.placa ?? atual.placa,
-            cnh: corpo.cnh ?? atual.cnh,
           });
           await pool.query(
             `UPDATE contas_motoboy SET nome = $2, email = $3,
                data_nascimento_cifrada = $4, endereco_cifrado = $5,
-               cnh_cifrada = $6, placa = $7, atualizado_em = $8 WHERE id = $1`,
+               placa = $6, atualizado_em = $7 WHERE id = $1`,
             [
               contaMotoboyId, dados.nome, dados.email ?? null,
               cifrar(dados.dataNascimento), cifrar(JSON.stringify(dados.endereco)),
-              cifrar(JSON.stringify(dados.cnh)), dados.placa, agora(),
+              dados.placa, agora(),
             ],
           );
           await db.auditar(pool, null, contaMotoboyId, "motoboy.conta_editada", {});
@@ -3085,22 +3085,25 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
           return responder(res, 200, { ok: true, ...resultado, ...(await resumoConta()) });
         }
         if (metodo === "GET" && rota === "/api/motoboy/faturamento") {
+          // Todas as lojas já vinculadas (ativas, suspensas e desligadas):
+          // extrato e acerto continuam visíveis após o desligamento.
           const vinculos = await mb.vinculosDaConta(pool, contaMotoboyId);
+          const resumoLoja = (v: (typeof vinculos)[number]) => ({
+            vinculoId: v.vinculoId, lojaNome: v.lojaNome, saldo: v.saldo,
+            saldoBruto: v.saldoBruto, totalADevolver: v.totalADevolver,
+            rotas: v.rotas, ehLojaAtiva: v.ehLojaAtiva,
+            statusVinculo: v.statusVinculo,
+            saldoFinal: mb.classificarSaldoFinal(v.saldo),
+            pendenciaFinanceira: v.pendenciaFinanceira,
+            desligadoEm: v.desligadoEm,
+          });
           return responder(res, 200, {
             lojas: vinculos
-              .filter((v) => ["ativo", "suspenso"].includes(v.statusVinculo))
-              .map((v) => ({
-                vinculoId: v.vinculoId, lojaNome: v.lojaNome, saldo: v.saldo,
-                saldoBruto: v.saldoBruto, totalADevolver: v.totalADevolver,
-                rotas: v.rotas, ehLojaAtiva: v.ehLojaAtiva,
-              })),
+              .filter((v) => ["ativo", "suspenso", "desligado"].includes(v.statusVinculo))
+              .map(resumoLoja),
             lojasTrabalhadas: vinculos
               .filter((v) => v.statusVinculo === "desligado")
-              .map((v) => ({
-                vinculoId: v.vinculoId, lojaNome: v.lojaNome, saldo: v.saldo,
-                saldoFinal: mb.classificarSaldoFinal(v.saldo),
-                desligadoEm: v.desligadoEm,
-              })),
+              .map(resumoLoja),
           });
         }
         const rotaExtrato = rota.match(/^\/api\/motoboy\/faturamento\/([^/]+)$/);
@@ -3119,6 +3122,10 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
         if (!lojaId || !usuario.motoboyId) {
           const conta = await mb.buscarContaPorId(pool, contaMotoboyId);
           const vinculos = await mb.vinculosDaConta(pool, contaMotoboyId);
+          const pendencias = await mb.pendenciasDaConta(pool, contaMotoboyId);
+          const saldoTodas = Math.round(vinculos
+            .filter((v) => ["ativo", "suspenso", "desligado"].includes(v.statusVinculo))
+            .reduce((a, v) => a + v.saldo, 0) * 100) / 100;
           return responder(res, 200, {
             semLojaAtiva: true,
             loja: null,
@@ -3130,9 +3137,14 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
             lojasTrabalhadas: vinculos
               .filter((v) => v.statusVinculo === "desligado")
               .map((v) => ({ ...v, saldoFinal: mb.classificarSaldoFinal(v.saldo) })),
-            pedidos: [], lancamentos: [], saldosADevolver: [],
-            solicitacoes: [], mensagens: [], chatNaoLidas: 0,
-            saldo: 0, saldoBruto: 0, totalADevolver: 0, entregasTotal: 0,
+            pedidos: [], lancamentos: [],
+            // Acerto de todas as lojas (inclusive desligadas) continua aqui.
+            saldosADevolver: pendencias.saldosADevolver,
+            solicitacoes: pendencias.solicitacoes,
+            mensagens: [], chatNaoLidas: 0,
+            saldo: saldoTodas,
+            saldoBruto: Math.round((saldoTodas + pendencias.totalADevolver) * 100) / 100,
+            totalADevolver: pendencias.totalADevolver, entregasTotal: 0,
           });
         }
         const id = usuario.motoboyId;
@@ -3180,12 +3192,18 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
             ).length,
           };
         });
-        const [contaMeu, vinculosMeu] = await Promise.all([
+        const [contaMeu, vinculosMeu, pendenciasMeu] = await Promise.all([
           mb.buscarContaPorId(pool, contaMotoboyId),
           mb.vinculosDaConta(pool, contaMotoboyId),
+          mb.pendenciasDaConta(pool, contaMotoboyId),
         ]);
         return responder(res, 200, {
           ...meu,
+          // Saldo a devolver e pagamentos aguardando confirmação de TODAS
+          // as lojas (a ativa e as desligadas com acerto aberto).
+          saldosADevolverTodas: pendenciasMeu.saldosADevolver,
+          solicitacoesTodas: pendenciasMeu.solicitacoes,
+          totalADevolverTodas: pendenciasMeu.totalADevolver,
           semLojaAtiva: false,
           codigoIdentificador: contaMeu ? decifrar(contaMeu.codigo_cifrado) : "",
           identificacaoPendente: contaMeu?.identificacao_pendente === true,
@@ -3288,6 +3306,73 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
       }
 
       // ---- faturamento: pagamento e vale ----
+      // Extrato geral da loja: consulta na tela (JSON) e emissão em PDF
+      // do mesmo recorte — entregas concluídas do período com nº do
+      // pedido, despacho, entrega, motoboy (inclusive desligado) e
+      // forma de pagamento, com filtros de período e motoboy.
+      if (metodo === "GET" &&
+          (rota === "/api/loja/extrato-geral" || rota === "/api/loja/extrato-geral.pdf")) {
+        if (!ehAdmin) return responder(res, 403, { erro: "Só administrador" });
+        const hojeSp = new Date().toLocaleDateString("en-CA", { timeZone: "America/Sao_Paulo" });
+        const dataValida = (v: string | null, padrao: string) =>
+          v && /^\d{4}-\d{2}-\d{2}$/.test(v) && Number.isFinite(Date.parse(v)) ? v : padrao;
+        const fim = dataValida(url.searchParams.get("fim"), hojeSp);
+        const inicioPadrao = new Date(Date.parse(fim) - 29 * 24 * 3600_000)
+          .toISOString().slice(0, 10);
+        const inicio = dataValida(url.searchParams.get("inicio"), inicioPadrao);
+        if (inicio > fim) throw new ErroValidacao("Período inválido: início depois do fim");
+        const motoboyFiltro = url.searchParams.get("motoboyId") || "";
+        const { linhas, lojaNome, motoboyNome } = await naLoja((b) => {
+          const nomePorId = new Map(b.motoboys.map((m) => [m.id, m]));
+          const linhas: LinhaExtratoGeral[] = b.pedidos
+            .filter((ped) => ped.entregueEm && ped.motoboyId &&
+              (!motoboyFiltro || ped.motoboyId === motoboyFiltro))
+            .filter((ped) => {
+              const dia = new Date(ped.entregueEm!).toLocaleDateString("en-CA",
+                { timeZone: "America/Sao_Paulo" });
+              return dia >= inicio && dia <= fim;
+            })
+            .sort((a, c) => (a.entregueEm! < c.entregueEm! ? -1 : 1))
+            .map((ped) => {
+              const m = nomePorId.get(ped.motoboyId!);
+              return {
+                pedidoCodigo: ped.codigo,
+                despachadoEm: ped.despachadoEm,
+                entregueEm: ped.entregueEm,
+                motoboyNome: m?.nome ?? "Motoboy removido",
+                motoboyDesligado: m?.statusVinculo === "desligado",
+                pagamento: ped.pagamento,
+                valorRota: ped.valorRota ?? 0,
+                valorRecebido: ped.valorRecebido ?? 0,
+              };
+            });
+          return {
+            linhas, lojaNome: b.loja.nome,
+            motoboyNome: motoboyFiltro ? nomePorId.get(motoboyFiltro)?.nome : undefined,
+          };
+        }, false);
+        if (rota.endsWith(".pdf")) {
+          await db.auditar(pool, lojaId, usuario.id, "loja.extrato_geral_pdf", {
+            inicio, fim, motoboyId: motoboyFiltro || null, entregas: linhas.length,
+          });
+          const pdf = gerarPdfExtratoGeral(linhas, {
+            lojaNome, inicio, fim, motoboyNome, emitidoEm: agora(),
+          });
+          res.writeHead(200, {
+            "Content-Type": "application/pdf",
+            "Content-Disposition":
+              `attachment; filename="extrato-geral-${inicio}-a-${fim}.pdf"`,
+            "Content-Length": pdf.length,
+            "Cache-Control": "no-store",
+            "X-RotaCerta-Entregas": String(linhas.length),
+          });
+          return res.end(pdf);
+        }
+        return responder(res, 200, {
+          lojaNome, inicio, fim, motoboyNome,
+          linhas, totais: totaisExtrato(linhas),
+        });
+      }
       if (metodo === "POST" && rota === "/api/financeiro/solicitar") {
         if (!ehAdmin) return responder(res, 403, { erro: "Só administrador" });
         const motoboyId = textoValido(corpo.motoboyId, "motoboy", { max: 64 });

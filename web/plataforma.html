@@ -192,6 +192,95 @@
   .senha-temp{border:2px solid var(--sinal);background:var(--sinal-fundo);color:var(--sinal-texto);border-radius:var(--raio);padding:16px;margin:14px 0;line-height:1.7}
   .senha-temp code{font-family:var(--mono);font-weight:800}
   .senha-temp .senha-temp-valor{font-size:19px;letter-spacing:.04em}
+
+  /* ===== RotaCerta v2 · sinalização viária, leitura rápida =====
+     Identidade: asfalto (tinta), verde-rota, amarelo-sinalização.
+     Superfícies planas, hierarquia por tamanho/peso, números tabulares,
+     alvos de toque grandes. Nada de cartão genérico com sombra mole. */
+  :root{
+    --tinta:#0b1713; --papel:#f2f5f1; --cartao:#ffffff; --linha:#dde5dd;
+    --texto:#12201a; --suave:#5a6d63; --rota:#067a57; --rota-escuro:#055c42;
+    --rota-claro:#e3f2ea; --sinal:#ffb300; --sinal-fundo:#fff3d6;
+    --raio:14px; --raio-p:10px;
+    --sombra:0 1px 0 rgba(11,23,19,.05),0 12px 28px -18px rgba(11,23,19,.35);
+  }
+  @media (prefers-color-scheme:dark){
+    :root{--papel:#0a120f;--cartao:#121e19;--linha:#22332b;--texto:#e9f2ec;
+      --suave:#93a89b;--rota-claro:#103126;--sinal-fundo:#382b07}
+  }
+  body{letter-spacing:-.005em}
+  header.topo{background:var(--tinta);border-bottom:3px solid var(--sinal)}
+  .marca .nome{font-weight:900;letter-spacing:-.03em}
+  section.bloco{border-radius:var(--raio);box-shadow:none;padding:20px 18px}
+  section.bloco>h2{font-size:19px;font-weight:850}
+  .pedido,.motoboy,.fin{border-radius:var(--raio);box-shadow:none}
+  button.primario,button.rota,#btnDespachar{border-radius:12px;min-height:54px}
+  button.sec,.btn{min-height:44px;border-radius:11px}
+  input,select,textarea{border-radius:11px;min-height:48px}
+  .kpi{border-radius:var(--raio);box-shadow:none}
+  .kpi .num{font-variant-numeric:tabular-nums;letter-spacing:-.03em}
+  nav.abas button{min-height:50px;border-radius:999px}
+  /* formulário em seções (cadastro do motoboy) */
+  .form-secao{border:1px solid var(--linha);border-radius:var(--raio);
+    padding:16px 14px 6px;margin:14px 0;background:var(--cartao)}
+  .form-secao>h3{margin:0 0 4px;font-size:15px;font-weight:850;
+    display:flex;align-items:center;gap:8px}
+  .form-secao>h3 .passo{display:inline-flex;align-items:center;justify-content:center;
+    width:24px;height:24px;border-radius:50%;background:var(--tinta);color:var(--sinal);
+    font-size:13px;font-weight:900;flex:none}
+  .form-secao .ajuda{color:var(--suave);font-size:13px;margin:0 0 12px}
+  .campo{margin-bottom:12px}
+  .campo label{display:block;font-weight:750;font-size:13.5px;margin-bottom:6px}
+  .campo .dica{color:var(--suave);font-size:12.5px;margin-top:5px}
+  .campo .erro-campo{color:var(--alerta);font-size:13px;font-weight:700;margin-top:5px;display:none}
+  .campo.invalido input{border-color:var(--alerta)}
+  .campo.invalido .erro-campo{display:block}
+  .grade-2{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+  .grade-cep{display:grid;grid-template-columns:1.2fr .8fr;gap:12px}
+  @media (max-width:420px){.grade-2{grid-template-columns:1fr 1fr}}
+  /* lista de lojas do motoboy */
+  .loja-linha{display:flex;align-items:center;gap:12px;width:100%;text-align:left;
+    background:var(--cartao);border:1.5px solid var(--linha);border-radius:var(--raio);
+    padding:16px;margin:10px 0;color:inherit;font:inherit;min-height:72px}
+  .loja-linha:hover{border-color:var(--rota)}
+  .loja-linha .avatar-loja{width:46px;height:46px;border-radius:13px;flex:none;
+    display:flex;align-items:center;justify-content:center;font-weight:900;font-size:18px;
+    background:var(--rota-claro);color:var(--rota-escuro)}
+  @media (prefers-color-scheme:dark){.loja-linha .avatar-loja{color:#7fd8bb}}
+  .loja-linha .info{flex:1;min-width:0}
+  .loja-linha .nome-loja{font-weight:850;font-size:16.5px;white-space:nowrap;
+    overflow:hidden;text-overflow:ellipsis}
+  .loja-linha .meta-loja{color:var(--suave);font-size:13px;margin-top:2px}
+  .loja-linha .saldo-loja{text-align:right;flex:none}
+  .loja-linha .saldo-loja b{font-size:16px;font-variant-numeric:tabular-nums}
+  .loja-linha .saldo-loja small{display:block;color:var(--suave);font-size:11.5px;font-weight:700}
+  .selo{display:inline-block;padding:3px 9px;border-radius:999px;font-size:11px;
+    font-weight:850;letter-spacing:.04em;text-transform:uppercase;vertical-align:2px}
+  .selo.ativa{background:var(--rota);color:#fff}
+  .selo.vinculado{background:var(--rota-claro);color:var(--rota-escuro)}
+  .selo.desligado{background:var(--papel);color:var(--suave);border:1px solid var(--linha)}
+  .selo.convite{background:var(--sinal);color:#2b1d00}
+  .selo.pendencia{background:var(--alerta);color:#fff}
+  @media (prefers-color-scheme:dark){.selo.vinculado{color:#7fd8bb}}
+  .codigo-config{background:var(--tinta);color:#eef6f2;border-radius:var(--raio);
+    padding:20px;text-align:center;margin:12px 0}
+  .codigo-config .codigo-grande{font-size:30px;font-weight:900;letter-spacing:.14em;
+    color:var(--sinal);font-variant-numeric:tabular-nums;margin:6px 0}
+  .codigo-config small{color:#9db8ad}
+  /* navegação inferior do motoboy (polegar, luva, pressa) */
+  @media (max-width:760px){
+    nav.abas{position:fixed;left:0;right:0;bottom:0;z-index:40;margin:0;
+      background:var(--cartao);border-top:1.5px solid var(--linha);
+      padding:8px 10px calc(8px + env(safe-area-inset-bottom,0px));gap:6px}
+    nav.abas button{flex-direction:column;gap:2px;padding:9px 4px;font-size:12.5px;
+      border:0;background:transparent;border-radius:14px;min-height:58px;position:relative}
+    nav.abas button.ativa{background:var(--tinta);color:#eef6f2}
+    nav.abas .badge{position:absolute;top:4px;right:calc(50% - 24px)}
+    main{padding-bottom:calc(96px + env(safe-area-inset-bottom,0px))}
+    #chatFab{bottom:calc(92px + env(safe-area-inset-bottom,0px))}
+    #chatPainel{bottom:calc(162px + env(safe-area-inset-bottom,0px))}
+    #toast{bottom:calc(96px + env(safe-area-inset-bottom,0px))}
+  }
 </style>
 </head>
 <body>
@@ -740,8 +829,7 @@ async function verDadosSensiveis(id, nome){
     const i = d.identificacao;
     alert('Identificação de ' + i.nome + '\nCPF: ' + i.cpf +
       '\nNascimento: ' + i.dataNascimento + '\nTelefone: ' + i.telefone +
-      '\nPlaca: ' + i.placa + '\nCNH: ' + (i.cnh?.numero || '') + ' (' +
-      (i.cnh?.categoria || '') + ', validade ' + (i.cnh?.validade || '') + ')' +
+      '\nPlaca: ' + i.placa +
       '\nEndereço: ' + [i.endereco?.logradouro, i.endereco?.numero,
         i.endereco?.complemento, i.endereco?.bairro, i.endereco?.cidade,
         i.endereco?.uf, i.endereco?.cep].filter(Boolean).join(', '));
@@ -779,7 +867,7 @@ async function alternarContaMotoboy(id, reativar){
   }catch(e){ toast(e.message,true); }
 }
 async function anonimizarMotoboy(id, nome){
-  if(!confirm('Anonimizar ' + nome + '? Nome, CPF, telefone, endereço e CNH são apagados para sempre. Lançamentos ficam sem identificação. Não dá para desfazer.')) return;
+  if(!confirm('Anonimizar ' + nome + '? Nome, CPF, telefone e endereço são apagados para sempre. Lançamentos ficam sem identificação. Não dá para desfazer.')) return;
   const senha = prompt('Confirme sua senha da plataforma:');
   if(senha===null) return;
   try{

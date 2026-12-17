@@ -1051,13 +1051,22 @@ ok(!mainTs.includes("barraPapel") && !mainTs.includes("reiniciarDemo"),
     ok(html.includes('id="trocaSenhaObrigatoria"') && html.includes("confirmarTrocaSenha")
        && html.includes("trocarSenhaObrigatoria") && html.includes("/api/minha-senha"),
        rotulo + " motoboy: troca obrigatória no primeiro login presente");
-    ok(html.includes('id="cadCpf"') && html.includes('id="cadCnhNumero"')
+    ok(html.includes('id="cadCpf"') && !html.includes('id="cadCnhNumero"')
+       && !html.includes("CNH")
        && html.includes('id="cadAceite"') && html.includes("/api/motoboy/cadastro")
        && html.includes("código identificador"),
-       rotulo + " motoboy: cadastro completo com identificação e aceite");
-    ok(html.includes("Minhas lojas") && html.includes("Lojas onde trabalhei")
-       && html.includes("Trabalhar nesta loja") && html.includes("/api/motoboy/loja-ativa"),
-       rotulo + " motoboy: minhas lojas, trabalhadas e troca de loja");
+       rotulo + " motoboy: cadastro sem CNH, só CPF, com aceite");
+    ok(html.indexOf('id="cadCep"') < html.indexOf('id="cadLogradouro"')
+       && html.includes("viacep.com.br") && html.includes("buscarCep")
+       && html.includes("preenchimento manual") || html.includes("manualmente"),
+       rotulo + " motoboy: CEP primeiro com preenchimento automático e fallback");
+    ok(html.includes("Lojas") && html.includes("detalheLoja")
+       && html.includes("Trabalhar nesta loja") && html.includes("/api/motoboy/loja-ativa")
+       && html.includes("Nada some com o desligamento"),
+       rotulo + " motoboy: lista de lojas com detalhe e extrato pós-desligamento");
+    ok(html.includes('id="codigoConfig"') && !html.includes('id="codigoCard"')
+       && html.includes("Configurações"),
+       rotulo + " motoboy: código identificador só em Configurações");
   }
 }
 
@@ -1073,6 +1082,10 @@ for (const [rotulo, caminho] of [
   ok(html.includes('id="btnAtualizarPedidos"') && html.includes("Atualizar pedidos")
      && html.includes("/api/ifood/atualizar-pedidos"),
      rotulo + ": botão Atualizar pedidos presente");
+  ok(html.includes("Extrato geral de entregas") && html.includes("consultarExtratoGeral")
+     && html.includes("/api/loja/extrato-geral?") && html.includes("emitirExtratoPdf")
+     && html.includes("/api/loja/extrato-geral.pdf?"),
+     rotulo + ": extrato geral consultável na tela com botão de PDF");
   ok(html.includes("Remover da fila (pedido preso)") && html.includes("encerrarPedidoPreso")
      && html.includes("/encerrar-preso"),
      rotulo + ": saída manual de emergência para pedido preso presente");
