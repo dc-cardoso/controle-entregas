@@ -17,7 +17,7 @@ import {
   cifrar, cpfValido, decifrar, gerarCodigoMotoboy, hashSensivel, hashToken,
   novoTokenSessao,
 } from "./seguranca.js";
-import { hashSenhaAsync } from "./seguranca.js";
+import { hashSenhaAsync, verificarSenhaAsync } from "./seguranca.js";
 
 // Tabela inicial de uma loja nova (ajustável com a loja fechada).
 export function tabelaPadrao(criadaEm = agora()): Banco["tabelas"][number] {
@@ -2757,22 +2757,54 @@ export async function buscarAdminPlataformaPorLogin(
   return a ? { id: a.id, nome: a.nome, login: a.login, senhaHash: a.senha_hash } : null;
 }
 
+// Valor colado no painel do Render costuma vir com espaços/quebras nas
+// pontas ou aspas envolventes ("senha" / 'senha') — sem normalizar, o
+// hash gravado é de outra senha e o login nunca entra (v1.18). Só as
+// pontas são mexidas: o miolo da senha fica intacto.
+export function normalizarValorAmbiente(valor: string): string {
+  let v = valor.trim();
+  if (v.length >= 2 && (v[0] === '"' || v[0] === "'") && v[v.length - 1] === v[0]) {
+    v = v.slice(1, -1).trim();
+  }
+  return v;
+}
+
+// PLATAFORMA_ADMIN_REDEFINIR aceita 1/true/sim (maiúsculas e espaços
+// nas pontas não importam).
+export function redefinicaoSolicitada(env: NodeJS.ProcessEnv): boolean {
+  const v = (env.PLATAFORMA_ADMIN_REDEFINIR ?? "").trim().toLowerCase();
+  return v === "1" || v === "true" || v === "sim";
+}
+
 // Bootstrap do superadmin pelas variáveis de ambiente (Render). Regras:
 //  - sem as variáveis: nada é criado e /plataforma fica indisponível;
 //  - com as variáveis e nenhum admin com esse login: cria (só hash no banco);
 //  - admin já existe: NÃO sobrescreve a senha (troca feita no painel vale);
 //    recuperação só com PLATAFORMA_ADMIN_REDEFINIR=1 (remover depois do uso).
+//    Se a senha da variável difere da gravada, avisa no log da subida
+//    (sem registrar a senha) — trocar a variável sozinha não muda nada,
+//    e era isso que travava o acesso sem explicação (v1.18).
 export async function garantirAdminPlataforma(
   pool: PoolMinimo,
   env: NodeJS.ProcessEnv = process.env,
 ): Promise<"criado" | "existente" | "redefinido" | "sem-variaveis"> {
-  const login = (env.PLATAFORMA_ADMIN_USUARIO ?? "").trim().toLowerCase();
-  const senha = env.PLATAFORMA_ADMIN_SENHA ?? "";
+  const login = normalizarValorAmbiente(env.PLATAFORMA_ADMIN_USUARIO ?? "").toLowerCase();
+  const senha = normalizarValorAmbiente(env.PLATAFORMA_ADMIN_SENHA ?? "");
   if (!login || !senha) return "sem-variaveis";
   const nome = (env.PLATAFORMA_ADMIN_NOME ?? "Administrador da plataforma").trim().slice(0, 120);
   const existente = await buscarAdminPlataformaPorLogin(pool, login);
   if (existente) {
-    if (env.PLATAFORMA_ADMIN_REDEFINIR !== "1") return "existente";
+    if (!redefinicaoSolicitada(env)) {
+      if (!(await verificarSenhaAsync(senha, existente.senhaHash))) {
+        console.warn(
+          "AVISO: a senha de PLATAFORMA_ADMIN_SENHA difere da senha gravada do " +
+            "administrador da plataforma — trocar a variável sozinha NÃO troca a senha. " +
+            "Para redefinir: defina PLATAFORMA_ADMIN_REDEFINIR=1 no Render e reinicie o " +
+            "serviço; depois de entrar, remova PLATAFORMA_ADMIN_REDEFINIR e reinicie de novo.",
+        );
+      }
+      return "existente";
+    }
     const senhaHash = await hashSenhaAsync(senha);
     await emTransacao(pool, async (tx) => {
       await tx.query("UPDATE plataforma_admins SET senha_hash = $2, nome = $3 WHERE id = $1", [

@@ -1300,6 +1300,57 @@ for (const [rotulo, caminho] of [
   ok(htmlPainel.includes("Content-Disposition") && htmlPainel.includes("nomeArquivo")
      && htmlPainel.includes("toast(e.message,true)"),
      "painel: PDF usa filename do Content-Disposition e erro em toast de erro");
+  // v1.18: PDF/JSON no APK salvam em Downloads pela ponte nativa
+  // (blob + a[download] é ignorado pelo WebView); web mantém download.
+  ok(htmlPainel.includes("async function baixarArquivo")
+     && htmlPainel.includes("window.RotaCertaNativo")
+     && htmlPainel.includes("await baixarArquivo(blob, nome)")
+     && htmlPainel.includes("PDF do extrato salvo em ")
+     && htmlMoto.includes("async function baixarArquivo")
+     && htmlMoto.includes("baixarArquivo(blob, 'rotacerta-meus-dados.json')")
+     && htmlPainel.includes("baixarArquivo(blob, 'rotacerta-dados-da-loja.json')"),
+     "v1.18: baixarArquivo comum (PDF + JSON) usa RotaCertaNativo quando presente");
+  {
+    const dom = new JSDOM(htmlPainel, {
+      url: "http://localhost/painel.html", runScripts: "dangerously", pretendToBeVisual: true,
+      beforeParse(window) {
+        window.scrollTo = () => {};
+        window.fetch = async () => ({ ok: false, status: 401,
+          headers: { get: () => null }, json: async () => ({ erro: "sem sessão" }) });
+      },
+    });
+    const w = dom.window;
+    const chamadasNativas = [];
+    w.RotaCertaNativo = {
+      salvarArquivo: async (nome, base64, mime) => {
+        chamadasNativas.push(["salvar", nome, base64, mime]);
+        return { salvo: true, destino: "Downloads", nome };
+      },
+      compartilhar: async (nome, base64, mime) => {
+        chamadasNativas.push(["compartilhar", nome, mime]);
+        return { compartilhado: true };
+      },
+    };
+    w.confirm = () => true; // aceita compartilhar
+    const salvo = await w.eval(
+      "baixarArquivo(new Blob(['%PDF-fake'], {type:'application/pdf'}), 'extrato-geral.pdf')");
+    ok(salvo.destino === "Downloads"
+       && chamadasNativas[0][0] === "salvar"
+       && chamadasNativas[0][1] === "extrato-geral.pdf"
+       && chamadasNativas[0][2] === Buffer.from("%PDF-fake").toString("base64")
+       && chamadasNativas[0][3] === "application/pdf"
+       && chamadasNativas[1][0] === "compartilhar",
+       "v1.18 funcional: baixarArquivo salva base64 em Downloads e compartilha");
+    // Falha nativa vira erro claro (não toast de sucesso mentiroso).
+    w.RotaCertaNativo.salvarArquivo = async () => { throw new Error("sem espaço"); };
+    let erro = "";
+    try {
+      await w.eval("baixarArquivo(new Blob(['x'], {type:'application/pdf'}), 'e.pdf')");
+    } catch (e) { erro = e.message; }
+    ok(erro.includes("Não consegui salvar o arquivo no celular") && erro.includes("sem espaço"),
+       "v1.18 funcional: falha ao salvar vira erro claro");
+    w.close();
+  }
   // Login cruzado, chat, tema manual, notificações, endpoints novos
   ok(htmlPainel.includes("Este login é de motoboy") && htmlPainel.includes("aplicativo do motoboy"),
      "painel: motoboy logando no painel é orientado ao app do motoboy");

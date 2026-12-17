@@ -170,4 +170,5 @@ export const confirmarEntregaDaLoja = async (
   lojaId: string,
   orderId: string,
   codigoCliente: string,
-) => confirmarEntregaIfood(orderId, codigoCliente, await tokenParaLoja(pool, lojaId));
+  opcoes: { viaLogistica?: boolean } = {},
+) => confirmarEntregaIfood(orderId, codigoCliente, await tokenParaLoja(pool, lojaId), opcoes);

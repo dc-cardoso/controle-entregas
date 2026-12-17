@@ -194,9 +194,12 @@ entrando pelo painel delas (`/painel`); você não usa o login de loja nenhuma.
    preservados. **Reativar** restaura tudo.
 5. Trocar a sua senha: **Minha senha** no topo do painel da plataforma
    (derruba suas outras sessões). O ambiente **não** sobrescreve a senha
-   depois de criada. Se esquecer: no Render, ajuste `PLATAFORMA_ADMIN_SENHA`
-   e adicione `PLATAFORMA_ADMIN_REDEFINIR=1`, salve, entre com a nova e
-   **remova** a variável de redefinição em seguida.
+   depois de criada — trocar a variável sozinha não muda a senha de
+   entrada (o log da subida avisa se ela diferir da gravada). Se
+   esquecer: no Render, ajuste `PLATAFORMA_ADMIN_SENHA` (sem aspas nem
+   espaços nas pontas) e adicione `PLATAFORMA_ADMIN_REDEFINIR=1`,
+   salve, entre com a nova e **remova** a variável de redefinição em
+   seguida. Passo a passo completo: `docs/plataforma-admin.md`.
 
 ### 6. Sandbox do iFood
 

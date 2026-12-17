@@ -466,9 +466,9 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
         // testa o banco, para diagnóstico manual.
         if (url.searchParams.get("detalhe") === "1") {
           await pool.query("SELECT 1");
-          return responder(res, 200, { ok: true, versao: "1.17", banco: true, ifoodLigado: ifoodLigado(), em: agora() });
+          return responder(res, 200, { ok: true, versao: "1.18", banco: true, ifoodLigado: ifoodLigado(), em: agora() });
         }
-        return responder(res, 200, { ok: true, versao: "1.17", ifoodLigado: ifoodLigado(), em: agora() });
+        return responder(res, 200, { ok: true, versao: "1.18", ifoodLigado: ifoodLigado(), em: agora() });
       }
 
       // ---- webhook iFood (assinatura HMAC; sem segredo = desligado) ----
@@ -648,7 +648,7 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
       if (metodo === "POST" && caminho === "/api/login") {
         if (!limiteLogin.permitir(ip)) return responder(res, 429, { erro: "Muitas tentativas de login" });
         const corpo = await lerCorpo(req);
-        const login = textoValido(corpo.login, "login", { max: 160 }).toLowerCase();
+        const login = textoValido(corpo.login, "login", { max: 160 }).trim().toLowerCase();
         const senha = typeof corpo.senha === "string" ? corpo.senha : "";
         // Consultas independentes em paralelo (banco remoto: cada ida é um
         // RTT) e scrypt assíncrono (não trava as outras requisições).
@@ -778,7 +778,7 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
       if (metodo === "POST" && caminho === "/api/plataforma/login") {
         if (!limiteLogin.permitir(ip)) return responder(res, 429, { erro: "Muitas tentativas de login" });
         const corpo = await lerCorpo(req);
-        const login = textoValido(corpo.login, "login", { max: 160 }).toLowerCase();
+        const login = textoValido(corpo.login, "login", { max: 160 }).trim().toLowerCase();
         const senha = typeof corpo.senha === "string" ? corpo.senha : "";
         const chaveFalha = `plataforma:${login}`;
         const [bloqueado, admin] = await Promise.all([
@@ -1973,7 +1973,7 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
           });
         }
         const perfil = "administrador" as const;
-        const login = textoValido(corpo.login, "login", { max: 160 }).toLowerCase();
+        const login = textoValido(corpo.login, "login", { max: 160 }).trim().toLowerCase();
         const [jaUsuario, jaAdminPlat] = await Promise.all([
           db.buscarUsuarioPorLogin(pool, login),
           db.buscarAdminPlataformaPorLogin(pool, login),
@@ -2727,6 +2727,14 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
                 codigoEsperado: p.codigoClienteEsperado,
                 chegou: Boolean(p.logistica?.chegouEm),
                 chegadaAvisada: Boolean(p.logistica?.etapas?.arrivedAtDestination),
+                // v1.18: pedido no fluxo Logistics verifica o código
+                // pelo endpoint Logistics (última etapa da sequência
+                // oficial); fora dele, segue pelo módulo Order.
+                viaLogistica: Boolean(
+                  p.logistica?.chegouEm ||
+                  p.logistica?.codigoSolicitadoEm ||
+                  p.logistica?.etapas?.assignDriver,
+                ),
               };
             });
             const { codigo } = preparo;
@@ -2772,7 +2780,9 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
                 ]).catch(() => {});
               }
               try {
-                await confirmarEntregaDaLoja(pool, lojaId, preparo.ifoodOrderId, codigo);
+                await confirmarEntregaDaLoja(pool, lojaId, preparo.ifoodOrderId, codigo, {
+                  viaLogistica: preparo.viaLogistica,
+                });
               } catch (e) {
                 // Pedido JÁ CONCLUÍDO no iFood (concluído no Gestor, por
                 // timeout ou outro caminho): o iFood recusa o código —

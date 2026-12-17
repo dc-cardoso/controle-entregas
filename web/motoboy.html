@@ -831,6 +831,39 @@ function toast(msg, erro){
   t.className = 'mostra' + (erro ? ' erro' : '');
   clearTimeout(toastTimer); toastTimer = setTimeout(()=>{ t.className=''; }, 4200);
 }
+// Baixar arquivo gerado (PDF/JSON) — v1.18: no APK, blob + a[download]
+// é ignorado pelo WebView (nada salvava); a ponte nativa
+// (window.RotaCertaNativo) salva de verdade em Downloads e oferece
+// compartilhar. Na web sem ponte, download normal do navegador.
+// Só resolve após salvar de verdade; falha vira erro claro na tela.
+async function baixarArquivo(blob, nome){
+  const ponte = window.RotaCertaNativo;
+  if(ponte && ponte.salvarArquivo){
+    const base64 = await new Promise((resolve, reject)=>{
+      const leitor = new FileReader();
+      leitor.onload = ()=> resolve(String(leitor.result).split(',')[1] || '');
+      leitor.onerror = ()=> reject(new Error('não consegui ler o arquivo gerado'));
+      leitor.readAsDataURL(blob);
+    });
+    const mime = blob.type || 'application/octet-stream';
+    let salvo;
+    try{ salvo = await ponte.salvarArquivo(nome, base64, mime); }
+    catch(e){ throw new Error('Não consegui salvar o arquivo no celular: ' + (e.message || e)); }
+    if(ponte.compartilhar && confirm('Arquivo salvo em ' + (salvo.destino || 'Downloads') +
+        ': ' + (salvo.nome || nome) + '\n\nCompartilhar agora?')){
+      try{ await ponte.compartilhar(salvo.nome || nome, base64, mime); }
+      catch(e){ toast('Salvo em ' + (salvo.destino || 'Downloads') +
+        ', mas não consegui abrir o compartilhamento: ' + (e.message || e), true); }
+    }
+    return salvo;
+  }
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = nome;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(()=>URL.revokeObjectURL(a.href), 4000);
+  return { destino: 'download do navegador', nome };
+}
 function aparelhoId(){
   let id = localStorage.getItem('rotacerta_aparelho_id');
   if(!id){
@@ -1668,12 +1701,8 @@ async function exportarMeusDados(){
   try{
     const d = await api('/api/motoboy/conta/exportar');
     const blob = new Blob([JSON.stringify(d, null, 2)], {type:'application/json'});
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
-    a.download = 'rotacerta-meus-dados.json';
-    document.body.appendChild(a); a.click(); a.remove();
-    setTimeout(()=>URL.revokeObjectURL(a.href), 4000);
-    toast('Seus dados foram baixados em JSON.');
+    const salvo = await baixarArquivo(blob, 'rotacerta-meus-dados.json');
+    toast('Seus dados foram exportados em JSON (' + salvo.destino + ').');
   }catch(e){ toast(e.message,true); }
 }
 async function regenerarCodigo(){

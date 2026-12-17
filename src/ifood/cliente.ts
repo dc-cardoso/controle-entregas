@@ -554,27 +554,57 @@ export const despacharIfood = (orderId: string, tokenDaLoja?: string) =>
 // concluído; código errado -> erro (400/422) e nada é concluído.
 // O localizador (phone.localizer) é só referência/0800 e NUNCA vai aqui.
 // Fontes oficiais em docs/ifood-sandbox.md ("Confirmação de entrega").
+//
+// v1.18 (17/12/2026): pedido que entrou no fluxo Logistics (v1.17:
+// assignDriver → … → arrivedAtDestination) verifica o código no
+// endpoint do módulo Logistics — é a última etapa da sequência oficial
+// de homologação (POST /logistics/v1.0/orders/{id}/verifyDeliveryCode).
+// Antes da v1.17 o verify ia só pelo módulo Order e o código de
+// sandbox era aceito; depois que o pedido passou a andar pelo
+// Logistics, o 9999 deixou de ser aceito no teste do Daniel.
+// Se o Logistics responder inelegível/estado inválido (404/409/412 —
+// NÃO código errado), cai uma vez para o endpoint Order, preservando
+// o comportamento anterior para pedido fora do fluxo Logistics.
+// Código errado (400/422) NUNCA tenta de novo no outro endpoint:
+// não conta tentativa em dobro nem mascara código incorreto.
 export async function confirmarEntregaIfood(
   orderId: string,
   codigoCliente: string,
   tokenDaLoja?: string,
+  opcoes: { viaLogistica?: boolean } = {},
 ): Promise<unknown> {
-  try {
+  const tentar = async (modulo: "logistics" | "order"): Promise<unknown> => {
+    const caminho = modulo === "logistics"
+      ? `/logistics/v1.0/orders/${encodeURIComponent(orderId)}/verifyDeliveryCode`
+      : `/order/v1.0/orders/${encodeURIComponent(orderId)}/verifyDeliveryCode`;
     const dados = await chamar(
-      `/order/v1.0/orders/${encodeURIComponent(orderId)}/verifyDeliveryCode`,
+      caminho,
       "POST", { code: codigoCliente }, tokenDaLoja, undefined, "verify_delivery_code",
     );
     // Defesa: 200 com {valid:false} também é código recusado.
     if (dados && typeof dados === "object" && (dados as { valid?: unknown }).valid === false) {
       throw new ErroIfood("api", 422, undefined, {
         operacao: "verify_delivery_code",
-        endpoint: "/order/v1.0/orders/{id}/verifyDeliveryCode",
+        endpoint: modulo === "logistics"
+          ? "/logistics/v1.0/orders/{id}/verifyDeliveryCode"
+          : "/order/v1.0/orders/{id}/verifyDeliveryCode",
         metodo: "POST",
         codigoErro: "confirmation_code_invalid",
         mensagemIfood: "Confirmation code is invalid",
       });
     }
     return dados;
+  };
+  try {
+    if (!opcoes.viaLogistica) return await tentar("order");
+    try {
+      return await tentar("logistics");
+    } catch (e) {
+      const inelegivel = e instanceof ErroIfood &&
+        [404, 409, 412].includes(e.status ?? 0);
+      if (!inelegivel) throw e;
+      return await tentar("order");
+    }
   } catch (e) {
     // O código digitado nunca pode vazar para diagnóstico/log, mesmo se
     // a API ecoar o valor na mensagem de erro.

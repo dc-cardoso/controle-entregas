@@ -119,8 +119,12 @@ faturamento ou conversas das lojas.
   `PLATAFORMA_ADMIN_SENHA` no ambiente (Render). Sem as variáveis, nenhum
   superadmin é criado e `/plataforma` fica indisponível. A senha é
   guardada só como hash scrypt; o ambiente não sobrescreve depois de
-  criada (recuperação só com `PLATAFORMA_ADMIN_REDEFINIR=1`, removido após
-  o uso, derrubando as sessões). Login com o mesmo rate limit e bloqueio
+  criada (recuperação só com `PLATAFORMA_ADMIN_REDEFINIR=1` — também
+  aceita `true`/`sim` —, removido após o uso, derrubando as sessões;
+  passo a passo em `docs/plataforma-admin.md`). Espaços/quebras e
+  aspas envolventes colados nas variáveis são limpos na subida
+  (v1.18) e, se a senha da variável diferir da gravada, o log avisa
+  sem registrar a senha. Login com o mesmo rate limit e bloqueio
   por falhas das lojas; mesma política de sessão longa (30 dias de
   inatividade, rotação diária, detecção de reuso, revogação imediata).
 - **Loja desativada**: ninguém da loja loga (resposta clara só após a

@@ -297,6 +297,16 @@ informa na entrega e o servidor envia **exatamente esse código**:
 `POST /order/v1.0/orders/{id}/verifyDeliveryCode` com `{ "code": "..." }`
 e o token da loja (distribuído) ou do aplicativo (centralizado).
 
+**v1.18 (17/12/2026):** pedido que entrou no fluxo Logistics (v1.17)
+verifica em `POST /logistics/v1.0/orders/{id}/verifyDeliveryCode` — é a
+última etapa da sequência oficial de homologação. Motivo: no teste do
+Daniel, o código de sandbox aceito antes pelo módulo Order deixou de
+ser aceito depois que o pedido passou a andar pelo Logistics. Se o
+Logistics responder inelegível (404/409/412, não código errado), cai
+uma vez para o endpoint Order; código errado (400/422) não tenta de
+novo no outro endpoint. Só o sandbox confirma qual código o Logistics
+espera (o fixo de teste ou o código real da tela do cliente).
+
 - Código certo: `200 { "valid": true }`, o iFood conclui o pedido e só
   então marcamos entregue e lançamos a taxa da rota (uma vez).
 - Código errado: erro do iFood (400/422 — confirmado em teste real no
