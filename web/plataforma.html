@@ -331,6 +331,73 @@ document.documentElement.dataset.tema=__t;}catch(e){}</script>
   table.tabela{border-collapse:collapse;width:100%;font-size:14px}
   table.tabela th,table.tabela td{border-bottom:1px solid var(--linha);padding:8px 10px;text-align:left;color:var(--texto)}
   table.tabela th{color:var(--suave);font-size:12.5px;text-transform:uppercase;letter-spacing:.04em}
+
+  /* ===== v1.21 · refinamento visual (referências: kits/componentes/motion) =====
+     Padrões adaptados, sem assets/código de terceiros: hierarquia por
+     espaçamento, alvos de toque ≥44px, estados claros, microinteração leve. */
+  :root{--raio:18px;--raio-p:12px;--toque:44px;
+    --sombra:0 1px 2px rgba(14,27,24,.05),0 12px 32px -16px rgba(14,27,24,.22);
+    --anel:0 0 0 3px var(--rota-claro)}
+  ::selection{background:var(--sinal);color:#2b1d00}
+  body{font-size:15.5px;line-height:1.5;-webkit-tap-highlight-color:transparent}
+  h1,h2,h3{letter-spacing:-.022em;text-wrap:balance}
+  .num,.codigo,.kpi .num,td,th{font-variant-numeric:tabular-nums}
+  /* cartões e blocos: borda mais suave, respiro consistente */
+  section.bloco{border-radius:22px;padding:22px}
+  .kpi{border-radius:18px;padding:16px;position:relative;overflow:hidden}
+  .kpi::before{content:"";position:absolute;inset:0 auto 0 0;width:4px;background:var(--rota)}
+  .kpi.destaque::before{background:var(--sinal)}
+  .pedido,.cartao,article{border-radius:18px}
+  @media(hover:hover){.pedido{transition:border-color .15s,box-shadow .2s,transform .2s}
+    .pedido:hover{box-shadow:var(--sombra)}}
+  /* botões: alvo de toque, hierarquia primária clara, estado desabilitado */
+  button.btn,button.primario,button.sec,button.perigo,.btn-topo{min-height:var(--toque)}
+  button.btn,button.primario{border-radius:13px;padding:11px 20px;
+    box-shadow:0 8px 20px -10px rgba(11,122,92,.75)}
+  button.btn:disabled,button.primario:disabled,button.sec:disabled{
+    opacity:.55;cursor:not-allowed;box-shadow:none;transform:none}
+  button.mini{min-height:38px}
+  /* campos: toque confortável e foco visível nos dois temas */
+  input,select,textarea{min-height:var(--toque);border-radius:12px}
+  input:focus,select:focus,textarea:focus{box-shadow:var(--anel)}
+  input[type=checkbox],input[type=radio]{min-height:0}
+  /* abas: controle segmentado, ativa inequívoca */
+  nav.abas button{min-height:48px;border-radius:999px;transition:background .15s,color .15s,border-color .15s}
+  nav.abas button:active{transform:scale(.98)}
+  /* tabelas de relatório/extrato: cabeçalho fixo, leitura em linhas */
+  table{border-collapse:separate;border-spacing:0;width:100%}
+  thead th{position:sticky;top:0;background:var(--cartao);z-index:2;
+    text-align:left;font-size:12.5px;color:var(--suave);padding:10px 12px;
+    border-bottom:1.5px solid var(--linha)}
+  tbody td{padding:10px 12px;border-bottom:1px solid var(--linha);vertical-align:top}
+  tbody tr:last-child td{border-bottom:0}
+  @media(hover:hover){tbody tr:hover td{background:var(--papel)}}
+  /* estado vazio: convite à ação, não beco sem saída */
+  .vazio{border:1.5px dashed var(--linha);border-radius:18px;padding:34px 20px;background:var(--papel)}
+  .vazio b{font-size:16.5px}
+  /* carregando: esqueleto discreto reutilizável + spinner existente */
+  .esqueleto{border-radius:12px;min-height:18px;
+    background:linear-gradient(90deg,var(--linha) 25%,var(--papel) 50%,var(--linha) 75%);
+    background-size:200% 100%;animation:esqueleto 1.4s ease-in-out infinite}
+  @keyframes esqueleto{from{background-position:200% 0}to{background-position:-200% 0}}
+  /* status com ponto: leitura rápida sem depender só da cor do fundo */
+  .status{display:inline-flex;align-items:center;gap:6px}
+  .status::before{content:"";width:7px;height:7px;border-radius:50%;background:currentColor;flex:none}
+  /* login: cartão com assinatura da marca no topo */
+  #login{border-radius:24px;padding:32px 28px;position:relative;overflow:hidden}
+  #login::before{content:"";position:absolute;inset:0 0 auto 0;height:5px;
+    background:linear-gradient(90deg,var(--rota) 0 72%,var(--sinal) 72% 100%)}
+  /* toast e diálogos: elevação consistente */
+  #toast{border-radius:14px;box-shadow:0 16px 40px -12px rgba(14,27,24,.5);max-width:min(92vw,480px)}
+  dialog{border:1px solid var(--linha);border-radius:20px;background:var(--cartao);color:var(--texto);
+    box-shadow:0 24px 64px -16px rgba(14,27,24,.45);padding:22px;max-width:min(94vw,560px)}
+  dialog::backdrop{background:rgba(14,27,24,.55);backdrop-filter:blur(3px)}
+  /* entrada suave do conteúdo (uma vez, leve; reduced-motion já desliga) */
+  main{animation:entrar .28s ease-out}
+  @keyframes entrar{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+  /* celular: respiro e títulos sem apertar */
+  @media(max-width:640px){body{font-size:15px}main{padding-left:14px;padding-right:14px}
+    section.bloco{padding:18px 16px;border-radius:20px}.kpi .num{font-size:27px}}
 </style>
 </head>
 <body>

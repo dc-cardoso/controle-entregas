@@ -545,12 +545,35 @@ export function codigoEntregaValido(codigoCliente: string): string {
 // (registro local; a chamada arrivedAtDestination é da camada iFood e
 // só acontece em pedido iFood). Cancelado/devolução tem fluxo próprio:
 // pedidoEmRota recusa qualquer status que não seja "despachado".
-export function registrarChegada(b: Banco, pedidoId: string, motoboyId: string): Pedido {
+export function registrarChegada(
+  b: Banco, pedidoId: string, motoboyId: string,
+  gps?: { lat: number; lng: number },
+): Pedido {
   const p = pedidoEmRota(b, pedidoId, motoboyId);
   if (!p.logistica?.chegouEm) {
     p.logistica = { ...p.logistica, chegouEm: agora() };
+    // v1.21 anti-burla (só sinal): distância do GPS até o cliente no
+    // CHEGUEI. Não bloqueia — prédio/condomínio tem erro de GPS.
+    if (gps) p.distanciaChegadaM = Math.round(distanciaKm(gps.lat, gps.lng, p.lat, p.lng) * 1000);
   }
   return p;
+}
+
+// v1.21 anti-burla (só sinal, nunca bloqueio): ponto de localização
+// implausível — velocidade acima de ~120 km/h com deslocamento real
+// (>300 m, p/ ignorar tremida de GPS parado) ou salto >5 km em <60 s.
+export function avaliarPlausibilidadeLocalizacao(
+  anterior: { lat: number; lng: number; em: string } | undefined,
+  novo: { lat: number; lng: number },
+  agoraMs = Date.now(),
+): { suspeito: boolean; velocidadeKmh?: number; distanciaM?: number } {
+  if (!anterior) return { suspeito: false };
+  const dtS = (agoraMs - Date.parse(anterior.em)) / 1000;
+  const distanciaM = Math.round(distanciaKm(anterior.lat, anterior.lng, novo.lat, novo.lng) * 1000);
+  if (!Number.isFinite(dtS) || dtS <= 0) return { suspeito: distanciaM > 5000, distanciaM };
+  const velocidadeKmh = Math.round((distanciaM / 1000) / (dtS / 3600));
+  const suspeito = (velocidadeKmh > 120 && distanciaM > 300) || (distanciaM > 5000 && dtS < 60);
+  return { suspeito, velocidadeKmh, distanciaM };
 }
 
 function pedidoEmRota(b: Banco, pedidoId: string, motoboyId: string): Pedido {

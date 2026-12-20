@@ -627,6 +627,13 @@ CREATE INDEX IF NOT EXISTS idx_pagamentos_registrado_em
   ON pagamentos_assinatura(registrado_em);
 `,
   },
+  {
+    // v1.21 anti-burla (só sinal): distância do GPS no CHEGUEI.
+    versao: 20,
+    sql: `
+ALTER TABLE pedidos ADD COLUMN IF NOT EXISTS distancia_chegada_m INTEGER;
+`,
+  },
 ];
 
 // Constraint de dono único da sessão, idempotente: só adiciona se ainda
@@ -1057,6 +1064,7 @@ export async function carregarLoja(
         ? decifrar(p.codigo_cliente_cifrado)
         : undefined,
       distanciaConfirmacaoM: p.distancia_confirmacao_m ?? undefined,
+      distanciaChegadaM: p.distancia_chegada_m ?? undefined,
       codigoClienteEsperado: p.codigo_cliente_esperado_cifrado
         ? decifrar(p.codigo_cliente_esperado_cifrado)
         : undefined,
@@ -1449,7 +1457,7 @@ export async function salvarLoja(
      "observacao_loja", "observacao_loja_autor", "observacao_loja_em", "status",
      "motoboy_id", "ordem_entrega", "valor_rota", "tabela_versao", "criado_em",
      "despachado_em", "entregue_em", "codigo_cliente_cifrado",
-     "distancia_confirmacao_m", "tentativas_codigo", "valor_recebido",
+     "distancia_confirmacao_m", "distancia_chegada_m", "tentativas_codigo", "valor_recebido",
      "codigo_devolucao_cifrado", "pagamento_rota_cancelada", "localizacao_errada",
      "cancelamento_ifood", "itens_ifood", "conclusao_ifood", "ultimo_evento_ifood",
      "codigo_cliente_esperado_cifrado", "codigo_bloqueado_ate", "encerramento_manual", "retornos_despacho", "valor_a_cobrar", "nao_devolucao", "logistica"],
@@ -1461,7 +1469,7 @@ export async function salvarLoja(
       p.ordemEntrega ?? null, p.valorRota ?? null, p.tabelaVersao ?? null, p.criadoEm,
       p.despachadoEm ?? null, p.entregueEm ?? null,
       p.codigoClienteDigitado ? cifrar(p.codigoClienteDigitado) : null,
-      p.distanciaConfirmacaoM ?? null, p.tentativasCodigo, p.valorRecebido ?? null,
+      p.distanciaConfirmacaoM ?? null, p.distanciaChegadaM ?? null, p.tentativasCodigo, p.valorRecebido ?? null,
       p.codigoDevolucao ? cifrar(p.codigoDevolucao) : null,
       p.pagamentoRotaCancelada ? JSON.stringify(p.pagamentoRotaCancelada) : null,
       p.localizacaoErrada ? JSON.stringify(p.localizacaoErrada) : null,
@@ -1483,7 +1491,7 @@ export async function salvarLoja(
      "tem_bebida", "bebida_sugerida", "observacao_cliente", "observacao_loja",
      "observacao_loja_autor", "observacao_loja_em", "status", "motoboy_id",
      "ordem_entrega", "valor_rota", "tabela_versao", "criado_em", "despachado_em",
-     "entregue_em", "codigo_cliente_cifrado", "distancia_confirmacao_m",
+     "entregue_em", "codigo_cliente_cifrado", "distancia_confirmacao_m", "distancia_chegada_m",
      "tentativas_codigo", "valor_recebido", "codigo_devolucao_cifrado",
      "pagamento_rota_cancelada", "localizacao_errada", "cancelamento_ifood",
      "itens_ifood", "conclusao_ifood", "ultimo_evento_ifood",
@@ -2639,6 +2647,29 @@ export const limparFalhasLogin = (pool: Consultavel, login: string, ip: string) 
 // ------------------------------------------------------------- auditoria
 // Trilha de ações sensíveis, SEM dados sensíveis no detalhe (nada de senha,
 // token, CPF, localizador ou código do cliente).
+// v1.21 anti-burla (só sinal): mesma conta ativa em 2+ aparelhos ou
+// mesmo aparelho com 2+ contas de motoboy (sessões vivas, uso em 7 dias).
+export async function sinalAparelhosConta(
+  pool: Consultavel, contaMotoboyId: string,
+): Promise<{ aparelhos: number; contasNoAparelho: number }> {
+  const desde = new Date(Date.now() - 7 * 24 * 3600_000).toISOString();
+  const { rows } = await pool.query(
+    `SELECT COUNT(DISTINCT aparelho_id_hash) AS aparelhos FROM sessoes
+      WHERE conta_motoboy_id = $1 AND aparelho_id_hash IS NOT NULL
+        AND ultimo_uso_em >= $2 AND expira_em > $3`,
+    [contaMotoboyId, desde, agora()],
+  );
+  const { rows: rows2 } = await pool.query(
+    `SELECT COUNT(DISTINCT s2.conta_motoboy_id) AS contas FROM sessoes s1
+       JOIN sessoes s2 ON s2.aparelho_id_hash = s1.aparelho_id_hash
+      WHERE s1.conta_motoboy_id = $1 AND s1.aparelho_id_hash IS NOT NULL
+        AND s2.conta_motoboy_id IS NOT NULL AND s2.ultimo_uso_em >= $2
+        AND s2.expira_em > $3`,
+    [contaMotoboyId, desde, agora()],
+  );
+  return { aparelhos: Number(rows[0]?.aparelhos ?? 0), contasNoAparelho: Number(rows2[0]?.contas ?? 0) };
+}
+
 export async function auditar(
   tx: Consultavel,
   lojaId: string | null,

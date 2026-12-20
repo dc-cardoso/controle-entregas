@@ -70,7 +70,7 @@ export interface Motoboy {
   desativado?: boolean; // desligado da loja (diferente de "não ativo hoje")
   desativadoEm?: string;
   desativadoPor?: string;
-  localizacao?: { lat: number; lng: number; em: string };
+  localizacao?: { lat: number; lng: number; em: string; suspeito?: boolean; velocidadeKmh?: number }; // v1.21 sinal anti-burla
   // ---- vínculo com a conta global (motoboy separado da loja) ----
   // A linha em `motoboys` é o VÍNCULO conta↔loja; nome/telefone/placa/CPF
   // vêm da conta (fonte única) via JOIN ao carregar o estado da loja.
@@ -220,6 +220,7 @@ export interface Pedido {
   // com o código digitado pelo motoboy).
   codigoClienteEsperado?: string;
   distanciaConfirmacaoM?: number; // proximidade GPS ao ponto do cliente
+  distanciaChegadaM?: number; // v1.21: GPS no CHEGUEI (sinal, não bloqueio)
   tentativasCodigo: number; // códigos recusados (iFood ou conferência local)
   codigoBloqueadoAte?: string; // bloqueio temporário após muitas tentativas
   valorRecebido?: number; // dinheiro/cartão recebido na entrega (caixa da rota)

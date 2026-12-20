@@ -504,9 +504,9 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
         // testa o banco, para diagnóstico manual.
         if (url.searchParams.get("detalhe") === "1") {
           await pool.query("SELECT 1");
-          return responder(res, 200, { ok: true, versao: "1.20", banco: true, ifoodLigado: ifoodLigado(), em: agora() });
+          return responder(res, 200, { ok: true, versao: "1.21", banco: true, ifoodLigado: ifoodLigado(), em: agora() });
         }
-        return responder(res, 200, { ok: true, versao: "1.20", ifoodLigado: ifoodLigado(), em: agora() });
+        return responder(res, 200, { ok: true, versao: "1.21", ifoodLigado: ifoodLigado(), em: agora() });
       }
 
       // ---- webhook iFood (assinatura HMAC; sem segredo = desligado) ----
@@ -735,6 +735,13 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
           await db.auditar(pool, contaMotoboy.loja_ativa_id, contaMotoboy.id, "login.sucesso", {
             perfil: "motoboy", manterConectado: manterConectadoConta,
           });
+          // v1.21 anti-burla (só sinal, não bloqueia): conta em dois
+          // aparelhos / aparelho com várias contas vira auditoria.
+          const sinalAp = await db.sinalAparelhosConta(pool, contaMotoboy.id).catch(() => null);
+          if (sinalAp && (sinalAp.aparelhos >= 2 || sinalAp.contasNoAparelho >= 2)) {
+            await db.auditar(pool, contaMotoboy.loja_ativa_id, contaMotoboy.id,
+              "antiburla.conta_dois_aparelhos", { ...sinalAp, sinal: true });
+          }
           definirCookieSessao(req, res, tokenConta, manterConectadoConta);
           return responder(res, 200, {
             token: tokenConta,
@@ -2924,10 +2931,20 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
             // antes). Falha do iFood não bloqueia o campo do código.
             // Pedido manual: só registro local. Cancelado/devolução:
             // registrarChegada recusa (fluxo próprio, sem CHEGUEI).
+            const gpsChegada =
+              corpo.gps && typeof corpo.gps === "object"
+                ? {
+                    lat: numeroValido((corpo.gps as Record<string, unknown>).lat, "latitude", { min: -90, max: 90 }),
+                    lng: numeroValido((corpo.gps as Record<string, unknown>).lng, "longitude", { min: -180, max: 180 }),
+                  }
+                : undefined;
             const { pedido, ehIfood } = await naLoja(async (b, tx) => {
-              const p = dom.registrarChegada(b, id, meuId);
+              const p = dom.registrarChegada(b, id, meuId, gpsChegada);
               await db.auditar(tx, lojaId, usuario.id, "pedido.chegou_ao_cliente", {
                 codigo: p.codigo,
+                distanciaChegadaM: p.distanciaChegadaM ?? null,
+                // v1.21 só sinal: chegou "longe" não bloqueia o código.
+                sinalDistancia: (p.distanciaChegadaM ?? 0) > 300,
               });
               return { pedido: pedidoParaMotoboy(p), ehIfood: Boolean(p.ifoodOrderId) };
             });
@@ -3134,6 +3151,7 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
               await db.auditar(tx, lojaId, usuario.id, "pedido.entregue", {
                 codigo: p.codigo,
                 distanciaM: p.distanciaConfirmacaoM ?? null,
+                sinalDistancia: (p.distanciaConfirmacaoM ?? 0) > 300,
                 validacao: preparo.ifoodOrderId ? "ifood" : "local",
               });
               return pedidoParaMotoboy(p);
@@ -3664,11 +3682,29 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
           });
         const lat = numeroValido(corpo.lat, "latitude", { min: -90, max: 90 });
         const lng = numeroValido(corpo.lng, "longitude", { min: -180, max: 180 });
-        await naLoja((b) => {
+        // v1.21 anti-burla (só sinal, nunca bloqueia): plausibilidade
+        // de velocidade/salto + frequência mínima entre pontos.
+        let suspeito = false;
+        await naLoja(async (b, tx) => {
           const m = b.motoboys.find((x) => x.id === usuario.motoboyId);
-          if (m) m.localizacao = { lat, lng, em: agora() };
+          if (!m) return;
+          const anterior = m.localizacao;
+          if (anterior && Date.now() - Date.parse(anterior.em) < 1500) return; // frequência
+          const avaliacao = dom.avaliarPlausibilidadeLocalizacao(anterior, { lat, lng });
+          suspeito = avaliacao.suspeito;
+          m.localizacao = {
+            lat, lng, em: agora(),
+            ...(suspeito ? { suspeito: true, velocidadeKmh: avaliacao.velocidadeKmh } : {}),
+          };
+          if (suspeito) {
+            await db.auditar(tx, lojaId, usuario.id, "antiburla.localizacao_suspeita", {
+              velocidadeKmh: avaliacao.velocidadeKmh ?? null,
+              distanciaM: avaliacao.distanciaM ?? null,
+              sinal: true,
+            });
+          }
         });
-        return responder(res, 200, { ok: true });
+        return responder(res, 200, { ok: true, suspeito });
       }
 
       // ---- chat ----

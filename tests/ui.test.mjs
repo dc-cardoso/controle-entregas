@@ -1443,5 +1443,13 @@ for (const [rotulo, caminho] of [
      && htmlMotoV119.includes("concluir a rota já despachada"),
      "v1.20 motoboy: aviso de loja pausada sem esconder rota em andamento/extrato");
 
+  // v1.21: refinamento visual consistente nas três superfícies
+  for (const [rotuloV121, htmlV121] of [["painel", htmlPainelV119], ["motoboy", htmlMotoV119], ["plataforma", htmlPlatV119]]) {
+    ok(htmlV121.includes("v1.21 · refinamento visual") && htmlV121.includes("--toque:44px")
+       && htmlV121.includes("min-height:var(--toque)") && htmlV121.includes(".esqueleto")
+       && htmlV121.includes("prefers-reduced-motion") && !htmlV121.includes("var(--superficie"),
+       `v1.21 ${rotuloV121}: toque ≥44px, esqueleto de carregamento, movimento reduzido respeitado`);
+  }
+
 console.log(`\nUI: ${passou} passaram, ${falhou} falharam`);
 process.exit(falhou ? 1 : 0);
