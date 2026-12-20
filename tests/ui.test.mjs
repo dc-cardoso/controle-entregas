@@ -1451,5 +1451,18 @@ for (const [rotulo, caminho] of [
        `v1.21 ${rotuloV121}: toque ≥44px, esqueleto de carregamento, movimento reduzido respeitado`);
   }
 
+  // v1.22: cartão de rota (padrões de app de entregas, sem marca de terceiros)
+  for (const [rotuloV122, htmlV122] of [["painel", htmlPainelV119], ["motoboy", htmlMotoV119], ["plataforma", htmlPlatV119]]) {
+    ok(htmlV122.includes("v1.22 · cartão de rota") && htmlV122.includes("--acao:"),
+       `v1.22 ${rotuloV122}: camada cartão de rota presente`);
+  }
+  ok(htmlMotoV119.includes('class="valor-rota"') && htmlMotoV119.includes("Valor da rota</small><b>${brl(p.valorRota)}")
+     && htmlMotoV119.includes('class="etapas"') && htmlMotoV119.includes("Código do cliente</span>")
+     && htmlMotoV119.includes(".detalhes-pedido .confirmar{position:sticky")
+     && htmlMotoV119.includes("button.cheguei{min-height:66px"),
+     "v1.22 motoboy: valor em destaque, etapas, barra de ação fixa e CHEGUEI grande");
+  ok(!/ifood/i.test(htmlMotoV119.split("v1.22 · cartão de rota")[1].split("</style>")[0]),
+     "v1.22 motoboy: nenhuma marca de terceiros na camada visual");
+
 console.log(`\nUI: ${passou} passaram, ${falhou} falharam`);
 process.exit(falhou ? 1 : 0);

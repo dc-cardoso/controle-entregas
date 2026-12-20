@@ -512,6 +512,54 @@ document.documentElement.dataset.tema=__t;}catch(e){}</script>
   /* celular: respiro e títulos sem apertar */
   @media(max-width:640px){body{font-size:15px}main{padding-left:14px;padding-right:14px}
     section.bloco{padding:18px 16px;border-radius:20px}.kpi .num{font-size:27px}}
+
+  /* ===== v1.22 · cartão de rota (padrões de app de entregas) =====
+     Referência só de padrões de UX de apps de entregador: valor em
+     destaque, hierarquia endereço>bairro, etapas, ação grande no
+     alcance do polegar, navegação inferior. Sem marca/cor/assets de
+     terceiros — identidade "asfalto e sinalização" mantida. */
+  :root{--raio:20px;--raio-p:14px;--acao:60px}
+  section.bloco{border-radius:24px}
+  .pedido{border-radius:20px;padding:18px 16px 16px 24px;box-shadow:var(--sombra)}
+  .pedido.aberto{border-width:2px}
+  .codigo{font-size:22px}
+  .valor-rota{display:flex;align-items:baseline;gap:8px;margin-top:10px}
+  .valor-rota small{font-size:12px;font-weight:800;letter-spacing:.05em;
+    text-transform:uppercase;color:var(--suave)}
+  .valor-rota b{font-size:34px;font-weight:900;letter-spacing:-.03em;line-height:1;
+    font-variant-numeric:tabular-nums;color:var(--texto)}
+  .resumo-meta{font-size:15px;margin-top:4px}
+  .mini-faixa{padding:6px 11px;font-size:12px}
+  /* etapas da entrega: despachado -> a caminho -> código */
+  .etapas{display:flex;align-items:flex-start;margin:16px 2px 4px}
+  .etapa{flex:1;text-align:center;position:relative;font-size:11.5px;
+    font-weight:750;color:var(--suave)}
+  .etapa::before{content:"";display:block;width:14px;height:14px;margin:0 auto 5px;
+    border-radius:50%;background:var(--cartao);border:3px solid var(--linha);
+    position:relative;z-index:1}
+  .etapa::after{content:"";position:absolute;top:8px;left:-50%;width:100%;
+    border-top:3px dashed var(--linha)}
+  .etapa:first-child::after{display:none}
+  .etapa.feita{color:var(--rota-escuro)}
+  .etapa.feita::before{background:var(--rota);border-color:var(--rota)}
+  .etapa.feita::after{border-color:var(--rota)}
+  .etapa.atual{color:var(--texto)}
+  .etapa.atual::before{border-color:var(--sinal);background:var(--sinal);
+    box-shadow:0 0 0 5px var(--sinal-fundo)}
+  html[data-tema="escuro"] .etapa.feita{color:#5fd3ae}
+  @media (prefers-color-scheme:dark){html[data-tema="automatico"] .etapa.feita{color:#5fd3ae}}
+  /* barra de ação: primária grande, fixa no alcance do polegar */
+  button.rota,button.primario{min-height:var(--acao);border-radius:16px;font-size:17.5px}
+  button.cheguei{min-height:66px;border-radius:16px;font-size:21px}
+  .detalhes-pedido .confirmar{position:sticky;bottom:calc(88px + env(safe-area-inset-bottom,0px));
+    z-index:5;background:var(--cartao);border:1px solid var(--linha);
+    border-radius:18px;padding:14px;box-shadow:0 16px 36px -14px rgba(14,27,24,.4)}
+  @media(min-width:761px){.detalhes-pedido .confirmar{bottom:14px}}
+  .cliente{font-size:19px}
+  .detalhes{font-size:15px;line-height:1.55}
+  .saldo-heroi{border-radius:24px;padding:22px}
+  .saldo-heroi .valor{font-size:46px}
+  nav.abas button.ativa{box-shadow:inset 0 -3px 0 var(--sinal)}
 </style>
 </head>
 <body>
@@ -1069,7 +1117,8 @@ function render(){
           <span class="codigo">#${esc(p.codigo)}</span>
           <span class="status ${cancelado?'devolucao':''}">${p.status==='devolvido'?'Cancelado — devolvido':cancelado?'Cancelado — retornar à loja':'Em rota'}</span>
         </span>
-        <span class="resumo-meta">${esc(p.bairro)} · Valor da rota <b>${brl(p.valorRota)}</b></span>
+        <span class="valor-rota"><small>Valor da rota</small><b>${brl(p.valorRota)}</b></span>
+        <span class="resumo-meta">${esc(p.bairro)}</span>
         <span class="mini-faixas">${miniPagamento(p)}${p.temBebida?`<span class="mini-faixa bebida">${ICO.bebida} TEM BEBIDA</span>`:''}${p.status==='devolucao_pendente'?`<span class="mini-faixa cancelado">${ICO.alerta} DEVOLVER NA LOJA</span>`:''}${aguardando?`<span class="mini-faixa aguardando">${ICO.alerta} PAGAMENTO AGUARDANDO A LOJA</span>`:''}</span>
         <span class="abrir-indicador">${aberto?'Fechar detalhes':'Ver detalhes e ações'}
           <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m5 9 7 7 7-7"/></svg>
@@ -1082,8 +1131,12 @@ function render(){
       ${aberto?`<div class="detalhes-pedido">
       <div class="faixas">${faixaPagamento(p)}${p.temBebida?faixaBebida:''}</div>
       <div class="cliente">${esc(p.cliente)}</div>
-      <div class="detalhes">${esc(p.itensResumo)}<br>${esc(p.endereco)} · ${esc(p.bairro)}<br>
-        Valor da rota <b>${brl(p.valorRota)}</b></div>
+      <div class="detalhes">${esc(p.itensResumo)}<br><b>${esc(p.endereco)}</b> · ${esc(p.bairro)}</div>
+      ${p.status==='despachado'?`<div class="etapas" aria-label="Etapas da entrega">
+        <span class="etapa feita">Despachado</span>
+        <span class="etapa ${p.logistica?.chegouEm?'feita':'atual'}">A caminho</span>
+        <span class="etapa ${p.logistica?.chegouEm?'atual':''}">Código do cliente</span>
+      </div>`:''}
       ${p.observacaoCliente?`<div class="obs"><b>Obs. do cliente:</b> ${esc(p.observacaoCliente)}</div>`:''}
       ${p.observacaoLoja?`<div class="obs"><b>Obs. da loja:</b> ${esc(p.observacaoLoja)}</div>`:''}
       ${p.status==='despachado'?`

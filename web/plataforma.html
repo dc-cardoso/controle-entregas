@@ -398,6 +398,17 @@ document.documentElement.dataset.tema=__t;}catch(e){}</script>
   /* celular: respiro e títulos sem apertar */
   @media(max-width:640px){body{font-size:15px}main{padding-left:14px;padding-right:14px}
     section.bloco{padding:18px 16px;border-radius:20px}.kpi .num{font-size:27px}}
+
+  /* ===== v1.22 · cartão de rota (padrões de app de entregas) =====
+     Mesma linguagem do motoboy: valor em destaque, chips, raios e
+     sombras suaves, ação primária grande. Sem marca de terceiros. */
+  :root{--raio:20px;--raio-p:14px;--acao:56px}
+  section.bloco{border-radius:24px}
+  .pedido{border-radius:20px;box-shadow:var(--sombra)}
+  .kpi{border-radius:20px;padding:18px}
+  .kpi .num{font-size:34px;font-weight:900}
+  button.primario,button.btn{min-height:var(--acao);border-radius:16px}
+  .status{border-radius:999px;padding:5px 12px}
 </style>
 </head>
 <body>
