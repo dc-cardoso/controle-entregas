@@ -299,3 +299,26 @@ em `/plataforma` (sem elas, o painel da plataforma fica indisponível e o
 cadastro público de lojas continua aberto).
 `CADASTRO_PUBLICO_LOJAS=auto|sempre|nunca` controla o cadastro público
 (padrão `auto`: aberto até o superadmin existir).
+
+## v1.23 (23/12/2026) — sessão do serviço, bloqueio de motoboy, sem botão de localização
+
+- **Login repetido corrigido**: tela e serviço Android de eventos
+  guardavam o mesmo token de sessão em lugares diferentes; a rotação
+  diária de um revogava a família inteira por "reuso". Agora o serviço
+  tem sessão própria (`POST /api/sessao/servico-eventos`, escopo
+  `eventos`, só long-poll) e token anterior dentro da graça de 24h
+  autentica sem girar de novo (sem cascata; APK antigo degrada sem
+  derrubar a sessão). Logout derruba também o serviço.
+- **Bloquear motoboy** (plataforma, senha de confirmação + auditoria):
+  sessões caem, login com senha correta mostra "conta bloqueada" e
+  libera mensagem ao suporte (token de 30 min, hash no banco, limite
+  anti-spam), visível ao administrador em Mensagens ao suporte.
+  Despacho novo recusado no servidor; extrato/saldo/histórico
+  preservados e visíveis à loja/admin. Rota em andamento fica
+  despachada (loja pode retornar à fila); desbloquear restaura o
+  acesso com o mesmo histórico/saldo.
+- **Sem botão manual "Enviar minha localização"** e sem o ícone sólido
+  (quadradinho branco) no "Iniciar rota". GPS automático do CHEGUEI e
+  da confirmação atualiza a posição do motoboy (mapa/anti-burla).
+- Migração 21 (aditiva): `sessoes.escopo`, campos de bloqueio/token de
+  suporte em `contas_motoboy`, tabela `mensagens_suporte`.

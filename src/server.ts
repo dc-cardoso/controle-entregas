@@ -88,6 +88,7 @@ import {
   corpoObjeto,
   gerarSenhaTemporaria,
   hashSenhaAsync,
+  hashToken,
   listaIdsValida,
   novoTokenSessao,
   numeroValido,
@@ -458,6 +459,9 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
   const limiteCodigoDevolucao = new Limitador(10, 15 * 60_000);
   const limiteConvite = new Limitador(30, 60 * 60_000); // convites/previas por loja
   const limiteCadastroMotoboy = new Limitador(10, 60 * 60_000);
+  // Mensagem ao suporte de conta bloqueada (sem sessão): limite curto
+  // por IP e por token de suporte contra spam.
+  const limiteSuporte = new Limitador(5, 60 * 60_000);
   let ultimoProcessoDesvinculo = 0;
   const processarDesvinculosSeDevido = async () => {
     if (Date.now() - ultimoProcessoDesvinculo < 5 * 60_000) return;
@@ -504,9 +508,9 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
         // testa o banco, para diagnóstico manual.
         if (url.searchParams.get("detalhe") === "1") {
           await pool.query("SELECT 1");
-          return responder(res, 200, { ok: true, versao: "1.22", banco: true, ifoodLigado: ifoodLigado(), em: agora() });
+          return responder(res, 200, { ok: true, versao: "1.23", banco: true, ifoodLigado: ifoodLigado(), em: agora() });
         }
-        return responder(res, 200, { ok: true, versao: "1.22", ifoodLigado: ifoodLigado(), em: agora() });
+        return responder(res, 200, { ok: true, versao: "1.23", ifoodLigado: ifoodLigado(), em: agora() });
       }
 
       // ---- webhook iFood (assinatura HMAC; sem segredo = desligado) ----
@@ -683,6 +687,38 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
       }
 
       // ---- login ----
+      // Mensagem ao suporte do motoboy bloqueado (v1.23): sem sessão — o
+      // login com a senha correta devolve um token de suporte de 30 min
+      // (só o hash fica no banco) que autoriza SÓ enviar esta mensagem.
+      // Limite por IP e por token; texto limitado; nada de sessão nasce
+      // daqui (não é brecha de autenticação).
+      if (metodo === "POST" && caminho === "/api/suporte/mensagem") {
+        const corpo = await lerCorpo(req);
+        const suporteToken = typeof corpo.suporteToken === "string" ? corpo.suporteToken : "";
+        if (!suporteToken || suporteToken.length > 200)
+          return responder(res, 401, { erro: "Sessão de suporte expirada. Faça login de novo para falar com o suporte." });
+        if (!limiteSuporte.permitir(`ip:${ip}`) ||
+            !limiteSuporte.permitir(`suporte:${hashToken(suporteToken)}`))
+          return responder(res, 429, { erro: "Muitas mensagens ao suporte. Aguarde um pouco e tente de novo." });
+        const texto = textoValido(corpo.texto, "mensagem ao suporte", { max: 1000 });
+        const { rows } = await pool.query(
+          `SELECT id, bloqueado_em, suporte_token_expira_em FROM contas_motoboy
+            WHERE suporte_token_hash = $1`,
+          [hashToken(suporteToken)],
+        );
+        const conta = rows[0];
+        if (!conta || !conta.suporte_token_expira_em ||
+            Date.parse(conta.suporte_token_expira_em) <= Date.now())
+          return responder(res, 401, { erro: "Sessão de suporte expirada. Faça login de novo para falar com o suporte." });
+        const mensagemId = await db.registrarMensagemSuporte(pool, conta.id, texto);
+        await db.auditar(pool, null, conta.id, "suporte.mensagem_bloqueado", {
+          mensagemId, contaBloqueada: Boolean(conta.bloqueado_em),
+        });
+        return responder(res, 201, {
+          ok: true,
+          mensagem: "Mensagem enviada ao suporte. O administrador do RotaCerta vai ler e pode desbloquear sua conta.",
+        });
+      }
       if (metodo === "POST" && caminho === "/api/login") {
         if (!limiteLogin.permitir(ip)) return responder(res, 429, { erro: "Muitas tentativas de login" });
         const corpo = await lerCorpo(req);
@@ -718,6 +754,29 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
               db.auditar(pool, null, null, "login.falha", {}),
             ]);
             return responder(res, 401, { erro: "Login ou senha incorretos" });
+          }
+          // Conta bloqueada pela plataforma (v1.23): senha correta NÃO
+          // cria sessão — mostra "conta bloqueada" e libera só o canal
+          // de mensagem ao suporte (token curto, hash no banco). Senha
+          // errada caiu no erro genérico acima, sem revelar o bloqueio.
+          if (contaMotoboy.bloqueado_em) {
+            const suporteToken = novoTokenSessao();
+            await Promise.all([
+              pool.query(
+                `UPDATE contas_motoboy SET suporte_token_hash = $2,
+                   suporte_token_expira_em = $3, atualizado_em = $4 WHERE id = $1`,
+                [contaMotoboy.id, hashToken(suporteToken),
+                 new Date(Date.now() + 30 * 60_000).toISOString(), agora()],
+              ),
+              db.limparFalhasLogin(pool, login, ip),
+              db.auditar(pool, contaMotoboy.loja_ativa_id, contaMotoboy.id,
+                "login.conta_bloqueada", {}),
+            ]);
+            return responder(res, 403, {
+              erro: "Conta bloqueada. Sua conta foi bloqueada pelo administrador do RotaCerta e você não consegue entrar nem receber entregas agora. Seus dados, extrato e saldo estão preservados. Envie uma mensagem ao suporte abaixo para pedir a revisão do bloqueio.",
+              contaBloqueada: true,
+              suporteToken,
+            });
           }
           const manterConectadoConta = corpo.manterConectado !== false;
           const tokenConta = novoTokenSessao();
@@ -1280,8 +1339,30 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
           const motoboys = await mb.listarMotoboysPlataforma(pool, busca);
           return responder(res, 200, { motoboys, total: motoboys.length });
         }
+        // Mensagens ao suporte de motoboys bloqueados (v1.23): quem
+        // enviou, quando, texto e se a conta segue bloqueada — para o
+        // administrador agir (desbloquear na ficha) a partir daqui.
+        if (metodo === "GET" && caminho === "/api/plataforma/suporte/mensagens") {
+          const mensagens = await db.listarMensagensSuporte(pool);
+          return responder(res, 200, {
+            mensagens,
+            naoLidas: mensagens.filter((m) => !m.lidaEm).length,
+          });
+        }
+        const rotaSuporteLida = caminho.match(
+          /^\/api\/plataforma\/suporte\/mensagens\/([^/]+)\/lida$/,
+        );
+        if (metodo === "POST" && rotaSuporteLida) {
+          const { rows } = await pool.query(
+            `UPDATE mensagens_suporte SET lida_em = $2, lida_por = $3
+              WHERE id = $1 RETURNING id`,
+            [rotaSuporteLida[1], agora(), adminPlat.nome],
+          );
+          if (!rows.length) return responder(res, 404, { erro: "Mensagem não encontrada" });
+          return responder(res, 200, { ok: true });
+        }
         const rotaMotoboyPlat = caminho.match(
-          /^\/api\/plataforma\/motoboys\/([^/]+)(?:\/(dados-sensiveis|redefinir-senha|desativar|reativar|telefone|anonimizar))?$/,
+          /^\/api\/plataforma\/motoboys\/([^/]+)(?:\/(dados-sensiveis|redefinir-senha|desativar|reativar|telefone|anonimizar|bloquear|desbloquear))?$/,
         );
         if (rotaMotoboyPlat && (metodo === "GET" || metodo === "POST")) {
           const [, contaId, acaoPlat] = rotaMotoboyPlat;
@@ -1359,6 +1440,62 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
               });
               return responder(res, 200, { ok: true, telefone });
             }
+            if (acaoPlat === "bloquear" || acaoPlat === "desbloquear") {
+              // Bloqueio pela plataforma (v1.23): ação sensível — senha
+              // de confirmação + auditoria nos dois sentidos. Bloquear
+              // encerra TODAS as sessões (tela e serviço de eventos) e
+              // impede login/despacho novo no servidor; dados, extrato,
+              // saldo e histórico NÃO são apagados nem zerados, e
+              // loja/admin seguem vendo o acerto. Rota já despachada
+              // fica despachada: a loja pode retornar à fila e
+              // despachar para outro motoboy (ou encerrar manualmente);
+              // ao desbloquear, se ainda estiver com ele, ele volta a
+              // ver e pode concluir. Desbloquear restaura o acesso com
+              // o mesmo histórico/saldo.
+              await confirmarSenhaPlataforma();
+              if (acaoPlat === "bloquear") {
+                const motivo = textoValido(corpo.motivo, "motivo do bloqueio", {
+                  max: 300, obrigatorio: false,
+                });
+                await pool.query(
+                  `UPDATE contas_motoboy SET bloqueado_em = $2, bloqueado_por = $3,
+                     bloqueio_motivo = $4, atualizado_em = $2 WHERE id = $1`,
+                  [contaId, agora(), adminPlat.nome, motivo || null],
+                );
+                const revogadas = await db.revogarSessoesDoUsuario(pool, contaId, {
+                  motivo: "conta_bloqueada_plataforma",
+                });
+                const emAndamento = await pool.query(
+                  `SELECT COUNT(*) AS total FROM pedidos p
+                     JOIN motoboys m ON m.id = p.motoboy_id
+                    WHERE m.conta_id = $1
+                      AND p.status IN ('despachado','devolucao_pendente')`,
+                  [contaId],
+                );
+                const rotasEmAndamento = Number(emAndamento.rows[0]?.total) || 0;
+                await db.auditar(pool, null, adminPlat.id,
+                  "plataforma.motoboy_bloqueado",
+                  { contaId, motivo: motivo || null, revogadas, rotasEmAndamento });
+                return responder(res, 200, {
+                  ok: true, bloqueado: true, revogadas, rotasEmAndamento,
+                  aviso: rotasEmAndamento > 0
+                    ? `Conta bloqueada e sessões encerradas. Atenção: há ${rotasEmAndamento} rota(s) em andamento com ele — a loja pode retornar o pedido à fila e despachar para outro motoboy. Extrato e saldo ficam preservados.`
+                    : "Conta bloqueada e sessões encerradas. Ele verá \"conta bloqueada\" ao entrar e poderá enviar mensagem ao suporte. Extrato e saldo ficam preservados.",
+                });
+              }
+              await pool.query(
+                `UPDATE contas_motoboy SET bloqueado_em = NULL, bloqueado_por = NULL,
+                   bloqueio_motivo = NULL, suporte_token_hash = NULL,
+                   suporte_token_expira_em = NULL, atualizado_em = $2 WHERE id = $1`,
+                [contaId, agora()],
+              );
+              await db.auditar(pool, null, adminPlat.id,
+                "plataforma.motoboy_desbloqueado", { contaId });
+              return responder(res, 200, {
+                ok: true, bloqueado: false,
+                aviso: "Conta desbloqueada. Ele entra de novo com a mesma senha, histórico e saldo.",
+              });
+            }
             if (acaoPlat === "anonimizar") {
               // Exclusão pedida pelo titular: anonimiza a conta e bloqueia o
               // login, mantendo vínculos/lançamentos pseudonimizados pelo
@@ -1374,10 +1511,18 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
                      data_nascimento_cifrada = '', endereco_cifrado = '',
                      cnh_cifrada = '', placa = '', codigo_hash = $3,
                      codigo_cifrado = $4, loja_ativa_id = NULL, ativo = false,
+                     bloqueado_em = NULL, bloqueado_por = NULL,
+                     bloqueio_motivo = NULL, suporte_token_hash = NULL,
+                     suporte_token_expira_em = NULL,
                      desativado_em = $5, desativado_por = $6, atualizado_em = $5
                    WHERE id = $1`,
                   [contaId, `removido-${contaId}`, hashSensivel(codigo, "codigo"),
                    cifrar(codigo), agora(), adminPlat.nome],
+                );
+                // Mensagens ao suporte podem conter dado pessoal: apaga.
+                await tx.query(
+                  "DELETE FROM mensagens_suporte WHERE conta_motoboy_id = $1",
+                  [contaId],
                 );
                 await tx.query(
                   `UPDATE motoboys SET status_vinculo = 'desligado', desativado = true,
@@ -1416,6 +1561,13 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
         else res.setHeader("X-RotaCerta-Novo-Token", sessao.novoToken);
       }
       res.setHeader("X-RotaCerta-Sessao-Expira", sessao.expiraEm);
+      // Sessão do serviço de eventos (v1.23, escopo 'eventos'): SÓ aguarda
+      // eventos. Token vazado do serviço não opera, não lê extrato, não
+      // despacha — e a rotação dele não derruba a sessão da tela.
+      if (sessao.escopo === "eventos" &&
+          !(metodo === "GET" && caminho === "/api/eventos/aguardar")) {
+        return responder(res, 403, { erro: "Sessão do serviço de notificações: só eventos." });
+      }
       // CSRF: requisição mutante autenticada por cookie exige header próprio
       // (site malicioso não consegue mandar header customizado sem CORS).
       if (viaCookie && metodo === "POST" && req.headers["x-rotacerta"] !== "1") {
@@ -1503,7 +1655,8 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
         usuario.perfil === "motoboy" && !lojaId &&
         !rota.startsWith("/api/motoboy/") &&
         !["/api/meu", "/api/logout", "/api/logout/todos", "/api/minha-senha",
-          "/api/chat", "/api/chat/marcar-lido", "/api/eventos/aguardar"].includes(rota) &&
+          "/api/chat", "/api/chat/marcar-lido", "/api/eventos/aguardar",
+          "/api/sessao/servico-eventos"].includes(rota) &&
         !/^\/api\/financeiro\/[^/]+\/resolver$/.test(rota)
       ) {
         return responder(res, 409, {
@@ -1551,6 +1704,28 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
         });
       };
 
+      // Sessão própria do serviço Android de eventos (v1.23): a tela
+      // (já autenticada) pede um token de escopo 'eventos' para o
+      // serviço de notificações. Antes o serviço guardava o MESMO
+      // token da tela em outro lugar e a rotação de um revogava a
+      // família inteira por "reuso" — login pedido a toda hora.
+      // Emitir uma nova revoga as anteriores do mesmo usuário/conta.
+      if (metodo === "POST" && rota === "/api/sessao/servico-eventos") {
+        await db.revogarSessoesEventosDoUsuario(pool, usuario.id,
+          "servico_eventos_substituido");
+        const tokenServico = novoTokenSessao();
+        const opcoesServico = {
+          manterConectado: sessao.manterConectado,
+          escopo: "eventos" as const,
+          aparelhoId: typeof corpo.aparelhoId === "string"
+            ? corpo.aparelhoId.slice(0, 128) : undefined,
+          aparelhoNome: "Serviço de notificações",
+        };
+        const criada = contaMotoboyId
+          ? await db.criarSessaoContaMotoboy(pool, tokenServico, contaMotoboyId, opcoesServico)
+          : await db.criarSessao(pool, tokenServico, usuario, opcoesServico);
+        return responder(res, 200, { token: tokenServico, expiraEm: criada.expiraEm });
+      }
       // ---- eventos em tempo real (long-poll, v1.13) ----
       // Responde na hora quando surge chat/despacho/pedido/financeiro
       // para este usuário; sem evento, segura até `espera` segundos
@@ -1580,6 +1755,7 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
       }
       if (metodo === "POST" && rota === "/api/logout") {
         await db.revogarSessaoPorToken(pool, tokenAtual, "logout");
+        await db.revogarSessoesEventosDoUsuario(pool, usuario.id, "logout");
         limparCookieSessao(res);
         return responder(res, 200, { ok: true });
       }
@@ -2501,7 +2677,7 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
           return responder(res, 429, { erro: "Muitos convites seguidos. Aguarde um pouco." });
         const conta = await mb.buscarContaPorCodigo(pool, corpo.codigo);
         // Erro genérico: código inexistente e conta desativada iguais.
-        if (!conta || conta.ativo === false) {
+        if (!conta || conta.ativo === false || conta.bloqueado_em) {
           await db.auditar(pool, lojaId, usuario.id, "vinculo.convite_codigo_invalido", {});
           return responder(res, 404, { erro: "Código não encontrado. Confira o código com o motoboy." });
         }
@@ -2530,7 +2706,7 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
           return responder(res, 429, { erro: "Muitos convites seguidos. Aguarde um pouco." });
         const diaria = numeroValido(corpo.diaria ?? 80, "diária proposta", { min: 0, max: 100_000 });
         const conta = await mb.buscarContaPorCodigo(pool, corpo.codigo);
-        if (!conta || conta.ativo === false) {
+        if (!conta || conta.ativo === false || conta.bloqueado_em) {
           await db.auditar(pool, lojaId, usuario.id, "vinculo.convite_codigo_invalido", {});
           return responder(res, 404, { erro: "Código não encontrado. Confira o código com o motoboy." });
         }
@@ -2720,6 +2896,20 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
         if (!ehLoja) return responder(res, 403, { erro: "Sem acesso" });
         const pedidoIds = listaIdsValida(corpo.pedidoIds, "pedidos");
         const motoboyId = textoValido(corpo.motoboyId, "motoboy", { max: 64 });
+        // Motoboy bloqueado pela plataforma (v1.23) não recebe despacho
+        // novo — trava no servidor, não só escondendo na tela.
+        const bloqueadoDespacho = await pool.query(
+          `SELECT c.bloqueado_em FROM motoboys m
+             JOIN contas_motoboy c ON c.id = m.conta_id
+            WHERE m.id = $1 AND m.loja_id = $2`,
+          [motoboyId, lojaId],
+        );
+        if (bloqueadoDespacho.rows[0]?.bloqueado_em) {
+          return responder(res, 403, {
+            erro: "Este motoboy está bloqueado pelo administrador do RotaCerta e não pode receber despacho novo. Despache para outro motoboy.",
+            contaBloqueada: true,
+          });
+        }
         const { pedidos, orderIdsIfood, idsIfoodInternos } = await naLoja(async (b, tx) => {
           const despachados = dom.despachar(b, pedidoIds, motoboyId);
           await db.auditar(tx, lojaId, usuario.id, "pedidos.despachados", {

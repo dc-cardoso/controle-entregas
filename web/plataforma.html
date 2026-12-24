@@ -555,6 +555,12 @@ document.documentElement.dataset.tema=__t;}catch(e){}</script>
   </section>
 
   <section class="bloco">
+    <h2>Mensagens ao suporte <span class="muted" id="resumoSuporte"></span></h2>
+    <p class="desc">Mensagens de motoboys com a conta bloqueada, pedindo revisão. Abra a ficha do motoboy para desbloquear se for o caso.</p>
+    <div id="listaSuporte"></div>
+  </section>
+
+  <section class="bloco">
     <h2>Motoboys <span class="muted" id="resumoMotoboys"></span></h2>
     <p class="desc">Base única de motoboys. Busque por nome, telefone ou CPF completo. Dados sensíveis aparecem mascarados; a identificação completa exige motivo e sua senha, e a visualização fica registrada.</p>
     <div class="linha-form">
@@ -606,6 +612,7 @@ function mostrarApp(){
   $('login').style.display='none'; $('app').style.display='block';
   const topo = $('topo'); if(topo) topo.style.display='flex';
   buscarMotoboys().catch(()=>{});
+  carregarMensagensSuporte().catch(()=>{});
 }
 function travarBotaoEntrar(travar){
   const b = $('btnEntrar'); if(!b) return;
@@ -1276,6 +1283,7 @@ async function buscarMotoboys(){
       <span class="nome">${esc(m.nome)}</span>
       <span class="placa">${esc(m.placa || '')}</span>
       ${m.ativo===false?'<span class="status devolucao">Conta desativada</span>':''}
+      ${m.bloqueado?'<span class="status devolucao">Conta bloqueada</span>':''}
       ${m.identificacaoPendente?'<span class="status">Identificação pendente</span>':''}
       <span class="muted">${esc(m.telefone)} · CPF ${esc(m.cpf)}</span></div>
       <div class="detalhes">${m.vinculosVivos} vínculo(s)${m.lojaAtivaNome
@@ -1294,6 +1302,10 @@ async function abrirFichaMotoboy(id){
       <div class="cab"><span class="nome">${esc(c.nome)}</span>
       <span class="placa">${esc(c.placa || '')}</span>
       ${c.ativo===false?'<span class="status devolucao">Conta desativada</span>':''}
+      ${c.bloqueado?'<span class="status devolucao">Conta bloqueada' +
+        (c.bloqueadoEm ? ' desde ' + new Date(c.bloqueadoEm).toLocaleString('pt-BR') : '') +
+        (c.bloqueadoPor ? ' por ' + esc(c.bloqueadoPor) : '') +
+        (c.bloqueioMotivo ? ' — ' + esc(c.bloqueioMotivo) : '') + '</span>':''}
       ${c.identificacaoPendente?'<span class="status">Identificação pendente</span>':''}</div>
       <div class="detalhes">Telefone ${esc(c.telefone)} · CPF ${esc(c.cpf)} ·
         cadastro em ${new Date(f.historico.cadastradoEm || c.criadoEm).toLocaleDateString('pt-BR')} ·
@@ -1316,6 +1328,9 @@ async function abrirFichaMotoboy(id){
         ${c.ativo===false
           ? `<button class="btn mini" onclick="alternarContaMotoboy('${c.id}',true)">Reativar conta</button>`
           : `<button class="perigo mini" onclick="alternarContaMotoboy('${c.id}',false)">Desativar conta</button>`}
+        ${c.bloqueado
+          ? `<button class="btn mini" onclick="alternarBloqueioMotoboy('${c.id}',${escJs(c.nome)},false)">Desbloquear motoboy</button>`
+          : `<button class="perigo mini" onclick="alternarBloqueioMotoboy('${c.id}',${escJs(c.nome)},true)">Bloquear motoboy</button>`}
         <button class="perigo mini" onclick="anonimizarMotoboy('${c.id}',${escJs(c.nome)})">Anonimizar (LGPD)</button>
       </div></div>`;
     $('fichaMotoboy').scrollIntoView({behavior:'smooth'});
@@ -1376,6 +1391,51 @@ async function alternarContaMotoboy(id, reativar){
       (reativar ? 'reativar' : 'desativar'),'POST',corpo);
     toast(d.aviso || 'Feito.');
     buscarMotoboys(); abrirFichaMotoboy(id);
+  }catch(e){ toast(e.message,true); }
+}
+
+async function carregarMensagensSuporte(){
+  const d = await api('/api/plataforma/suporte/mensagens');
+  const msgs = d.mensagens || [];
+  $('resumoSuporte').textContent = d.naoLidas
+    ? '(' + d.naoLidas + ' não lida(s))' : (msgs.length ? '(' + msgs.length + ')' : '');
+  $('listaSuporte').innerHTML = msgs.map(m=>`
+    <div class="motoboy"><div class="cab">
+      <span class="nome">${esc(m.nome)}</span>
+      <span class="muted">${esc(m.telefone)} · ${new Date(m.criadaEm).toLocaleString('pt-BR')}</span>
+      ${m.contaBloqueada?'<span class="status devolucao">Conta bloqueada</span>':'<span class="status">Conta desbloqueada</span>'}
+      ${m.lidaEm?'':'<span class="status">Não lida</span>'}</div>
+      <div class="detalhes">${esc(m.texto)}</div>
+      <div class="rodape">
+        <button class="sec mini" onclick="abrirFichaMotoboy('${m.contaMotoboyId}')">Abrir ficha</button>
+        ${m.lidaEm
+          ? '<span class="muted">Lida por ' + esc(m.lidaPor || '') + '</span>'
+          : `<button class="sec mini" onclick="marcarSuporteLida('${m.id}')">Marcar como lida</button>`}
+      </div></div>`).join('')
+    || '<p class="muted">Nenhuma mensagem ao suporte.</p>';
+}
+async function marcarSuporteLida(id){
+  try{
+    await api('/api/plataforma/suporte/mensagens/' + id + '/lida','POST',{});
+    carregarMensagensSuporte();
+  }catch(e){ toast(e.message,true); }
+}
+async function alternarBloqueioMotoboy(id, nome, bloquear){
+  let corpo = {};
+  if(bloquear){
+    const motivo = prompt('Bloquear ' + nome + '? Ele não entra, não recebe despacho novo e as sessões caem na hora. Extrato, saldo e histórico ficam preservados e ele poderá enviar mensagem ao suporte.\n\nMotivo (opcional, fica registrado):');
+    if(motivo===null) return;
+    corpo.motivo = motivo;
+  }else if(!confirm('Desbloquear ' + nome + '? Ele volta a entrar com a mesma senha, histórico e saldo.')) return;
+  const senha = prompt('Confirme sua senha da plataforma para ' +
+    (bloquear ? 'bloquear' : 'desbloquear') + ' este motoboy:');
+  if(senha===null) return;
+  corpo.senhaConfirmacao = senha;
+  try{
+    const d = await api('/api/plataforma/motoboys/' + id + '/' +
+      (bloquear ? 'bloquear' : 'desbloquear'),'POST',corpo);
+    toast(d.aviso || 'Feito.');
+    buscarMotoboys(); abrirFichaMotoboy(id); carregarMensagensSuporte();
   }catch(e){ toast(e.message,true); }
 }
 async function anonimizarMotoboy(id, nome){

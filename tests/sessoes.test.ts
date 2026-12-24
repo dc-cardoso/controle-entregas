@@ -118,20 +118,19 @@ test("rotação: token anterior vale só na janela de graça; reuso depois derru
   const uso = await chamar("/api/meu", { token: token0 });
   const token1 = uso.headers.get("x-rotacerta-novo-token")!;
   assert.ok(token1);
-  // Requisição simultânea com o token anterior (dentro da graça): aceita e
-  // entrega outro token novo, sem relogar.
+  // Requisição simultânea com o token anterior (dentro da graça de 24h):
+  // aceita SEM girar de novo (v1.23: girar a cada uso do anterior criava
+  // cascata tela x serviço e derrubava a sessão por "reuso").
   const simultanea = await chamar("/api/meu", { token: token0 });
   assert.equal(simultanea.status, 200);
-  const token2 = simultanea.headers.get("x-rotacerta-novo-token")!;
-  assert.ok(token2 && token2 !== token1);
+  assert.equal(simultanea.headers.get("x-rotacerta-novo-token"), null);
   // Passada a janela de graça, reutilizar o token antigo = reuso suspeito:
   // a família inteira cai, inclusive o token atual.
   await pool.query(
-    "UPDATE sessoes SET anterior2_valido_ate = $2 WHERE token_hash = $1",
-    [hashToken(token2), isoEm(-1000)],
+    "UPDATE sessoes SET anterior_valido_ate = $2 WHERE token_hash = $1",
+    [hashToken(token1), isoEm(-1000)],
   );
   assert.equal((await chamar("/api/meu", { token: token0 })).status, 401);
-  assert.equal((await chamar("/api/meu", { token: token2 })).status, 401);
   assert.equal((await chamar("/api/meu", { token: token1 })).status, 401);
 });
 

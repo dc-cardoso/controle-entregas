@@ -1464,5 +1464,74 @@ for (const [rotulo, caminho] of [
   ok(!/ifood/i.test(htmlMotoV119.split("v1.22 · cartão de rota")[1].split("</style>")[0]),
      "v1.22 motoboy: nenhuma marca de terceiros na camada visual");
 
+
+  // v1.23: sem botão manual de localização, sem quadradinho no Iniciar
+  // rota, conta bloqueada + suporte, bloquear/desbloquear no admin.
+  for (const [rotuloV123, caminhoV123] of [
+    ["web motoboy", join(raiz, "web", "motoboy.html")],
+    ["apk motoboy", join(apkWww, "motoboy.html")],
+  ]) {
+    const htmlV123 = readFileSync(caminhoV123, "utf8");
+    ok(!htmlV123.includes("Enviar minha localização")
+       && !htmlV123.includes("enviarGps") && !htmlV123.includes("gpsAviso")
+       && !htmlV123.includes("/api/meu/localizacao"),
+       `v1.23 ${rotuloV123}: sem botão manual de enviar localização`);
+    ok(htmlV123.includes("gpsAtual()") && htmlV123.includes("/cheguei"),
+       `v1.23 ${rotuloV123}: GPS automático do CHEGUEI preservado`);
+    ok(!htmlV123.includes('fill="currentColor"') && !htmlV123.includes("ICO.navegar"),
+       `v1.23 ${rotuloV123}: Iniciar rota sem o quadradinho branco (ícone sólido removido)`);
+    ok(htmlV123.includes('id="contaBloqueada"')
+       && htmlV123.includes("Conta bloqueada")
+       && htmlV123.includes("Enviar mensagem para o suporte")
+       && htmlV123.includes("/api/suporte/mensagem")
+       && htmlV123.includes("e.dados.contaBloqueada"),
+       `v1.23 ${rotuloV123}: tela de conta bloqueada com mensagem ao suporte`);
+  }
+  {
+    const htmlPlatV123 = readFileSync(join(raiz, "web", "plataforma.html"), "utf8");
+    const htmlPainelV123 = readFileSync(join(raiz, "web", "painel.html"), "utf8");
+    ok(!htmlPlatV123.includes('fill="currentColor"')
+       && !htmlPainelV123.includes('fill="currentColor"'),
+       "v1.23 painel/plataforma: nenhum ícone sólido tipo quadradinho");
+    ok(htmlPlatV123.includes("Bloquear motoboy")
+       && htmlPlatV123.includes("Desbloquear motoboy")
+       && htmlPlatV123.includes("alternarBloqueioMotoboy")
+       && htmlPlatV123.includes("Mensagens ao suporte")
+       && htmlPlatV123.includes("/api/plataforma/suporte/mensagens"),
+       "v1.23 plataforma: bloquear/desbloquear motoboy + mensagens ao suporte");
+    // Comportamento: tela bloqueada aparece e envia a mensagem.
+    const htmlMotoV123 = readFileSync(join(raiz, "web", "motoboy.html"), "utf8");
+    const domV123 = new JSDOM(htmlMotoV123, {
+      url: "http://localhost/motoboy.html", runScripts: "dangerously",
+      pretendToBeVisual: true,
+      beforeParse(window) {
+        window.scrollTo = () => {};
+        window.fetch = async () => ({ ok: false, status: 401,
+          headers: { get: () => null },
+          json: async () => ({ erro: "Faça login" }) });
+      },
+    });
+    const w123 = domV123.window, d123 = w123.document;
+    await new Promise(r => setTimeout(r, 30));
+    w123.eval(`window.__suporte = [];
+      api = async (caminho, metodo, corpo) => {
+        window.__suporte.push({ caminho, corpo });
+        return { mensagem: "Mensagem enviada ao suporte." };
+      };
+      mostrarContaBloqueada("Conta bloqueada. Teste.", "token-suporte-1");`);
+    ok(d123.getElementById("contaBloqueada").style.display === "block"
+       && d123.getElementById("login").style.display === "none"
+       && d123.getElementById("contaBloqueadaTexto").textContent.includes("Conta bloqueada"),
+       "v1.23 motoboy: tela de conta bloqueada substitui o login");
+    d123.getElementById("suporteTexto").value = "Revisem meu bloqueio, por favor.";
+    d123.getElementById("btnSuporte").click();
+    await new Promise(r => setTimeout(r, 30));
+    ok(w123.eval("window.__suporte.length") === 1
+       && w123.eval("window.__suporte[0].caminho") === "/api/suporte/mensagem"
+       && w123.eval("window.__suporte[0].corpo.suporteToken") === "token-suporte-1"
+       && d123.getElementById("suporteRetorno").textContent.includes("Mensagem enviada"),
+       "v1.23 motoboy: mensagem ao suporte enviada com o token do bloqueio");
+  }
+
 console.log(`\nUI: ${passou} passaram, ${falhou} falharam`);
 process.exit(falhou ? 1 : 0);

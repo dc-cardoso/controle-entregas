@@ -133,6 +133,11 @@ export interface LinhaConta {
   identificacao_pendente: boolean;
   termos_aceitos_em: string | null;
   termos_versao: string | null;
+  bloqueado_em?: string | null;
+  bloqueado_por?: string | null;
+  bloqueio_motivo?: string | null;
+  suporte_token_hash?: string | null;
+  suporte_token_expira_em?: string | null;
   criado_em: string;
   atualizado_em: string;
 }
@@ -176,6 +181,10 @@ export function contaMascarada(c: LinhaConta) {
     cpf: mascararCpf(cpf),
     dataNascimento: nascimento ? `**/**/${nascimento.slice(0, 4)}` : "",
     ativo: c.ativo !== false,
+    bloqueado: Boolean(c.bloqueado_em),
+    bloqueadoEm: c.bloqueado_em ?? undefined,
+    bloqueadoPor: c.bloqueado_por ?? undefined,
+    bloqueioMotivo: c.bloqueio_motivo ?? undefined,
     identificacaoPendente: c.identificacao_pendente === true,
     lojaAtivaId: c.loja_ativa_id ?? undefined,
     criadoEm: c.criado_em,

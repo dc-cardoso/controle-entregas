@@ -63,6 +63,16 @@ document.documentElement.dataset.tema=__t;}catch(e){}</script>
   #login input{width:100%;margin:0 0 10px}
   #login button{width:100%;padding:14px;font-size:16px}
   #loginErro{color:var(--alerta);font-weight:600;min-height:1.2em;margin:10px 0 0}
+  /* ---- conta bloqueada + suporte (v1.23) ---- */
+  #contaBloqueada{display:none;max-width:400px;margin:calc(9vh + env(safe-area-inset-top,0px)) auto calc(24px + env(safe-area-inset-bottom,0px));background:var(--cartao);padding:30px 26px;
+    border-radius:20px;box-shadow:var(--sombra);border:1px solid var(--linha)}
+  #contaBloqueada h2{margin:0 0 8px;font-size:24px;letter-spacing:-.02em;color:var(--alerta)}
+  #contaBloqueada p{color:var(--texto);line-height:1.45}
+  #contaBloqueada label{display:block;font-weight:750;font-size:13.5px;margin:16px 0 7px}
+  #contaBloqueada textarea{width:100%;font-family:inherit;font-size:16px;color:var(--texto);
+    background:var(--cartao);border:1.5px solid var(--linha);border-radius:13px;padding:13px 14px;resize:vertical}
+  #contaBloqueada button{width:100%;padding:14px;font-size:16px;margin-top:10px}
+  #suporteRetorno{font-weight:650;min-height:1.2em;margin:10px 0 0}
 
   /* Restauração de sessão: só um "carregando" neutro — nunca o login piscando */
   #login{display:none}
@@ -281,7 +291,6 @@ document.documentElement.dataset.tema=__t;}catch(e){}</script>
   .vazio svg{color:var(--linha);margin-bottom:8px}
   .vazio b{display:block;color:var(--texto);font-size:16.5px;margin-bottom:3px}
   .vazio p{margin:0;font-size:13.5px}
-  .gps-linha{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:4px}
   .sair{width:100%;margin-top:4px}
 
   #toast{position:fixed;left:50%;bottom:calc(24px + env(safe-area-inset-bottom,0px));transform:translate(-50%,16px);z-index:60;
@@ -432,6 +441,7 @@ document.documentElement.dataset.tema=__t;}catch(e){}</script>
   @media (prefers-color-scheme:light){
     html[data-tema="automatico"],html:not([data-tema]){--alerta:#a82e20}}
   html[data-tema="escuro"] #loginErro,html[data-tema="escuro"] #cadErro,
+  html[data-tema="escuro"] #contaBloqueada h2,
   html[data-tema="escuro"] #trocaSenhaErro,html[data-tema="escuro"] .erro-local,
   html[data-tema="escuro"] .campo .erro-campo,html[data-tema="escuro"] .lanc .valor.neg,
   html[data-tema="escuro"] button.perigo{color:#ffab9e!important}
@@ -439,6 +449,7 @@ document.documentElement.dataset.tema=__t;}catch(e){}</script>
   html[data-tema="escuro"] .abrir-indicador{color:#5fd3ae}
   @media (prefers-color-scheme:dark){
     html[data-tema="automatico"] #loginErro,html[data-tema="automatico"] #cadErro,
+    html[data-tema="automatico"] #contaBloqueada h2,
     html[data-tema="automatico"] #trocaSenhaErro,html[data-tema="automatico"] .erro-local,
     html[data-tema="automatico"] .campo .erro-campo,
     html[data-tema="automatico"] .lanc .valor.neg,
@@ -667,6 +678,17 @@ document.documentElement.dataset.tema=__t;}catch(e){}</script>
   </div>
 </div>
 
+<div id="contaBloqueada" role="alert">
+  <h2>Conta bloqueada</h2>
+  <p id="contaBloqueadaTexto">Sua conta foi bloqueada pelo administrador do RotaCerta e você não consegue entrar nem receber entregas agora. Seus dados, extrato e saldo estão preservados.</p>
+  <label for="suporteTexto">Enviar mensagem para o suporte</label>
+  <textarea id="suporteTexto" rows="4" maxlength="1000"
+    placeholder="Explique o que aconteceu e peça a revisão do bloqueio"></textarea>
+  <button class="primario" id="btnSuporte" onclick="enviarMensagemSuporte()">Enviar mensagem para o suporte</button>
+  <p id="suporteRetorno" role="status"></p>
+  <button class="sec" onclick="voltarDoBloqueio()">Voltar para o login</button>
+</div>
+
 <main id="app">
   <div id="lojaAtivaBar" style="display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap;margin-bottom:12px"></div>
   <div id="alertas"></div>
@@ -699,12 +721,6 @@ document.documentElement.dataset.tema=__t;}catch(e){}</script>
 
   <section class="bloco ativa" data-aba="entregas">
     <h2><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21s7-6.1 7-11a7 7 0 1 0-14 0c0 4.9 7 11 7 11Z"/><circle cx="12" cy="10" r="2.8"/></svg>Entregas</h2>
-    <div class="gps-linha">
-      <button class="sec" onclick="enviarGps()">
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" style="vertical-align:-3px"><circle cx="12" cy="12" r="3"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3"/></svg>
-        Enviar minha localização</button>
-      <span class="muted" id="gpsAviso"></span>
-    </div>
     <div id="pedidos"></div>
   </section>
 
@@ -789,18 +805,21 @@ let entrando = false;
 function mostrarCarregandoSessao(){
   $('carregandoSessao').style.display='block';
   $('login').style.display='none'; $('app').style.display='none';
+  $('contaBloqueada').style.display='none';
   const topo = $('topo'); if(topo) topo.style.display='none';
 }
 function mostrarLoginLimpo(){
   $('loginErro').textContent='';
   $('carregandoSessao').style.display='none';
   $('login').style.display='block'; $('app').style.display='none';
+  $('contaBloqueada').style.display='none';
   const topo = $('topo'); if(topo) topo.style.display='none';
 }
 function mostrarApp(){
   $('loginErro').textContent='';
   $('carregandoSessao').style.display='none';
   $('login').style.display='none'; $('app').style.display='block';
+  $('contaBloqueada').style.display='none';
   const topo = $('topo'); if(topo) topo.style.display='flex';
 }
 function travarBotaoEntrar(travar){
@@ -991,7 +1010,7 @@ function aparelhoId(){
 async function api(caminho, metodo='GET', corpo){
   const r = await fetch(caminho,{method:metodo,headers:{'Content-Type':'application/json','X-RotaCerta':'1','X-RotaCerta-Estado':'2'},credentials:'same-origin',body:corpo?JSON.stringify(corpo):undefined});
   const d = await r.json().catch(()=>({}));
-  if(r.status===401 && caminho!=='/api/login' && !restaurandoSessao){
+  if(r.status===401 && caminho!=='/api/login' && caminho!=='/api/suporte/mensagem' && !restaurandoSessao){
     token=''; localStorage.removeItem('rotacerta_logado');
     mostrarLoginLimpo();
   }
@@ -1021,6 +1040,32 @@ async function confirmarTrocaSenha(){
     await carregar();
   }catch(e){ $('trocaSenhaErro').textContent = e.message; }
 }
+
+// ---- conta bloqueada + mensagem ao suporte (v1.23) ----
+let suporteTokenBloqueio = '';
+function mostrarContaBloqueada(mensagem, suporteToken){
+  suporteTokenBloqueio = suporteToken || '';
+  if(mensagem) $('contaBloqueadaTexto').textContent = mensagem;
+  $('suporteRetorno').textContent = '';
+  $('carregandoSessao').style.display='none';
+  $('login').style.display='none'; $('app').style.display='none';
+  $('contaBloqueada').style.display='block';
+  const topo = $('topo'); if(topo) topo.style.display='none';
+  setTimeout(()=>$('suporteTexto').focus(), 60);
+}
+function voltarDoBloqueio(){ suporteTokenBloqueio=''; mostrarLoginLimpo(); }
+async function enviarMensagemSuporte(){
+  const texto = $('suporteTexto').value.trim();
+  if(!texto){ $('suporteRetorno').textContent = 'Escreva a mensagem antes de enviar.'; return; }
+  const btn = $('btnSuporte'); btn.disabled = true;
+  try{
+    const d = await api('/api/suporte/mensagem','POST',
+      { suporteToken: suporteTokenBloqueio, texto });
+    $('suporteTexto').value = '';
+    $('suporteRetorno').textContent = d.mensagem || 'Mensagem enviada ao suporte.';
+  }catch(e){ $('suporteRetorno').textContent = e.message; }
+  finally{ btn.disabled = false; }
+}
 async function entrar(){
   if(entrando) return; entrando = true;
   $('loginErro').textContent=''; travarBotaoEntrar(true);
@@ -1038,7 +1083,11 @@ async function entrar(){
     token = 'cookie'; localStorage.setItem('rotacerta_logado','1');
     mostrarCarregandoSessao();
     await carregar();
-  }catch(e){ mostrarLoginLimpo(); $('loginErro').textContent = e.message; }
+  }catch(e){
+    if(e.dados && e.dados.contaBloqueada){
+      mostrarContaBloqueada(e.message, e.dados.suporteToken);
+    }else{ mostrarLoginLimpo(); $('loginErro').textContent = e.message; }
+  }
   finally{ entrando = false; travarBotaoEntrar(false); }
 }
 async function sair(){ try{ await api('/api/logout','POST',{}); }catch(e){} token=''; localStorage.removeItem('rotacerta_logado'); location.reload(); }
@@ -1062,7 +1111,6 @@ const ICO = {
   online:'<svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m4.5 12.5 5 5 10-11"/></svg>',
   bebida:'<svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h12l-1.6 18h-8.8L6 3Z"/><path d="M6.7 9h10.6M13 3l2.2-1.2"/></svg>',
   alerta:'<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 3 2.5 20h19L12 3Z"/><path d="M12 10v4.5M12 17.5h.01"/></svg>',
-  navegar:'<svg width="19" height="19" viewBox="0 0 24 24" fill="currentColor"><path d="M21.7 11.3 13.4 3a2 2 0 0 0-2.8 0L2.3 11.3a2 2 0 0 0 0 2.8l8.3 8.3a2 2 0 0 0 2.8 0l8.3-8.3a2 2 0 0 0 0-2.8ZM14.5 15.5 11 12l-2 4.5L12.5 8l-1 7.5Z" transform="rotate(45 12 12)"/></svg>',
   rotaVazia:'<svg width="64" height="64" viewBox="0 0 48 48" fill="none"><path d="M10 38 C10 24 38 26 38 12" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-dasharray="1 7"/><circle cx="10" cy="38" r="5" fill="none" stroke="currentColor" stroke-width="3"/><path d="M38 4c4.4 0 8 3.5 8 7.9 0 5.6-8 12.1-8 12.1S30 17.5 30 11.9C30 7.5 33.6 4 38 4Z" fill="none" stroke="currentColor" stroke-width="3"/></svg>'
 };
 const faixaPagamento = p => p.pagamento==='dinheiro'
@@ -1141,7 +1189,7 @@ function render(){
       ${p.observacaoLoja?`<div class="obs"><b>Obs. da loja:</b> ${esc(p.observacaoLoja)}</div>`:''}
       ${p.status==='despachado'?`
         <div class="rotas">
-          <button class="rota" onclick="iniciarRota(${p.lat},${p.lng})">${ICO.navegar} Iniciar rota</button>
+          <button class="rota" onclick="iniciarRota(${p.lat},${p.lng})">Iniciar rota</button>
         </div>
         ${p.logistica?.chegouEm?`<div class="confirmar">
           <p class="chegou-aviso">Você chegou ao cliente. Peça o código e confirme a entrega.</p>
@@ -1322,14 +1370,6 @@ async function locErrada(id){
     if(!gps) return toast('Ative a localização do celular para capturar o ponto correto (ou informe o endereço certo à loja pelo chat).',true);
     await api(`/api/pedidos/${id}/localizacao-errada`,'POST',gps);
     toast('Localização correta enviada para aprovação da loja.'); recarregar();
-  }catch(e){ toast(e.message,true); }
-}
-async function enviarGps(){
-  try{
-    const gps = await gpsAtual();
-    if(!gps){ $('gpsAviso').textContent = 'GPS indisponível neste navegador.'; return; }
-    await api('/api/meu/localizacao','POST',gps);
-    $('gpsAviso').textContent = 'Localização enviada ' + new Date().toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'});
   }catch(e){ toast(e.message,true); }
 }
 let chatAberto = false;

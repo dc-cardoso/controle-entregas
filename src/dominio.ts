@@ -538,6 +538,24 @@ export function codigoEntregaValido(codigoCliente: string): string {
   return codigo;
 }
 
+// v1.23: sem botão manual de localização — o GPS que já vem no CHEGUEI
+// e na confirmação atualiza a posição do motoboy (mapa da loja e sinal
+// anti-burla de salto/velocidade continuam vivos, só sinal).
+export function registrarLocalizacaoAutomatica(
+  b: Banco, motoboyId: string, gps?: { lat: number; lng: number },
+): void {
+  if (!gps) return;
+  const m = b.motoboys.find((x) => x.id === motoboyId);
+  if (!m) return;
+  const avaliacao = avaliarPlausibilidadeLocalizacao(m.localizacao, gps);
+  m.localizacao = {
+    lat: gps.lat, lng: gps.lng, em: agora(),
+    ...(avaliacao.suspeito
+      ? { suspeito: true, velocidadeKmh: avaliacao.velocidadeKmh }
+      : {}),
+  };
+}
+
 // Botão CHEGUEI (v1.17): o motoboy chegou no cliente. Registra a
 // chegada (persistida — fechar/reabrir o app mantém a etapa), some o
 // botão e aparece o campo do código. Idempotente: apertar de novo não
@@ -556,6 +574,7 @@ export function registrarChegada(
     // CHEGUEI. Não bloqueia — prédio/condomínio tem erro de GPS.
     if (gps) p.distanciaChegadaM = Math.round(distanciaKm(gps.lat, gps.lng, p.lat, p.lng) * 1000);
   }
+  registrarLocalizacaoAutomatica(b, motoboyId, gps);
   return p;
 }
 
@@ -664,6 +683,7 @@ export function concluirEntregaLocal(
   });
   contabilizarDiariaTurno(b, p);
   registrarSaldoADevolver(b, p, motoboyId);
+  registrarLocalizacaoAutomatica(b, motoboyId, gps);
   const mEntrega = b.motoboys.find((x) => x.id === motoboyId);
   if (mEntrega) mEntrega.ultimaAtividadeEm = agora();
   atualizarStatusMotoboy(b, motoboyId);

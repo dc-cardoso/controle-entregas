@@ -634,6 +634,36 @@ CREATE INDEX IF NOT EXISTS idx_pagamentos_registrado_em
 ALTER TABLE pedidos ADD COLUMN IF NOT EXISTS distancia_chegada_m INTEGER;
 `,
   },
+  {
+    // v1.23: (a) sessão com escopo — o serviço Android de eventos ganha
+    // sessão PRÓPRIA (escopo 'eventos', só long-poll), separada da sessão
+    // da tela; antes os dois guardavam o MESMO token em lugares
+    // diferentes e a rotação de um derrubava o outro por "reuso"
+    // (login pedido a toda hora no aparelho). (b) Bloqueio de motoboy
+    // pela plataforma: conta bloqueada não entra/opera, sessões caem,
+    // extrato/saldo/histórico intactos; mensagem ao suporte registrada.
+    versao: 21,
+    sql: `
+ALTER TABLE sessoes ADD COLUMN IF NOT EXISTS escopo TEXT NOT NULL DEFAULT 'app';
+ALTER TABLE contas_motoboy ADD COLUMN IF NOT EXISTS bloqueado_em TEXT;
+ALTER TABLE contas_motoboy ADD COLUMN IF NOT EXISTS bloqueado_por TEXT;
+ALTER TABLE contas_motoboy ADD COLUMN IF NOT EXISTS bloqueio_motivo TEXT;
+ALTER TABLE contas_motoboy ADD COLUMN IF NOT EXISTS suporte_token_hash TEXT;
+ALTER TABLE contas_motoboy ADD COLUMN IF NOT EXISTS suporte_token_expira_em TEXT;
+CREATE TABLE IF NOT EXISTS mensagens_suporte (
+  id TEXT PRIMARY KEY,
+  conta_motoboy_id TEXT NOT NULL REFERENCES contas_motoboy(id),
+  texto TEXT NOT NULL,
+  criada_em TEXT NOT NULL,
+  lida_em TEXT,
+  lida_por TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_mensagens_suporte_criada
+  ON mensagens_suporte(criada_em DESC);
+CREATE INDEX IF NOT EXISTS idx_mensagens_suporte_conta
+  ON mensagens_suporte(conta_motoboy_id, criada_em DESC);
+`,
+  },
 ];
 
 // Constraint de dono único da sessão, idempotente: só adiciona se ainda
@@ -2178,11 +2208,19 @@ export const POLITICA_SESSAO = {
   inatividadeManterConectadoMs: 30 * 24 * 3600_000,
   inatividadeSemManterMs: 12 * 3600_000,
   rotacaoTokenMs: 24 * 3600_000,
-  // Janela curta em que o token anterior ainda é aceito: cobre requisições
-  // simultâneas (polling + ação) e resposta de rotação perdida. Depois
-  // dela, apresentar o token antigo = reuso suspeito e a família inteira
-  // da sessão é revogada na hora.
-  gracaTokenAnteriorMs: 60_000,
+  // Janela em que o token anterior ainda é aceito SEM girar de novo
+  // (v1.23): cobre requisições simultâneas, resposta de rotação perdida
+  // (rede caiu depois de o servidor girar) e o APK antigo, em que tela e
+  // serviço de eventos guardavam o mesmo token em lugares diferentes —
+  // girar a cada uso do anterior criava uma cascata que terminava em
+  // revogação por "reuso" e login pedido a toda hora no aparelho
+  // (reproduzido em teste). 24h = um ciclo de rotação: quem ficou com o
+  // token anterior se recupera no uso seguinte dentro do dia; depois
+  // disso, apresentar o token antigo = reuso suspeito e a família
+  // inteira da sessão é revogada na hora. Tradeoff declarado: token
+  // anterior roubado vale até 24h (como o atual vale 30 dias); logout,
+  // troca de senha, bloqueio e desativação revogam tudo na hora.
+  gracaTokenAnteriorMs: 24 * 3600_000,
   // ultimo_uso/expira só são regravados a cada 5 min (polling é de 8s).
   atualizarUsoMs: 5 * 60_000,
 } as const;
@@ -2191,6 +2229,10 @@ export interface OpcoesNovaSessao {
   manterConectado?: boolean;
   aparelhoId?: string; // identificador estável do aparelho (guardado com hash)
   aparelhoNome?: string; // ex.: "APK do motoboy", "Painel da loja"
+  // 'app' = sessão normal da tela; 'eventos' = sessão do serviço Android
+  // de notificações (v1.23), que SÓ pode aguardar eventos — separada da
+  // tela para a rotação de um não derrubar o outro.
+  escopo?: "app" | "eventos";
 }
 
 export interface SessaoCriada {
@@ -2210,6 +2252,7 @@ export interface SessaoAutenticada {
   expiraEm: string;
   ultimoUsoEm: string;
   autenticadoEm: string; // último login com senha nesta sessão
+  escopo: "app" | "eventos";
   novoToken?: string; // presente quando houve rotação silenciosa
 }
 
@@ -2235,13 +2278,14 @@ export async function criarSessao(
   await pool.query(
     `INSERT INTO sessoes (token_hash, usuario_id, loja_id, criada_em, expira_em, ultimo_uso_em,
        id, familia_id, manter_conectado, token_emitido_em, autenticado_em,
-       aparelho_id_hash, aparelho_nome)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
+       aparelho_id_hash, aparelho_nome, escopo)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`,
     [
       hashToken(token), usuario.id, usuario.lojaId, iso(agoraMs), expiraEm, iso(agoraMs),
       sessaoId, sessaoId, manterConectado, iso(agoraMs), iso(agoraMs),
       opcoes.aparelhoId ? hashToken(opcoes.aparelhoId) : null,
       opcoes.aparelhoNome?.slice(0, 80) || null,
+      opcoes.escopo ?? "app",
     ],
   );
   return { sessaoId, familiaId: sessaoId, manterConectado, expiraEm };
@@ -2263,13 +2307,14 @@ export async function criarSessaoContaMotoboy(
   await pool.query(
     `INSERT INTO sessoes (token_hash, usuario_id, loja_id, conta_motoboy_id,
        criada_em, expira_em, ultimo_uso_em, id, familia_id, manter_conectado,
-       token_emitido_em, autenticado_em, aparelho_id_hash, aparelho_nome)
-     VALUES ($1,NULL,NULL,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
+       token_emitido_em, autenticado_em, aparelho_id_hash, aparelho_nome, escopo)
+     VALUES ($1,NULL,NULL,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
     [
       hashToken(token), contaMotoboyId, iso(agoraMs), expiraEm, iso(agoraMs),
       sessaoId, sessaoId, manterConectado, iso(agoraMs), iso(agoraMs),
       opcoes.aparelhoId ? hashToken(opcoes.aparelhoId) : null,
       opcoes.aparelhoNome?.slice(0, 80) || null,
+      opcoes.escopo ?? "app",
     ],
   );
   return { sessaoId, familiaId: sessaoId, manterConectado, expiraEm };
@@ -2292,6 +2337,7 @@ interface LinhaSessao {
   usuario_id: string | null;
   loja_id: string | null;
   conta_motoboy_id: string | null;
+  escopo?: string | null;
 }
 
 // Resolve o principal da sessão: usuário da loja (só administrador —
@@ -2306,7 +2352,7 @@ async function resolverPrincipalSessao(
     const conta = (
       await tx.query("SELECT * FROM contas_motoboy WHERE id = $1", [r.conta_motoboy_id])
     ).rows[0];
-    if (!conta || conta.ativo === false) return "revogar";
+    if (!conta || conta.ativo === false || conta.bloqueado_em) return "revogar";
     let lojaAtivaId: string | undefined;
     let vinculoId: string | undefined;
     if (conta.loja_ativa_id) {
@@ -2414,6 +2460,7 @@ export async function autenticarSessao(
         expiraEm: r.expira_em,
         ultimoUsoEm: iso(agoraMs),
         autenticadoEm: r.autenticado_em,
+        escopo: r.escopo === "eventos" ? "eventos" : "app",
       };
     }
   }
@@ -2460,19 +2507,19 @@ export async function autenticarSessao(
     const manterConectado = r.manter_conectado !== false;
     const expiraEm = iso(agoraMs + prazoInatividade(manterConectado));
     const emitidoMs = Date.parse(r.token_emitido_em || r.ultimo_uso_em);
+    // v1.23 sem cascata: token anterior dentro da graça autentica sem
+    // girar de novo (girar a cada uso do anterior fazia tela e serviço
+    // alternarem tokens até um cair fora da graça e revogar a família).
     const deveRotacionar =
       opcoes.forcarRotacaoSemGraca === true ||
-      !ehAtual ||
-      agoraMs - emitidoMs >= POLITICA_SESSAO.rotacaoTokenMs;
+      (ehAtual && agoraMs - emitidoMs >= POLITICA_SESSAO.rotacaoTokenMs);
     let novoToken: string | undefined;
     if (deveRotacionar) {
       novoToken = novoTokenSessao();
       const graca = opcoes.forcarRotacaoSemGraca
         ? null
         : iso(agoraMs + POLITICA_SESSAO.gracaTokenAnteriorMs);
-      const gracaAnterior2 = opcoes.forcarRotacaoSemGraca
-        ? null
-        : r.anterior_valido_ate;
+      const gracaAnterior2 = graca;
       await tx.query(
         `UPDATE sessoes
             SET token_anterior2_hash = token_anterior_hash,
@@ -2500,6 +2547,7 @@ export async function autenticarSessao(
       expiraEm,
       ultimoUsoEm: iso(agoraMs),
       autenticadoEm: r.autenticado_em,
+      escopo: r.escopo === "eventos" ? "eventos" : "app",
       novoToken,
     };
   });
@@ -2541,6 +2589,80 @@ export async function revogarSessoesDoUsuario(
         [usuarioId, agora(), opcoes.motivo ?? "revogada"],
       );
   return rows.length;
+}
+
+// Revoga só as sessões do serviço de eventos (escopo 'eventos') do
+// usuário/conta: ao emitir uma nova para o aparelho e no logout da tela
+// (o serviço não pode continuar notificando depois do sair).
+export async function revogarSessoesEventosDoUsuario(
+  pool: Consultavel,
+  usuarioId: string,
+  motivo = "servico_eventos_revogado",
+): Promise<number> {
+  const { rows } = await pool.query(
+    `UPDATE sessoes SET revogada_em = $2, revogacao_motivo = $3
+      WHERE (usuario_id = $1 OR conta_motoboy_id = $1)
+        AND escopo = 'eventos' AND revogada_em IS NULL
+      RETURNING id`,
+    [usuarioId, agora(), motivo],
+  );
+  return rows.length;
+}
+
+// ------------------------------------------------- mensagens ao suporte
+// Motoboy bloqueado pela plataforma escreve ao suporte sem sessão: o
+// login com senha correta devolve um token de suporte de vida curta
+// (hash guardado na conta) e a mensagem fica registrada para o
+// administrador ver no painel (quem enviou e quando).
+export interface MensagemSuporte {
+  id: string;
+  contaMotoboyId: string;
+  nome: string;
+  telefone: string;
+  texto: string;
+  criadaEm: string;
+  lidaEm?: string;
+  lidaPor?: string;
+  contaBloqueada: boolean;
+}
+
+export async function registrarMensagemSuporte(
+  pool: Consultavel,
+  contaMotoboyId: string,
+  texto: string,
+): Promise<string> {
+  const id = novoId();
+  await pool.query(
+    `INSERT INTO mensagens_suporte (id, conta_motoboy_id, texto, criada_em)
+     VALUES ($1,$2,$3,$4)`,
+    [id, contaMotoboyId, texto, agora()],
+  );
+  return id;
+}
+
+export async function listarMensagensSuporte(
+  pool: Consultavel,
+  limite = 100,
+): Promise<MensagemSuporte[]> {
+  const { rows } = await pool.query(
+    `SELECT ms.id, ms.conta_motoboy_id, ms.texto, ms.criada_em,
+            ms.lida_em, ms.lida_por, c.nome, c.telefone, c.bloqueado_em
+       FROM mensagens_suporte ms
+       JOIN contas_motoboy c ON c.id = ms.conta_motoboy_id
+      ORDER BY ms.criada_em DESC LIMIT $1`,
+    [Math.max(1, Math.min(500, limite))],
+  );
+  return rows.map((r) => ({
+    id: r.id,
+    contaMotoboyId: r.conta_motoboy_id,
+    nome: r.nome,
+    telefone: r.telefone,
+    texto: r.texto,
+    criadaEm: r.criada_em,
+    lidaEm: r.lida_em ?? undefined,
+    lidaPor: r.lida_por ?? undefined,
+    contaBloqueada: Boolean(r.bloqueado_em),
+  }));
 }
 
 export interface SessaoPublica {
@@ -3012,17 +3134,19 @@ export async function autenticarSessaoPlataforma(
     const manterConectado = r.manter_conectado !== false;
     const expiraEm = iso(agoraMs + prazoInatividade(manterConectado));
     const emitidoMs = Date.parse(r.token_emitido_em || r.ultimo_uso_em);
+    // v1.23 sem cascata: token anterior dentro da graça autentica sem
+    // girar de novo (girar a cada uso do anterior fazia tela e serviço
+    // alternarem tokens até um cair fora da graça e revogar a família).
     const deveRotacionar =
       opcoes.forcarRotacaoSemGraca === true ||
-      !ehAtual ||
-      agoraMs - emitidoMs >= POLITICA_SESSAO.rotacaoTokenMs;
+      (ehAtual && agoraMs - emitidoMs >= POLITICA_SESSAO.rotacaoTokenMs);
     let novoToken: string | undefined;
     if (deveRotacionar) {
       novoToken = novoTokenSessao();
       const graca = opcoes.forcarRotacaoSemGraca
         ? null
         : iso(agoraMs + POLITICA_SESSAO.gracaTokenAnteriorMs);
-      const gracaAnterior2 = opcoes.forcarRotacaoSemGraca ? null : r.anterior_valido_ate;
+      const gracaAnterior2 = graca;
       await tx.query(
         `UPDATE plataforma_sessoes
             SET token_anterior2_hash = token_anterior_hash, anterior2_valido_ate = $6,
