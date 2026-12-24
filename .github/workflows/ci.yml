@@ -1,0 +1,97 @@
+# Barreira de qualidade do RotaCerta: os mesmos comandos da auditoria
+# local, a cada push na main e em pull request. Node 24 (LTS suportada;
+# o Node 20 saiu de suporte). Teste cancelado pelo runner reprova o CI
+# (scripts/testes-ci.mjs) — verde falso não passa. A suíte rápida usa
+# pg-mem; a integração roda contra PostgreSQL real em container.
+# Deploy: o Render publica a partir da main; para o deploy DEPENDER
+# deste CI verde, ligar a proteção da branch / desligar o auto-deploy
+# no painel (passo do dono, fora do repositório).
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  qualidade:
+    name: Typecheck, testes e build (Node 24)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - name: Instalar dependências (lockfile)
+        run: npm ci
+      - name: Trava anti-esquecimento de teste
+        run: npm run verificar-testes
+      - name: Typecheck
+        run: npm run typecheck
+      - name: Testes backend (0 cancelados ou reprova)
+        run: npm run test:ci
+      - name: Testes de interface (jsdom)
+        run: npm run test:ui
+      - name: Build de produção (comando do Render, cópia limpa)
+        run: |
+          npm ci --omit=dev
+          npm run build
+          test -f dist/server.js
+
+  postgres-real:
+    name: Integração com PostgreSQL real
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: rotacerta
+          POSTGRES_PASSWORD: rotacerta-teste
+          POSTGRES_DB: rotacerta_teste
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U rotacerta -d rotacerta_teste"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - name: Instalar dependências (lockfile)
+        run: npm ci
+      - name: Suíte contra o Postgres do container
+        env:
+          DATABASE_URL_TESTE: postgres://rotacerta:rotacerta-teste@127.0.0.1:5432/rotacerta_teste
+          CONFIRMO_RESET_BANCO_TESTE: "1"
+        run: npm run test:postgres
+
+  scanners:
+    name: Scanners (OSV + Gitleaks)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: OSV-Scanner (dependências do lockfile)
+        uses: google/osv-scanner-action/osv-scanner-action@v2
+        with:
+          scan-args: |-
+            --lockfile=package-lock.json
+      - name: Gitleaks (segredos no fonte)
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
