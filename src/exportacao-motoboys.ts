@@ -5,7 +5,7 @@
 // chama exige confirmação de senha e audita (server.ts); CPF sai
 // mascarado, salvo pedido explícito de CPF completo.
 import * as db from "./db.js";
-import { decifrar } from "./seguranca.js";
+import { MARCADOR_ILEGIVEL, decifrarResultado } from "./seguranca.js";
 import { mascararCpf } from "./util.js";
 import {
   gerarPdfTabela,
@@ -30,7 +30,14 @@ export async function dadosExportacaoMotoboys(
   { cpfCompleto = false }: { cpfCompleto?: boolean } = {},
 ): Promise<LinhaExportacaoMotoboy[]> {
   const [contas, vinculos] = await Promise.all([
-    pool.query("SELECT * FROM contas_motoboy ORDER BY nome"),
+    // PERF-01 (higiene): só as colunas do relatório — sem carregar
+    // senha_hash nem os demais cifrados à toa. Sem limite: truncar o
+    // relatório em silêncio seria pior que exportar tudo.
+    pool.query(
+      `SELECT id, nome, telefone, email, placa, cpf_cifrado, ativo,
+              identificacao_pendente, loja_ativa_id, criado_em
+         FROM contas_motoboy ORDER BY nome`,
+    ),
     pool.query(
       `SELECT m.conta_id, m.status_vinculo, l.nome AS loja_nome
          FROM motoboys m JOIN lojas l ON l.id = m.loja_id
@@ -51,13 +58,17 @@ export async function dadosExportacaoMotoboys(
   const lojas = await pool.query("SELECT id, nome FROM lojas");
   for (const l of lojas.rows) nomeLojaAtiva.set(l.id, l.nome);
   return contas.rows.map((c) => {
-    const cpf = decifrar(c.cpf_cifrado);
+    // DATA-01: CPF guardado ilegível sai marcado "ilegível" nos dois
+    // modos (mascarado/completo), nunca como vazio silencioso.
+    const cpf = decifrarResultado(c.cpf_cifrado);
     return {
       nome: c.nome,
       telefone: c.telefone,
       email: c.email ?? "",
       placa: c.placa ?? "",
-      cpf: cpfCompleto ? cpf : mascararCpf(cpf),
+      cpf: cpf.ilegivel
+        ? MARCADOR_ILEGIVEL
+        : cpfCompleto ? cpf.valor : mascararCpf(cpf.valor),
       status:
         c.ativo === false
           ? "desativado"

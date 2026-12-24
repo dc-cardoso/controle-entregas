@@ -3,6 +3,39 @@
 O README descreve só o estado atual; o histórico mora aqui. A versão
 vigente é a do `package.json` (fonte única — `/api/saude` lê dela).
 
+## v1.27 (24/12/2026) — enxuta: campo ilegível preservado, HMAC condicional, guardas do teste Postgres, exportação sem SELECT *, CI ativo
+
+- **DATA-01**: `decifrarResultado()` explícito (vazio ≠ ilegível);
+  campo cifrado ilegível nunca é regravado como vazio — pedidos
+  (localizador/códigos) e vínculo novo (CPF) preservam o cifrado
+  original no `salvarLoja`, completar identificação pede o CPF em vez
+  de apagar (coluna legada `cnh_cifrada` não é mais tocada), editar
+  conta preserva nascimento/endereço ilegíveis sem bloquear o resto.
+  Marcador **"ilegível"** no painel da loja, lista/ficha da
+  plataforma, código identificador do motoboy, localizador do pedido
+  e exportação (mascarado e completo); busca por CPF avisa conta
+  ilegível/sem índice. Log só com o motivo, sem conteúdo. Sem trocar
+  os 22 chamadores de `decifrar()`, formato/chave intactos, leitura
+  v1+v2 preservada.
+- **DATA-02**: migração de índices HMAC v1→v2 com UPDATE condicional
+  (só grava se os hashes lidos continuarem os mesmos; alteração
+  concorrente não é sobrescrita). Sem lotes/`SKIP LOCKED`;
+  idempotência e busca dual preservadas.
+- **TEST-01**: suíte PostgreSQL real exige
+  `CONFIRMO_RESET_BANCO_TESTE=1`, imprime o destino sem credenciais
+  antes do DROP e usa regex estrita de host local/nome do banco
+  (`tests-integracao/guarda-banco-teste.ts`). Sem schema isolado, sem
+  fallback para `DATABASE_URL`.
+- **PERF-01 (higiene)**: exportação de motoboys busca só as colunas
+  do relatório (sem `SELECT *`, sem `senha_hash`/cifrados à toa);
+  PDF/XLSX, mascaramento, senha, auditoria e `no-store` idênticos,
+  sem limite truncando.
+- **CI ativo**: `.github/workflows/ci.yml` criado pelo dono pela
+  interface do GitHub em 24/12/2026 (conteúdo idêntico ao auditado
+  localmente, incluindo `CONFIRMO_RESET_BANCO_TESTE=1` no job
+  PostgreSQL). A publicação por snapshot não inclui nem sobrescreve
+  esse arquivo (integração sem permissão `workflows`).
+
 ## v1.26 (24/12/2026) — Fases 3+4+5 das auditorias: performance, segurança média e layout
 
 - **Fase 3 (P1-3a/b/c)**: leituras sem `FOR UPDATE` (`/api/estado`,

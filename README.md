@@ -16,7 +16,7 @@ logística**, do despacho em diante, e não solicita cancelamento.
 - Matriz requisito → módulo → teste: [`docs/rastreabilidade.md`](docs/rastreabilidade.md)
 - Histórico de versões: [`CHANGELOG.md`](CHANGELOG.md)
 
-## Estado atual (v1.26 — 24/12/2026)
+## Estado atual (v1.27 — 24/12/2026)
 
 Versão vigente é a do `package.json` (fonte única; `GET /api/saude`
 lê dela). Histórico em [`CHANGELOG.md`](CHANGELOG.md).
@@ -32,9 +32,31 @@ lê dela). Histórico em [`CHANGELOG.md`](CHANGELOG.md).
   entrada, rate limiting, CSRF, campos sensíveis cifrados
   (AES-256-GCM), auditoria sanitizada no ponto de escrita e
   retenção/exclusão LGPD. Detalhes em `docs/seguranca.md`.
-- **Barreira de qualidade**: **CI pendente de permissão**: o workflow do GitHub ainda NÃO está publicado (a integração recusou criar `.github/workflows/ci.yml` com 403, falta permissão `workflows`); até lá, os mesmos comandos (typecheck, testes com trava de cancelados, interface, build, OSV/Gitleaks/Semgrep e PostgreSQL real quando houver banco de teste) rodam localmente antes de publicar, e nenhuma publicação depende de um CI que não existe. O build do Render
+- **Barreira de qualidade**: **CI ativo no GitHub**
+  (`.github/workflows/ci.yml`, criado pelo dono pela interface em
+  24/12/2026 — a integração de publicação não tem permissão
+  `workflows` e não toca nesse arquivo): a cada push na `main`,
+  Node 24 + `npm ci`, trava anti-esquecimento de teste, typecheck,
+  suíte backend com reprovação se houver teste cancelado, interface
+  (jsdom), build de produção, scanners OSV/Gitleaks e suíte contra
+  **PostgreSQL real** em container. A auditoria completa continua
+  rodando localmente antes de publicar; o deploy do Render ainda não
+  depende do CI verde (proteção de branch/auto-deploy é passo do
+  dono no painel). O build do Render
   continua enxuto (esbuild, sem tsc — memória do plano free); tipos
   são validados localmente antes de publicar.
+- **Campo cifrado ilegível (v1.27, DATA-01)**: se um campo cifrado
+  guardado não abre (chave trocada/corrupção), ele **nunca é
+  sobrescrito com vazio** — o texto cifrado original é preservado em
+  qualquer escrita (estado da loja, completar/editar identificação),
+  telas administrativas e exportação mostram **"ilegível"** em vez de
+  vazio, e a busca por CPF avisa quando há conta ilegível/sem índice
+  em vez de afirmar inexistência. Formato e chave intactos, leitura
+  v1+v2. Na mesma versão: migração de índices HMAC com UPDATE
+  condicional (DATA-02), guardas extras da suíte PostgreSQL
+  (`CONFIRMO_RESET_BANCO_TESTE=1`, destino impresso sem credenciais,
+  regex estrita — TEST-01) e exportação de motoboys sem `SELECT *`
+  (PERF-01, relatório idêntico).
 - **Performance (Fase 3)**: leitura sem trava (`/api/estado`,
   `/api/meu`, extrato geral) — refresh não enfileira atrás de
   despacho; estado enxuto carrega pedidos ativos + janela recente

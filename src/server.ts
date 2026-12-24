@@ -80,7 +80,9 @@ import {
   cifrar,
   cpfValido,
   erroDataEncryptionKey,
-  decifrar,
+  MARCADOR_ILEGIVEL,
+  decifrarOuIlegivel,
+  decifrarResultado,
   gerarCodigoMotoboy,
   hashSensivel,
   hashesSensivel,
@@ -406,7 +408,11 @@ const lojaTrabalhada = (v: { statusVinculo: string; temHistorico?: boolean; pend
   (["pendente", "recusado"].includes(v.statusVinculo) &&
     (v.temHistorico === true || v.pendenciaFinanceira === true));
 
-const motoboyPublico = (m: Banco["motoboys"][number]) => ({ ...m, cpf: mascararCpf(m.cpf) });
+const motoboyPublico = (m: Banco["motoboys"][number]) => ({
+  ...m,
+  // DATA-01: CPF guardado ilegível aparece como "ilegível", não vazio.
+  cpf: m.cpfIlegivel ? MARCADOR_ILEGIVEL : mascararCpf(m.cpf),
+});
 const pedidoParaLoja = (p: Banco["pedidos"][number]) => {
   const {
     localizador: _l, codigoClienteDigitado: _c, codigoClienteEsperado: _e, ...resto
@@ -415,8 +421,8 @@ const pedidoParaLoja = (p: Banco["pedidos"][number]) => {
 };
 const pedidoParaMotoboy = (p: Banco["pedidos"][number]) => {
   const {
-    localizador: _l, codigoClienteDigitado: _c, codigoClienteEsperado: _e,
-    codigoDevolucao: _d, itensIfood: _i, ...resto
+    localizador: _l, localizadorIlegivel: _li, codigoClienteDigitado: _c,
+    codigoClienteEsperado: _e, codigoDevolucao: _d, itensIfood: _i, ...resto
   } = p;
   return resto;
 };
@@ -821,7 +827,7 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
             senhaTemporaria: false,
           },
           conta: mb.contaMascarada(conta),
-          codigoIdentificador: decifrar(conta.codigo_cifrado),
+          codigoIdentificador: decifrarOuIlegivel(conta.codigo_cifrado),
           aviso:
             "Conta criada. Informe seu código identificador à loja onde você " +
             "vai trabalhar: ela envia o convite e você aceita aqui no aplicativo.",
@@ -1518,7 +1524,13 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
         if (metodo === "GET" && caminho === "/api/plataforma/motoboys") {
           const busca = url.searchParams.get("busca") ?? "";
           const motoboys = await mb.listarMotoboysPlataforma(pool, busca);
-          return responder(res, 200, { motoboys, total: motoboys.length });
+          // DATA-01: busca por CPF que não acha não afirma inexistência
+          // se houver conta com CPF ilegível/sem índice.
+          const avisoBusca = await mb.avisoBuscaCpf(pool, busca, motoboys.length);
+          return responder(res, 200, {
+            motoboys, total: motoboys.length,
+            ...(avisoBusca ? { avisoBusca } : {}),
+          });
         }
         // Mensagens ao suporte de motoboys bloqueados: quem
         // enviou, quando, texto e se a conta segue bloqueada — para o
@@ -3631,7 +3643,7 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
           const agoraIso = agora();
           return {
             conta: mb.contaMascarada(conta),
-            codigoIdentificador: decifrar(conta.codigo_cifrado),
+            codigoIdentificador: decifrarOuIlegivel(conta.codigo_cifrado),
             finalidadeCadastro: mb.FINALIDADE_CADASTRO,
             lojaAtivaId: conta.loja_ativa_id ?? undefined,
             vinculos: vinculos.filter((v) => ["ativo", "suspenso"].includes(v.statusVinculo)),
@@ -3672,7 +3684,20 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
           if (corpo.aceiteTermos !== true) {
             return responder(res, 400, { erro: "É preciso aceitar os termos para completar a identificação." });
           }
-          const cpfGuardado = decifrar(conta.cpf_cifrado);
+          const cpfGuardadoResultado = decifrarResultado(conta.cpf_cifrado);
+          const cpfEnviado = typeof corpo.cpf === "string" &&
+            corpo.cpf.replace(/\D/g, "");
+          // DATA-01: CPF guardado ilegível e formulário sem CPF: pede o
+          // CPF explicitamente em vez de falhar como "CPF inválido" ou
+          // sobrescrever o cifrado com vazio. Com CPF enviado, o valor
+          // novo explícito substitui (correção deliberada).
+          if (cpfGuardadoResultado.ilegivel && !cpfEnviado) {
+            return responder(res, 400, {
+              erro: "Seu CPF guardado está ilegível no sistema. Informe o CPF para completar a identificação.",
+              cpfIlegivel: true,
+            });
+          }
+          const cpfGuardado = cpfGuardadoResultado.valor;
           const dados = mb.validarIdentificacao({
             ...corpo,
             nome: (typeof corpo.nome === "string" && corpo.nome.trim()) ? corpo.nome : conta.nome,
@@ -3687,17 +3712,19 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
           if (jaCpf.rows.length)
             return responder(res, 409, { erro: ERRO_CADASTRO_GENERICO });
           await pool.query(
+            // cnh_cifrada (coluna legada) NÃO é tocada: CPF só, sem CNH,
+            // e campo guardado nunca é apagado por esta escrita.
             `UPDATE contas_motoboy SET nome = $2, email = $3, cpf_cifrado = $4,
                cpf_hash = $5, data_nascimento_cifrada = $6, endereco_cifrado = $7,
-               cnh_cifrada = $8, placa = $9, identificacao_pendente = false,
-               termos_aceitos_em = COALESCE(termos_aceitos_em, $10),
-               termos_versao = COALESCE(termos_versao, $11), atualizado_em = $10
+               placa = $8, identificacao_pendente = false,
+               termos_aceitos_em = COALESCE(termos_aceitos_em, $9),
+               termos_versao = COALESCE(termos_versao, $10), atualizado_em = $9
              WHERE id = $1`,
             [
               contaMotoboyId, dados.nome, dados.email ?? conta.email,
               cifrar(dados.cpf), hashSensivel(dados.cpf, "cpf"),
               cifrar(dados.dataNascimento), cifrar(JSON.stringify(dados.endereco)),
-              "", dados.placa, agora(), mb.TERMOS_VERSAO,
+              dados.placa, agora(), mb.TERMOS_VERSAO,
             ],
           );
           await db.auditar(pool, null, contaMotoboyId, "motoboy.identificacao_completada", {});
@@ -3714,13 +3741,27 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
             });
           }
           const atual = mb.contaCompleta(conta);
+          // DATA-01: campo guardado ilegível não bloqueia editar o resto
+          // nem é sobrescrito. CPF não é gravado nesta rota; nascimento/
+          // endereço ilegíveis e não reenviados mantêm o cifrado original
+          // byte a byte. Os valores de preenchimento abaixo servem SÓ
+          // para a validação dos demais campos e nunca são persistidos
+          // (a gravação usa o cifrado original nesses casos).
+          const cpfIlegivel = decifrarResultado(conta.cpf_cifrado).ilegivel;
+          const nascIlegivel =
+            decifrarResultado(conta.data_nascimento_cifrada).ilegivel;
+          const endIlegivel = decifrarResultado(conta.endereco_cifrado).ilegivel;
           const dados = mb.validarIdentificacao({
             nome: corpo.nome ?? atual.nome,
             telefone: conta.telefone,
             email: corpo.email ?? atual.email,
-            cpf: atual.cpf,
-            dataNascimento: corpo.dataNascimento ?? atual.dataNascimento,
-            endereco: corpo.endereco ?? atual.endereco,
+            cpf: cpfIlegivel ? "52998224725" : atual.cpf,
+            dataNascimento: corpo.dataNascimento ??
+              (nascIlegivel ? "1990-01-01" : atual.dataNascimento),
+            endereco: corpo.endereco ?? (endIlegivel
+              ? { logradouro: "ilegível", numero: "0", bairro: "ilegível",
+                  cidade: "ilegível", uf: "DF", cep: "70000000" }
+              : atual.endereco),
             placa: corpo.placa ?? atual.placa,
           });
           await pool.query(
@@ -3729,7 +3770,12 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
                placa = $6, atualizado_em = $7 WHERE id = $1`,
             [
               contaMotoboyId, dados.nome, dados.email ?? null,
-              cifrar(dados.dataNascimento), cifrar(JSON.stringify(dados.endereco)),
+              corpo.dataNascimento === undefined && nascIlegivel
+                ? conta.data_nascimento_cifrada
+                : cifrar(dados.dataNascimento),
+              corpo.endereco === undefined && endIlegivel
+                ? conta.endereco_cifrado
+                : cifrar(JSON.stringify(dados.endereco)),
               dados.placa, agora(),
             ],
           );
@@ -3990,7 +4036,7 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
             semLojaAtiva: true,
             loja: null,
             eu: conta ? mb.contaMascarada(conta) : null,
-            codigoIdentificador: conta ? decifrar(conta.codigo_cifrado) : "",
+            codigoIdentificador: conta ? decifrarOuIlegivel(conta.codigo_cifrado) : "",
             identificacaoPendente: conta?.identificacao_pendente === true,
             vinculos: vinculos.filter((v) => ["ativo", "suspenso"].includes(v.statusVinculo)),
             convites: vinculos.filter((v) => v.statusVinculo === "pendente" && (!v.conviteExpiraEm || v.conviteExpiraEm > agora())),
@@ -4081,7 +4127,7 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
           solicitacoesTodas: pendenciasMeu.solicitacoes,
           totalADevolverTodas: pendenciasMeu.totalADevolver,
           semLojaAtiva: false,
-          codigoIdentificador: contaMeu ? decifrar(contaMeu.codigo_cifrado) : "",
+          codigoIdentificador: contaMeu ? decifrarOuIlegivel(contaMeu.codigo_cifrado) : "",
           identificacaoPendente: contaMeu?.identificacao_pendente === true,
           vinculos: vinculosMeu.filter((v) => ["ativo", "suspenso"].includes(v.statusVinculo)),
           convites: vinculosMeu.filter((v) => v.statusVinculo === "pendente" && (!v.conviteExpiraEm || v.conviteExpiraEm > agora())),

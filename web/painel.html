@@ -1807,7 +1807,8 @@ function cardPedido(p, ehAdmin){
       <div class="detalhes">${esc(p.itensResumo)}<br>${esc(p.endereco)} · ${esc(p.bairro)}<br>
         Pedido <b>${brl(p.valorPedido)}</b>${p.valorRota?` · rota <b>${brl(p.valorRota)}</b>`:''}
         ${(p.distanciaChegadaM??0)>300?`<br>⚠ CHEGUEI a <b>${p.distanciaChegadaM} m</b> do cliente (sinal, conferir)`:''}
-        ${(p.distanciaConfirmacaoM??0)>300?`<br>⚠ Entrega confirmada a <b>${p.distanciaConfirmacaoM} m</b> do cliente (sinal, conferir)`:''}</div>
+        ${(p.distanciaConfirmacaoM??0)>300?`<br>⚠ Entrega confirmada a <b>${p.distanciaConfirmacaoM} m</b> do cliente (sinal, conferir)`:''}
+        ${p.localizadorIlegivel?`<br>⚠ Localizador do pedido <b>ilegível</b> no sistema (dado guardado preservado; fale com o suporte)`:''}</div>
       ${p.observacaoCliente?`<div class="obs"><b>Obs. do cliente:</b> ${esc(p.observacaoCliente)}</div>`:''}
       ${p.status==='devolucao_pendente'?`
         <div class="rodape"><span class="aviso-cancelado">${ICO.alerta} Cancelado já despachado — o motoboy precisa retornar com o pedido para devolver na loja.</span></div>

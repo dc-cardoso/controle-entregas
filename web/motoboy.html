@@ -1642,7 +1642,9 @@ function renderLojas(){
     : `<span><b>Sem loja ativa.</b> Escolha onde trabalhar.</span>
        <button class="sec" onclick="trocarAba('lojas')">Lojas</button>`;
   // Código identificador só em Configurações (não na tela inicial).
-  $('codigoConfig').innerHTML = dados.codigoIdentificador
+  $('codigoConfig').innerHTML = dados.codigoIdentificador === 'ilegível'
+    ? `<div class="codigo-config"><small>Seu código identificador está <b>ilegível</b> no sistema (dado guardado preservado). Gere um código novo abaixo ou fale com o suporte.</small></div>`
+    : dados.codigoIdentificador
     ? `<div class="codigo-config"><small>Seu código identificador — informe à loja para ela te convidar</small>
        <div class="codigo-grande">${esc(dados.codigoIdentificador)}</div>
        <small>Ele não é sua senha e não dá acesso à sua conta.</small></div>` : '';

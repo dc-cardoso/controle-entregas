@@ -1337,7 +1337,11 @@ async function buscarMotoboys(){
   }catch(e){ toast(e.message,true); return; }
   motoboysPlataforma = d.motoboys || [];
   $('resumoMotoboys').textContent = '(' + motoboysPlataforma.length + ')';
-  $('listaMotoboys').innerHTML = motoboysPlataforma.map(m=>`
+  // DATA-01: busca por CPF sem resultado pode esconder conta com CPF
+  // ilegível/sem índice — o servidor avisa em vez de afirmar inexistência.
+  const avisoBusca = d.avisoBusca
+    ? `<p class="muted" role="alert">⚠ ${esc(d.avisoBusca)}</p>` : '';
+  $('listaMotoboys').innerHTML = avisoBusca + (motoboysPlataforma.map(m=>`
     <div class="motoboy"><div class="cab">
       <span class="nome">${esc(m.nome)}</span>
       <span class="placa">${esc(m.placa || '')}</span>
@@ -1350,7 +1354,7 @@ async function buscarMotoboys(){
       <div class="rodape">
         <button class="sec mini" onclick="abrirFichaMotoboy('${m.id}')">Abrir ficha</button>
       </div></div>`).join('')
-    || '<p class="muted">Nenhum motoboy encontrado.</p>';
+    || (avisoBusca ? '' : '<p class="muted">Nenhum motoboy encontrado.</p>'));
 }
 async function abrirFichaMotoboy(id){
   try{

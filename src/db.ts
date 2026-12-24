@@ -15,7 +15,8 @@ import { statusAssinatura, type AssinaturaLoja } from "./assinatura-status.js";
 import type { Banco, Usuario } from "./tipos.js";
 import { agora, logErroSanitizado, novoId } from "./util.js";
 import {
-  cifrar, cpfValido, decifrar, gerarCodigoMotoboy, hashSensivel, hashesSensivel, hashToken,
+  cifrar, cpfValido, decifrar, decifrarResultado, gerarCodigoMotoboy,
+  hashSensivel, hashesSensivel, hashToken,
   novoTokenSessao,
 } from "./seguranca.js";
 import { hashSenhaAsync, verificarSenhaAsync } from "./seguranca.js";
@@ -1105,6 +1106,7 @@ export async function carregarLoja(
       telefone: m.conta_telefone ?? m.telefone,
       placa: m.conta_placa ?? m.placa,
       cpf: decifrar(m.conta_cpf_cifrado ?? m.cpf_cifrado),
+      cpfIlegivel: decifrarResultado(m.conta_cpf_cifrado ?? m.cpf_cifrado).ilegivel || undefined,
       ativoHoje: m.ativo_hoje,
       status: m.status,
       ordemFila: m.ordem_fila,
@@ -1137,6 +1139,7 @@ export async function carregarLoja(
       id: p.id,
       codigo: p.codigo,
       localizador: decifrar(p.localizador_cifrado),
+      localizadorIlegivel: decifrarResultado(p.localizador_cifrado).ilegivel || undefined,
       ifoodOrderId: p.ifood_order_id ?? undefined,
       cliente: p.cliente,
       itensResumo: p.itens_resumo,
@@ -1503,6 +1506,40 @@ export async function salvarLoja(
   const motoboysNovos = antes
     ? motoboysAlterados.filter((m) => !antes.motoboys.has(m.id))
     : motoboysAlterados;
+  // DATA-01: campo cifrado ilegível NUNCA é regravado como vazio. Se o
+  // valor em memória está vazio porque a leitura falhou, o texto
+  // cifrado original guardado é preservado byte a byte; valor novo
+  // explícito (não vazio) sobrescreve normalmente, e limpar um campo
+  // legível continua limpando.
+  const cifrarPreservandoIlegivel = (
+    claro: string | undefined, original: unknown, vazio: string | null,
+  ): string | null =>
+    claro
+      ? cifrar(claro)
+      : typeof original === "string" && original &&
+          decifrarResultado(original).ilegivel
+        ? original
+        : vazio;
+  // Vínculo novo sem CPF em memória (conta com CPF ilegível): copia o
+  // cifrado original da conta/vínculo antigo em vez de gravar "".
+  const cpfOriginalPorMotoboy = new Map<string, string>();
+  for (const m of motoboysNovos) {
+    if (m.cpf) continue;
+    const conta = m.contaId
+      ? (await tx.query(
+          "SELECT cpf_cifrado FROM contas_motoboy WHERE id = $1", [m.contaId],
+        )).rows[0]
+      : undefined;
+    const vinculo = conta?.cpf_cifrado
+      ? undefined
+      : (await tx.query(
+          "SELECT cpf_cifrado FROM motoboys WHERE id = $1", [m.id],
+        )).rows[0];
+    const original = conta?.cpf_cifrado ?? vinculo?.cpf_cifrado;
+    if (typeof original === "string" && original) {
+      cpfOriginalPorMotoboy.set(m.id, original);
+    }
+  }
   await upsertEmLote(
     tx,
     "motoboys",
@@ -1513,7 +1550,9 @@ export async function salvarLoja(
      "ultima_atividade_em", "desligado_em", "desligado_por", "desligamento_motivo",
      "bloqueado_pelo_motoboy", "aviso_15_dias_em"],
     motoboysNovos.map((m) => [
-      m.id, lojaId, m.nome, m.telefone, m.placa, cifrar(m.cpf), m.ativoHoje, m.status,
+      m.id, lojaId, m.nome, m.telefone, m.placa,
+      cifrarPreservandoIlegivel(m.cpf, cpfOriginalPorMotoboy.get(m.id), "") ?? "",
+      m.ativoHoje, m.status,
       m.ordemFila, m.diaria, m.diariaAlteradaEm ?? null, m.diariaAlteradaPor ?? null,
       m.localizacao ? JSON.stringify(m.localizacao) : null,
       m.desativado === true, m.desativadoEm ?? null, m.desativadoPor ?? null,
@@ -1549,6 +1588,23 @@ export async function salvarLoja(
     }
   }
   await apagarRemovidos(tx, "motoboys", lojaId, removidos(b.motoboys, antes?.motoboys, (m) => m.id));
+  // DATA-01 (pedidos): o upsert regrava todas as colunas do pedido
+  // alterado a partir da memória; sem isto, localizador/códigos
+  // ilegíveis (carregados como "") seriam sobrescritos com vazio/null
+  // na primeira escrita qualquer. Busca os cifrados atuais dos
+  // alterados e preserva os ilegíveis.
+  const pedidosAlterados = alterados(b.pedidos, antes?.pedidos, (p) => p.id);
+  const cifradosOriginaisPedido = new Map<string, any>();
+  if (pedidosAlterados.length) {
+    const marcadores = pedidosAlterados.map((_, i) => `$${i + 2}`).join(",");
+    const { rows } = await tx.query(
+      `SELECT id, localizador_cifrado, codigo_cliente_cifrado,
+              codigo_devolucao_cifrado, codigo_cliente_esperado_cifrado
+         FROM pedidos WHERE loja_id = $1 AND id IN (${marcadores})`,
+      [lojaId, ...pedidosAlterados.map((p) => p.id)],
+    );
+    for (const r of rows) cifradosOriginaisPedido.set(r.id, r);
+  }
   await upsertEmLote(
     tx,
     "pedidos",
@@ -1562,23 +1618,29 @@ export async function salvarLoja(
      "codigo_devolucao_cifrado", "pagamento_rota_cancelada", "localizacao_errada",
      "cancelamento_ifood", "itens_ifood", "conclusao_ifood", "ultimo_evento_ifood",
      "codigo_cliente_esperado_cifrado", "codigo_bloqueado_ate", "encerramento_manual", "retornos_despacho", "valor_a_cobrar", "nao_devolucao", "logistica"],
-    alterados(b.pedidos, antes?.pedidos, (p) => p.id).map((p) => [
-      p.id, lojaId, p.codigo, cifrar(p.localizador), p.ifoodOrderId ?? null, p.cliente,
+    pedidosAlterados.map((p) => [
+      p.id, lojaId, p.codigo,
+      cifrarPreservandoIlegivel(
+        p.localizador, cifradosOriginaisPedido.get(p.id)?.localizador_cifrado, "") ?? "",
+      p.ifoodOrderId ?? null, p.cliente,
       p.itensResumo, p.endereco, p.bairro, p.lat, p.lng, p.pagamento, p.trocoPara ?? null,
       p.valorPedido, p.temBebida, p.bebidaSugerida, p.observacaoCliente, p.observacaoLoja,
       p.observacaoLojaAutor ?? null, p.observacaoLojaEm ?? null, p.status, p.motoboyId ?? null,
       p.ordemEntrega ?? null, p.valorRota ?? null, p.tabelaVersao ?? null, p.criadoEm,
       p.despachadoEm ?? null, p.entregueEm ?? null,
-      p.codigoClienteDigitado ? cifrar(p.codigoClienteDigitado) : null,
+      cifrarPreservandoIlegivel(p.codigoClienteDigitado,
+        cifradosOriginaisPedido.get(p.id)?.codigo_cliente_cifrado, null),
       p.distanciaConfirmacaoM ?? null, p.distanciaChegadaM ?? null, p.tentativasCodigo, p.valorRecebido ?? null,
-      p.codigoDevolucao ? cifrar(p.codigoDevolucao) : null,
+      cifrarPreservandoIlegivel(p.codigoDevolucao,
+        cifradosOriginaisPedido.get(p.id)?.codigo_devolucao_cifrado, null),
       p.pagamentoRotaCancelada ? JSON.stringify(p.pagamentoRotaCancelada) : null,
       p.localizacaoErrada ? JSON.stringify(p.localizacaoErrada) : null,
       p.cancelamentoIfood ? JSON.stringify(p.cancelamentoIfood) : null,
       p.itensIfood ? JSON.stringify(p.itensIfood) : null,
       p.conclusaoIfood ? JSON.stringify(p.conclusaoIfood) : null,
       p.ultimoEventoIfood ? JSON.stringify(p.ultimoEventoIfood) : null,
-      p.codigoClienteEsperado ? cifrar(p.codigoClienteEsperado) : null,
+      cifrarPreservandoIlegivel(p.codigoClienteEsperado,
+        cifradosOriginaisPedido.get(p.id)?.codigo_cliente_esperado_cifrado, null),
       p.codigoBloqueadoAte ?? null,
       p.encerramentoManual ? JSON.stringify(p.encerramentoManual) : null,
       p.retornosDespacho ? JSON.stringify(p.retornosDespacho) : null,
@@ -1868,11 +1930,23 @@ export async function migrarIndicesHmacV2(
       else ilegiveis += 1;
     }
     if (mudou) {
-      await pool.query(
-        "UPDATE contas_motoboy SET cpf_hash = $2, codigo_hash = $3 WHERE id = $1",
-        [r.id, cpfHash, codigoHash],
+      // DATA-02: UPDATE condicional (equivalente a IS NOT DISTINCT
+      // FROM, forma que o pg-mem da suíte rápida também aceita) — só
+      // grava se os hashes antigos
+      // continuarem os que foram lidos. Se outra instância alterou a
+      // conta no meio (CPF/código novos), a linha fica intacta e a
+      // próxima subida migra a partir do valor novo; busca dual
+      // v1+v2 cobre o intervalo. Sem lotes/SKIP LOCKED: a migração
+      // roda na transação de migrar() sob advisory lock, antes do listen.
+      const atualizado = await pool.query(
+        `UPDATE contas_motoboy SET cpf_hash = $2, codigo_hash = $3
+          WHERE id = $1
+            AND (cpf_hash = $4 OR (cpf_hash IS NULL AND $4 IS NULL))
+            AND (codigo_hash = $5 OR (codigo_hash IS NULL AND $5 IS NULL))
+          RETURNING id`,
+        [r.id, cpfHash, codigoHash, r.cpf_hash ?? null, r.codigo_hash ?? null],
       );
-      migrados += 1;
+      if (atualizado.rows.length) migrados += 1;
     }
   }
   if (migrados || ilegiveis) {
@@ -1991,14 +2065,18 @@ export async function statusConexaoIfoodLoja(
   lojaId: string,
 ): Promise<{ conectado: boolean; precisaReconectar: boolean; conectadoEm: string | null }> {
   const { rows } = await pool.query(
-    "SELECT status, conectado_em FROM ifood_conexoes WHERE loja_id = $1",
+    "SELECT status, conectado_em, refresh_token_cifrado FROM ifood_conexoes WHERE loja_id = $1",
     [lojaId],
   );
   const r = rows[0];
   if (!r) return { conectado: false, precisaReconectar: false, conectadoEm: null };
+  // DATA-01: token guardado ilegível não é "conectado" — a tela pede
+  // reconexão; o cifrado continua preservado até a reautorização gravar
+  // um token novo explícito.
+  const tokenIlegivel = decifrarResultado(r.refresh_token_cifrado).ilegivel;
   return {
-    conectado: r.status !== "falha",
-    precisaReconectar: r.status === "falha",
+    conectado: r.status !== "falha" && !tokenIlegivel,
+    precisaReconectar: r.status === "falha" || tokenIlegivel,
     conectadoEm: r.conectado_em ?? null,
   };
 }

@@ -4,11 +4,10 @@
 // isolamento multi-loja, concorrência básica na trava da loja e
 // idempotência por índice único.
 //
-// Roda SÓ com DATABASE_URL_TESTE apontando para um banco local de teste
-// (nome com "teste"/"test"): a suíte apaga e recria o schema public.
-// Sem a variável, falha de propósito — nunca "passa" pulando.
-//   DATABASE_URL_TESTE=postgres://...@127.0.0.1:5432/rotacerta_teste \
-//     npm run test:postgres
+// Roda SÓ com DATABASE_URL_TESTE local de teste +
+// CONFIRMO_RESET_BANCO_TESTE=1 (guardas em guarda-banco-teste.ts):
+// a suíte apaga e recria o schema public. Sem as variáveis, falha de
+// propósito — nunca "passa" pulando. DATABASE_URL não é fallback.
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import pg from "pg";
@@ -16,14 +15,17 @@ import * as db from "../src/db.js";
 import * as dom from "../src/dominio.js";
 import { bancoSeed } from "../tests/seed.js";
 import { agora, novoId } from "../src/util.js";
+import {
+  descricaoDestinoBancoTeste, validarDestinoBancoTeste,
+} from "./guarda-banco-teste.js";
 
-const url = process.env.DATABASE_URL_TESTE ?? "";
-if (!url) throw new Error("DATABASE_URL_TESTE não definida (banco local de teste)");
-const parsed = new URL(url);
-if (!["127.0.0.1", "localhost"].includes(parsed.hostname))
-  throw new Error("DATABASE_URL_TESTE precisa ser local — a suíte recria o schema");
-if (!/test/.test(parsed.pathname))
-  throw new Error("DATABASE_URL_TESTE precisa nomear um banco de teste (…test…)");
+// Guardas (TEST-01, guarda-banco-teste.ts): DATABASE_URL_TESTE própria
+// sem fallback, CONFIRMO_RESET_BANCO_TESTE=1, host local estrito, nome
+// de banco de teste estrito — tudo conferido antes de conectar, e o
+// destino (sem credenciais) impresso antes do DROP.
+const destino = validarDestinoBancoTeste();
+const url = destino.url;
+console.log(descricaoDestinoBancoTeste(destino));
 
 const pool = new pg.Pool({ connectionString: url, max: 10 }) as unknown as db.PoolMinimo;
 const LOJA_A = "loja-pg-a";

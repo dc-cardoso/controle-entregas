@@ -4,7 +4,8 @@ Versão vigente: a do `package.json` / `GET /api/saude`. Esta matriz é
 leve de propósito: aponta onde cada garantia mora e qual teste a
 protege. Teste rápido = `npm test` (pg-mem); interface =
 `npm run test:ui`; banco real = `npm run test:postgres` (com banco de teste local;
-CI no GitHub está **pendente de permissão** `workflows`).
+CI no GitHub **ativo** desde 24/12/2026, `.github/workflows/ci.yml`
+criado pelo dono pela interface).
 
 | Requisito / garantia | Módulo principal | Teste |
 |---|---|---|
@@ -69,3 +70,8 @@ CI no GitHub está **pendente de permissão** `workflows`).
   plano aguardando eventos por long-poll (aviso fixo discreto). FCM
   não está ativo — depende de projeto Firebase do dono. Se o Android
   matar o app ou houver parada forçada, nada chega até reabrir.
+| Campo cifrado ilegível preservado (nunca sobrescrito com vazio), marcador "ilegível", busca por CPF avisa sem índice | `src/seguranca.ts` (`decifrarResultado`), `src/db.ts`, `src/motoboys.ts`, `src/exportacao-motoboys.ts`, telas | `tests/v127-enxuta.test.ts` |
+| Migração HMAC v1→v2 condicional (concorrência não sobrescrita), idempotente, busca dual | `src/db.ts` (`migrarIndicesHmacV2`) | `tests/v127-enxuta.test.ts`, `tests/v126-fases3-5.test.ts` |
+| Guardas da suíte PostgreSQL real (confirmação explícita, destino sem credencial, regex estrita, sem fallback) | `tests-integracao/guarda-banco-teste.ts` | `tests/v127-enxuta.test.ts` |
+| Exportação de motoboys sem `SELECT *`, relatório idêntico, ilegível marcado | `src/exportacao-motoboys.ts` | `tests/v127-enxuta.test.ts`, `tests/v119-assinatura-exportacao.test.ts` |
+| CI no GitHub a cada push (qualidade + PostgreSQL real + scanners) | `.github/workflows/ci.yml` (dono, pela interface) | workflow no GitHub; mesmos comandos locais |

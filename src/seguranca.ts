@@ -234,22 +234,40 @@ function logarFalhaDecifrar(motivo: string): void {
   if (agoraMs - (ultimoLogDecifrar.get(motivo) ?? 0) < 60_000) return;
   ultimoLogDecifrar.set(motivo, agoraMs);
   console.error(
-    `[seguranca] decifrar falhou (${motivo}): campo cifrado tratado como vazio. ` +
-      "Confira se a DATA_ENCRYPTION_KEY é a mesma usada ao gravar.",
+    `[seguranca] decifrar falhou (${motivo}): campo cifrado ilegível ` +
+      "preservado (não sobrescrito com vazio). Confira se a " +
+      "DATA_ENCRYPTION_KEY é a mesma usada ao gravar.",
   );
 }
 
-export function decifrar(guardado: string | null | undefined): string {
-  if (!guardado) return "";
+// DATA-01: resultado explícito da leitura de um campo cifrado. Quem
+// regrava (carregarLoja -> salvarLoja, completar/editar identificação)
+// usa `ilegivel` para PRESERVAR o texto cifrado original em vez de
+// sobrescrevê-lo com vazio — sem isso, uma chave trocada/corrupção
+// viraria perda irreversível na próxima escrita qualquer. Formato e
+// chave não mudam; leitura v1 e v2 preservadas; os chamadores antigos
+// de decifrar() continuam com o mesmo contrato ("" em falha).
+export interface ResultadoDecifrar {
+  valor: string;
+  /** Há texto cifrado guardado, mas ele não abre (chave/tag/formato). */
+  ilegivel: boolean;
+  /** Nada guardado (null/undefined/""): vazio de verdade, não falha. */
+  vazio: boolean;
+}
+
+export function decifrarResultado(
+  guardado: string | null | undefined,
+): ResultadoDecifrar {
+  if (!guardado) return { valor: "", ilegivel: false, vazio: true };
   const [versao, ivB64, tagB64, dadosB64] = guardado.split(".");
   if ((versao !== "v1" && versao !== "v2") || !ivB64 || !tagB64 || !dadosB64) {
     logarFalhaDecifrar("formato inválido");
-    return "";
+    return { valor: "", ilegivel: true, vazio: false };
   }
   const tag = Buffer.from(tagB64, "base64");
   if (tag.length !== TAMANHO_TAG_GCM) {
     logarFalhaDecifrar("tag GCM com tamanho inválido");
-    return "";
+    return { valor: "", ilegivel: true, vazio: false };
   }
   try {
     const chave = versao === "v2" ? subchavesV2().cifrar : chaveDados();
@@ -257,17 +275,37 @@ export function decifrar(guardado: string | null | undefined): string {
       authTagLength: TAMANHO_TAG_GCM,
     });
     decipher.setAuthTag(tag);
-    return Buffer.concat([
+    const valor = Buffer.concat([
       decipher.update(Buffer.from(dadosB64, "base64")),
       decipher.final(),
     ]).toString("utf8");
+    return { valor, ilegivel: false, vazio: false };
   } catch {
-    // Registro corrompido/chave trocada: campo ilegível vira vazio em vez
-    // de derrubar a loja inteira com 500 a cada carregamento — mas loga.
+    // Registro corrompido/chave trocada: ilegível explícito em vez de
+    // derrubar a loja inteira com 500 a cada carregamento — mas loga
+    // (só o motivo, nunca o conteúdo) e quem regrava preserva o original.
     logarFalhaDecifrar("autenticação GCM/chave");
-    return "";
+    return { valor: "", ilegivel: true, vazio: false };
   }
 }
+
+export function decifrar(guardado: string | null | undefined): string {
+  return decifrarResultado(guardado).valor;
+}
+
+// Marcador de exibição: tela/exportação mostram "ilegível" em vez de
+// vazio silencioso quando há dado guardado que não abre. Vazio de
+// verdade continua "" (não é falha criptográfica).
+export const MARCADOR_ILEGIVEL = "ilegível";
+export function decifrarOuIlegivel(
+  guardado: string | null | undefined,
+): string {
+  const r = decifrarResultado(guardado);
+  return r.ilegivel ? MARCADOR_ILEGIVEL : r.valor;
+}
+export const cifradoIlegivel = (
+  guardado: string | null | undefined,
+): boolean => decifrarResultado(guardado).ilegivel;
 
 // ------------------------------------------- identificação do motoboy
 // CPF: validação completa dos dois dígitos verificadores (D3 alterada:

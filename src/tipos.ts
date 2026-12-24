@@ -61,6 +61,7 @@ export interface Motoboy {
   telefone: string;
   placa: string;
   cpf: string; // guardado completo só no banco; exibido mascarado (LGPD)
+  cpfIlegivel?: boolean; // há CPF cifrado guardado que não abre (DATA-01): tela mostra "ilegível"
   ativoHoje: boolean;
   status: StatusMotoboy;
   ordemFila: number; // posição na fila de espera
@@ -189,6 +190,7 @@ export interface Pedido {
   id: string;
   codigo: string; // código em destaque da comanda/nota (ex.: "1234")
   localizador: string; // código localizador do iFood — interno, motoboy não digita
+  localizadorIlegivel?: boolean; // localizador cifrado guardado que não abre (DATA-01)
   ifoodOrderId?: string; // id oficial quando vier da API
   cliente: string;
   itensResumo: string;

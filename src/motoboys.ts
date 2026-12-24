@@ -18,7 +18,10 @@ import {
   ErroValidacao,
   cifrar,
   cpfValido,
+  MARCADOR_ILEGIVEL,
   decifrar,
+  decifrarOuIlegivel,
+  decifrarResultado,
   gerarCodigoMotoboy,
   hashSensivel,
   hashesSensivel,
@@ -172,16 +175,20 @@ export async function buscarContaPorCodigo(
 
 // Visão mascarada (padrão em qualquer tela de loja/plataforma).
 export function contaMascarada(c: LinhaConta) {
-  const cpf = decifrar(c.cpf_cifrado);
-  const nascimento = decifrar(c.data_nascimento_cifrada);
+  // DATA-01: campo guardado ilegível aparece como "ilegível" na tela
+  // administrativa, nunca como vazio/***(que pareceria "não cadastrado").
+  const cpf = decifrarResultado(c.cpf_cifrado);
+  const nascimento = decifrarResultado(c.data_nascimento_cifrada);
   return {
     id: c.id,
     nome: c.nome,
     telefone: c.telefone,
     email: c.email ?? undefined,
     placa: c.placa,
-    cpf: mascararCpf(cpf),
-    dataNascimento: nascimento ? `**/**/${nascimento.slice(0, 4)}` : "",
+    cpf: cpf.ilegivel ? MARCADOR_ILEGIVEL : mascararCpf(cpf.valor),
+    dataNascimento: nascimento.ilegivel
+      ? MARCADOR_ILEGIVEL
+      : nascimento.valor ? `**/**/${nascimento.valor.slice(0, 4)}` : "",
     ativo: c.ativo !== false,
     bloqueado: Boolean(c.bloqueado_em),
     bloqueadoEm: c.bloqueado_em ?? undefined,
@@ -196,14 +203,16 @@ export function contaMascarada(c: LinhaConta) {
 // Visão completa — só para o próprio motoboy ou com senha+motivo+auditoria.
 export function contaCompleta(c: LinhaConta) {
   const parse = (s: string) => {
-    try { return JSON.parse(decifrar(s) || "{}"); } catch { return {}; }
+    const r = decifrarResultado(s);
+    if (r.ilegivel) return MARCADOR_ILEGIVEL;
+    try { return JSON.parse(r.valor || "{}"); } catch { return {}; }
   };
   return {
     ...contaMascarada(c),
-    cpf: decifrar(c.cpf_cifrado),
-    dataNascimento: decifrar(c.data_nascimento_cifrada),
+    cpf: decifrarOuIlegivel(c.cpf_cifrado),
+    dataNascimento: decifrarOuIlegivel(c.data_nascimento_cifrada),
     endereco: parse(c.endereco_cifrado),
-    codigoIdentificador: decifrar(c.codigo_cifrado),
+    codigoIdentificador: decifrarOuIlegivel(c.codigo_cifrado),
     termosAceitosEm: c.termos_aceitos_em ?? undefined,
     termosVersao: c.termos_versao ?? undefined,
   };
@@ -711,3 +720,28 @@ export async function fichaMotoboyPlataforma(pool: db.Consultavel, contaId: stri
 }
 
 export { normalizarCodigoMotoboy };
+
+// DATA-01 (busca): a busca por CPF usa o índice HMAC; conta com CPF
+// cifrado ilegível e sem índice (cpf_hash nulo) não é encontrada por
+// ela. "Não encontrado" não pode afirmar inexistência confirmada
+// nesse caso — devolve o aviso para a tela administrativa.
+export async function avisoBuscaCpf(
+  pool: db.Consultavel, busca: string, encontrados: number,
+): Promise<string | undefined> {
+  const digitos = busca.replace(/\D/g, "");
+  if (encontrados > 0 || digitos.length !== 11 || !cpfValido(digitos)) {
+    return undefined;
+  }
+  // (Filtro em JS: IS NULL/COUNT divergem no pg-mem da suíte rápida;
+  // a base de contas é pequena e a busca administrativa é rara.)
+  const { rows } = await pool.query(
+    "SELECT cpf_hash FROM contas_motoboy WHERE cpf_cifrado <> ''",
+  );
+  const n = rows.filter((r) => !r.cpf_hash).length;
+  if (!n) return undefined;
+  return (
+    `Nenhum motoboy encontrado por este CPF, mas há ${n} conta(s) com ` +
+    "CPF guardado ilegível/sem índice de busca — a busca por CPF não " +
+    "alcança essas contas. Procure por nome ou telefone."
+  );
+}

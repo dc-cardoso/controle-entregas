@@ -253,9 +253,11 @@ informa a loja como fonte de verdade.
   long-poll; FCM não está ativo (depende de projeto Firebase do dono).
 - **APK mínimo e aliases**: ver `docs/rastreabilidade.md` (mínimo
   v1.23; aliases não removem antes de 2027-06-24 e só com aviso).
-- **CI pendente de permissão**: o workflow do GitHub ainda NÃO está
-  publicado (403 ao criar `.github/workflows/ci.yml`, falta permissão
-  `workflows`). Até lá, typecheck, testes com trava de cancelados,
-  interface, build, scanners e PostgreSQL real (com banco de teste)
-  rodam localmente antes de publicar; deploy não depende de CI
-  inexistente.
+- **CI ativo no GitHub** (`.github/workflows/ci.yml`, criado pelo
+  dono pela interface em 24/12/2026; a integração de publicação não
+  tem permissão `workflows` e não toca no arquivo): typecheck, testes
+  com trava de cancelados, interface, build, scanners OSV/Gitleaks e
+  PostgreSQL real em container a cada push na `main`. A auditoria
+  completa segue rodando localmente antes de publicar; o deploy do
+  Render ainda não depende do CI verde (proteção de branch é passo
+  do dono).

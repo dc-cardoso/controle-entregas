@@ -283,9 +283,17 @@ faturamento ou conversas das lojas.
   mínima. Desenvolvimento: TypeScript, tsx, pg-mem, jsdom.
 - Lockfile versionado; **Node 24** (LTS suportada) em produção e
   `engines`.
-- **CI pendente de permissão**: o workflow do GitHub ainda não está
-  publicado (403 `workflows`); OSV-Scanner, Gitleaks, Semgrep,
-  typecheck e testes rodam localmente antes de publicar.
+- **CI ativo no GitHub** (`.github/workflows/ci.yml`, criado pelo
+  dono pela interface em 24/12/2026): OSV-Scanner, Gitleaks,
+  typecheck, testes (0 cancelados), interface, build e PostgreSQL
+  real a cada push; Semgrep e a auditoria completa rodam localmente
+  antes de publicar.
+- **Campo cifrado ilegível nunca vira vazio (DATA-01, v1.27)**: se um
+  campo cifrado guardado não abre (chave trocada/corrupção), o texto
+  cifrado original é preservado em qualquer escrita, telas
+  administrativas e exportação mostram "ilegível", a busca por CPF
+  avisa conta sem índice e o log registra só o motivo (nunca o
+  conteúdo). Restaurar a chave certa volta a ler o dado.
 
 ## O que depende da operação (Daniel)
 
