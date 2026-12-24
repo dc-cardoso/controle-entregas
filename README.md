@@ -295,10 +295,11 @@ Ver `.env.example`. Obrigatórias em produção (`NODE_ENV=production`, o
 servidor recusa subir sem): `DATABASE_URL`, `SESSION_SECRET` (32+
 caracteres), `DATA_ENCRYPTION_KEY`.
 `PLATAFORMA_ADMIN_USUARIO`/`PLATAFORMA_ADMIN_SENHA` criam o acesso do dono
-em `/plataforma` (sem elas, o painel da plataforma fica indisponível e o
-cadastro público de lojas continua aberto).
-`CADASTRO_PUBLICO_LOJAS=auto|sempre|nunca` controla o cadastro público
-(padrão `auto`: aberto até o superadmin existir).
+em `/plataforma` (sem elas, o painel da plataforma fica indisponível).
+`CADASTRO_PUBLICO_LOJAS=sempre|nunca` controla o cadastro público de lojas:
+em produção ele é **fechado por padrão** (v1.24, D2) e só abre com
+`sempre`; o `render.yaml` declara `nunca`. Fora de produção o padrão
+`auto` continua (aberto até o superadmin existir, p/ desenvolvimento).
 
 ## v1.23 (23/12/2026) — sessão do serviço, bloqueio de motoboy, sem botão de localização
 
@@ -322,3 +323,29 @@ cadastro público de lojas continua aberto).
   da confirmação atualiza a posição do motoboy (mapa/anti-burla).
 - Migração 21 (aditiva): `sessoes.escopo`, campos de bloqueio/token de
   suporte em `contas_motoboy`, tabela `mensagens_suporte`.
+
+## v1.24 (24/12/2026) — Fase 1 das auditorias: estabilidade e segurança
+
+- **URL inválida não derruba mais o servidor** (P0-1): handler inteiro
+  dentro do try; `GET //[` responde 400 e o processo segue.
+- **Pool do banco com ouvinte de erro** (P0-2): erro em conexão ociosa
+  loga sanitizado e não encerra o processo.
+- **Bloqueio de login por formato** (P1-1): contador de falhas usa a
+  chave normalizada (telefone só dígitos sem 55; e-mail minúsculo) no
+  login do motoboy, da loja e da plataforma — variar o formato do
+  mesmo telefone soma no mesmo contador e bloqueia na 5ª falha.
+- **Cadastro público fechado em produção** (P1-4/D2): abre só com
+  `CADASTRO_PUBLICO_LOJAS=sempre`; `render.yaml` declara `nunca`.
+  Produção atual (com superadmin) inalterada.
+- **Pausa falha fechado** (P2-8): erro ao aplicar pausa automática ou
+  ler a assinatura recusa operação nova (loja/GPS/chat operacional),
+  com log sanitizado; extrato/saldo e rota já despachada continuam
+  visíveis/concluíveis. Jobs (expurgo/prazos/desvinculos) logam falha
+  em vez de engolir.
+- **Coordenada sem valor pré-preenchido** (P2-11/D4): latitude/longitude
+  de loja nova (cadastro e plataforma) e de pedido manual nascem
+  vazias (placeholder é exemplo); salvar sem marcar no mapa/digitar é
+  recusado com aviso; marcando, salva a marcada. Dados antigos intactos.
+- **Selo com 0 some** (P3-2): regra CSS `[hidden]{display:none!important}`
+  nas 3 telas.
+- Sem migração nova; APK antigo, rotas e payloads intactos.

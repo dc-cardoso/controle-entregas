@@ -23,6 +23,11 @@ services:
         value: production
       - key: TRUST_PROXY
         value: "1"
+      # Cadastro público de lojas (D2, v1.24): fechado em produção.
+      # Loja nova só pelo painel da plataforma; abrir o cadastro
+      # público exige trocar para "sempre" de propósito aqui/no painel.
+      - key: CADASTRO_PUBLICO_LOJAS
+        value: "nunca"
       # Banco PostgreSQL (Neon): colar a connection string do Neon.
       - key: DATABASE_URL
         sync: false

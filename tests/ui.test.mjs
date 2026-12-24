@@ -181,9 +181,14 @@ for (const [rotulo, caminho] of [
     wLoc.eval("alternarCadastro()");
     await dormir(60);
     const mapaCad = wLoc.eval("window.__mapas[0]");
-    ok(!!mapaCad && dLoc.getElementById("cadLat").value === "-15.819000" &&
-       dLoc.getElementById("cadLng").value === "-48.108000",
-       "cadastro abre o mapa centrado em Ceilândia/DF e preenche os campos");
+    // v1.24/D4: mapa abre centrado em Ceilândia, mas os campos nascem
+    // VAZIOS (placeholder é exemplo) e sem marcar não salva.
+    ok(!!mapaCad && mapaCad.centro.lat === -15.819 && mapaCad.centro.lng === -48.108
+       && dLoc.getElementById("cadLat").value === ""
+       && dLoc.getElementById("cadLng").value === ""
+       && wLoc.eval("garantirSeletorCadastro().obter().ok") === false
+       && wLoc.eval("garantirSeletorCadastro().obter().erro").includes("sem coordenada marcada"),
+       "v1.24 cadastro: mapa centrado, campos vazios, sem marcação recusa");
     ok(wLoc.eval("window.__tiles.url").includes("tile.openstreetmap.org") &&
        wLoc.eval("window.__pins[0].opts.draggable") === true,
        "tiles OSM e pin arrastável");
@@ -919,14 +924,27 @@ ok(!mainTs.includes("barraPapel") && !mainTs.includes("reiniciarDemo"),
   ok(dP.getElementById("senhaTemporariaBox").textContent.includes("Wxyz-9876-Abcd-5432"),
      "senha temporária redefinida aparece uma vez para repassar");
   wP.eval("alternarNovaLoja()");
+  await dormirP(60);
   dP.getElementById("nlNomeLoja").value = "Nova Loja";
   dP.getElementById("nlNomeAdmin").value = "Cida";
   dP.getElementById("nlEmailAdmin").value = "cida@nova.com";
+  // v1.24/D4: sem marcar a localização, não cria nem chama a API.
+  await wP.eval("criarLojaPlataforma()");
+  await dormirP(30);
+  ok(!chamadasPlat.some(c => c.caminho === "/api/plataforma/lojas")
+     && dP.getElementById("nlLat").value === ""
+     && dP.getElementById("nlLocalErro").textContent.includes("sem coordenada marcada"),
+     "v1.24 plataforma: loja nova sem coordenada marcada é recusada com aviso");
+  // Marcando (digitando coordenada válida), salva a marcada.
+  dP.getElementById("nlLat").value = "-15.830000";
+  dP.getElementById("nlLng").value = "-48.120000";
+  dP.getElementById("nlLat").dispatchEvent(new wP.Event("input"));
   await wP.eval("criarLojaPlataforma()");
   await dormirP(30);
   const criacao = chamadasPlat.find(c => c.caminho === "/api/plataforma/lojas");
   ok(criacao && criacao.corpo.nomeLoja === "Nova Loja"
-     && Math.abs(criacao.corpo.lat - -15.819) < 0.001
+     && Math.abs(criacao.corpo.lat - -15.83) < 0.001
+     && Math.abs(criacao.corpo.lng - -48.12) < 0.001
      && dP.getElementById("senhaTemporariaBox").textContent.includes("Abcd-2345-Efgh-6789"),
      "provisionar loja envia dados+coordenadas e mostra a senha temporária");
   wP.close();
@@ -1532,6 +1550,73 @@ for (const [rotulo, caminho] of [
        && d123.getElementById("suporteRetorno").textContent.includes("Mensagem enviada"),
        "v1.23 motoboy: mensagem ao suporte enviada com o token do bloqueio");
   }
+
+// ===== v1.24 Fase 1: selo 0 some (3 temas) + pedido manual D4 =====
+{
+  console.log("v1.24 (selo [hidden], pedido manual sem coordenada):");
+  const dormir124 = ms => new Promise(r => setTimeout(r, ms));
+  for (const [rotulo, arq, seloId] of [
+    ["painel", join(raiz, "web", "painel.html"), "badgePedidos"],
+    ["motoboy", join(raiz, "web", "motoboy.html"), "badgeEntregas"],
+    ["plataforma", join(raiz, "web", "plataforma.html"), null],
+  ]) {
+    const html124 = readFileSync(arq, "utf8");
+    ok(html124.includes("[hidden]{display:none!important}"),
+       `v1.24 ${rotulo}: regra [hidden] presente`);
+    const dom124 = new JSDOM(html124, {
+      url: "http://localhost/", runScripts: "dangerously", pretendToBeVisual: true,
+      beforeParse(window) {
+        window.scrollTo = () => {};
+        window.fetch = async () => ({ ok: false, status: 401,
+          headers: { get: () => null }, json: async () => ({ erro: "Faça login" }) });
+      },
+    });
+    const w124 = dom124.window, d124 = w124.document;
+    await dormir124(30);
+    let selo = seloId ? d124.getElementById(seloId) : null;
+    if (!selo) { // plataforma não tem selo hoje: cria um igual p/ provar a regra
+      selo = d124.createElement("span");
+      selo.className = "badge"; selo.textContent = "0"; selo.hidden = true;
+      d124.body.appendChild(selo);
+    }
+    for (const tema of ["claro", "escuro", "automatico"]) {
+      d124.documentElement.dataset.tema = tema;
+      selo.hidden = true; selo.textContent = "0";
+      const escondido = w124.getComputedStyle(selo).display === "none";
+      selo.hidden = false; selo.textContent = "3";
+      const visivel = w124.getComputedStyle(selo).display !== "none";
+      ok(escondido && visivel,
+         `v1.24 ${rotulo} tema ${tema}: selo 0 some, selo >0 aparece`);
+    }
+    w124.close();
+  }
+  // Pedido manual: sem coordenada recusa com aviso e não chama a API;
+  // com coordenada digitada lança a marcada e limpa p/ o próximo.
+  const chamadas124 = [];
+  const wManual = abrirPainel(readFileSync(join(raiz, "web", "painel.html"), "utf8"), chamadas124);
+  const dManual = wManual.document;
+  await dormir124(30);
+  dManual.getElementById("npCodigo").value = "2401";
+  dManual.getElementById("npCliente").value = "Cliente Teste";
+  ok(dManual.getElementById("npLat").value === ""
+     && dManual.getElementById("npLng").value === "",
+     "v1.24 manual: latitude/longitude nascem vazias (placeholder é exemplo)");
+  await wManual.eval("lancarManual()");
+  ok(!chamadas124.some(c => c.caminho === "/api/pedidos")
+     && dManual.getElementById("toast").textContent.includes("sem coordenada marcada"),
+     "v1.24 manual: sem coordenada marcada recusa com aviso, sem chamar a API");
+  dManual.getElementById("npLat").value = "-15,830";
+  dManual.getElementById("npLng").value = "-48,120";
+  await wManual.eval("lancarManual()");
+  await dormir124(30);
+  const lancamento = chamadas124.find(c => c.caminho === "/api/pedidos");
+  ok(lancamento && Math.abs(lancamento.corpo.lat - -15.83) < 0.001
+     && Math.abs(lancamento.corpo.lng - -48.12) < 0.001
+     && dManual.getElementById("npLat").value === ""
+     && dManual.getElementById("npLng").value === "",
+     "v1.24 manual: marcando salva a coordenada marcada e limpa p/ o próximo");
+  wManual.close();
+}
 
 console.log(`\nUI: ${passou} passaram, ${falhou} falharam`);
 process.exit(falhou ? 1 : 0);

@@ -74,7 +74,7 @@ import {
   gerarPdfMotoboys,
   gerarXlsxMotoboys,
 } from "./exportacao-motoboys.js";
-import { agora, mascararCpf, novoId } from "./util.js";
+import { agora, logErroSanitizado, mascararCpf, novoId } from "./util.js";
 import {
   ErroValidacao,
   cifrar,
@@ -108,8 +108,17 @@ const LIMITE_CORPO = 64 * 1024; // 64 KB — pedido/chat são pequenos
 async function aplicarPausasComEvento(
   pool: Parameters<typeof aplicarPausasAutomaticas>[0],
   lojaId?: string,
-): Promise<string[]> {
-  const aplicadas = await aplicarPausasAutomaticas(pool, lojaId).catch(() => [] as string[]);
+): Promise<{ aplicadas: string[]; erro: boolean }> {
+  // P2-8 (v1.24): falha ao aplicar pausa automática NÃO é engolida —
+  // loga sanitizado e sinaliza erro para quem chama falhar fechado
+  // (loja vencida além da carência não opera por falha transitória).
+  let aplicadas: string[];
+  try {
+    aplicadas = await aplicarPausasAutomaticas(pool, lojaId);
+  } catch (e) {
+    logErroSanitizado("aplicar pausas automáticas", e);
+    return { aplicadas: [], erro: true };
+  }
   for (const id of aplicadas) {
     publicarEventoAssinatura(
       id,
@@ -117,7 +126,24 @@ async function aplicarPausasComEvento(
       "Favor entrar em contato com o administrador do RotaCerta para reativar.",
     );
   }
-  return aplicadas;
+  return { aplicadas, erro: false };
+}
+
+// P2-8 (v1.24): ler a assinatura falhando fechado. Antes, erro na query
+// virava null e a operação seguia como se a loja não estivesse pausada.
+// Quem chama decide: operação nova recusa; extrato/rota já despachada
+// continuam (regra da pausa, v1.20).
+async function lerAssinaturaFalhaFechada(
+  pool: db.PoolMinimo,
+  lojaId: string,
+  contexto: string,
+): Promise<{ assinatura: Awaited<ReturnType<typeof assinaturaDaLoja>>; erro: boolean }> {
+  try {
+    return { assinatura: await assinaturaDaLoja(pool, lojaId), erro: false };
+  } catch (e) {
+    logErroSanitizado(contexto, e);
+    return { assinatura: null, erro: true };
+  }
 }
 
 // Em produção, segredos fracos/ausentes impedem a subida (falhar fechado).
@@ -410,15 +436,36 @@ const limparCookieSessao = (res: ServerResponse, nomeCookie = "rotacerta_sessao"
   );
 };
 
-// Cadastro público de lojas: "auto" (padrão) = aberto até existir o
-// superadministrador da plataforma; depois, novas lojas só pelo painel da
-// plataforma (provisionamento na venda). CADASTRO_PUBLICO_LOJAS=sempre|nunca
-// força o comportamento; PERMITIR_CADASTRO_LOJAS=0/1 é o nome antigo.
+// Cadastro público de lojas (D2, v1.24): em PRODUÇÃO é fechado por
+// padrão — abre só com CADASTRO_PUBLICO_LOJAS=sempre (o nome antigo
+// PERMITIR_CADASTRO_LOJAS=1 não abre em produção). Deploy novo sem
+// superadmin e sem a variável não nasce aberto; loja nova entra pelo
+// painel da plataforma (provisionamento na venda). Fora de produção
+// (desenvolvimento/teste) o padrão "auto" continua: aberto até existir
+// o superadministrador. "nunca" fecha em qualquer ambiente.
 async function cadastroPublicoLojasAberto(pool: db.PoolMinimo): Promise<boolean> {
-  const modo = (process.env.CADASTRO_PUBLICO_LOJAS ?? "").toLowerCase();
-  if (modo === "sempre" || process.env.PERMITIR_CADASTRO_LOJAS === "1") return true;
+  const modo = (process.env.CADASTRO_PUBLICO_LOJAS ?? "").trim().toLowerCase();
+  if (modo === "sempre") return true;
   if (modo === "nunca" || process.env.PERMITIR_CADASTRO_LOJAS === "0") return false;
+  if (process.env.NODE_ENV === "production") return false;
+  if (process.env.PERMITIR_CADASTRO_LOJAS === "1") return true;
   return !(await db.existeAdminPlataforma(pool));
+}
+
+// P1-1 (v1.24): chave do contador de falhas de login normalizada.
+// Antes a conta era achada pelos dígitos, mas o contador usava o texto
+// cru: "(61) 99999-0001", "+55 61 99999-0001" e "61999990001" eram
+// contadores diferentes e o bloqueio de 5 falhas era contornável
+// variando o formato. Telefone vira só dígitos sem o 55; e-mail/login
+// textual vira minúsculas sem espaços nas pontas (loja e plataforma
+// usam a mesma chave). O APK antigo manda o texto cru — o servidor
+// normaliza, nada muda no cliente.
+export function chaveFalhaLogin(loginBruto: string): string {
+  const login = String(loginBruto ?? "").trim().toLowerCase();
+  const digitos = login.replace(/\D/g, "");
+  const pareceTelefone = /^[+(\d][\d\s().-]*$/.test(login) && digitos.length >= 10;
+  if (!pareceTelefone) return login;
+  return digitos.startsWith("55") && digitos.length > 11 ? digitos.slice(2) : digitos;
 }
 
 // URL pública deste serviço (para mostrar a URL do webhook nas
@@ -466,24 +513,32 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
   const processarDesvinculosSeDevido = async () => {
     if (Date.now() - ultimoProcessoDesvinculo < 5 * 60_000) return;
     ultimoProcessoDesvinculo = Date.now();
-    await mb.processarDesvinculosAutomaticos(pool).catch(() => undefined);
+    await mb.processarDesvinculosAutomaticos(pool).catch((e) =>
+      logErroSanitizado("job de desvinculos automáticos", e));
   };
 
   const servidor = createServer(async (req, res) => {
-    const url = new URL(req.url ?? "/", "http://localhost");
-    const caminho = url.pathname;
-    const metodo = req.method ?? "GET";
-    const ip = ipDaRequisicao(req);
-    aceitaGzip.set(res, /\bgzip\b/.test(String(req.headers["accept-encoding"] ?? "")));
-    aplicarHeadersSeguranca(req, res);
-    if (metodo === "OPTIONS") {
-      res.writeHead(204);
-      return res.end();
-    }
-    if (!limiteGeral.permitir(ip))
-      return responder(res, 429, { erro: "Muitas requisições, tente em instantes" });
-
+    // P0-1 (v1.24): handler INTEIRO dentro do try, inclusive o parse da
+    // URL e os headers. Antes, `new URL` ficava fora: um GET //[
+    // sem login lançava ERR_INVALID_URL fora de qualquer catch e o
+    // processo morria (DoS trivial). URL inválida agora responde 400
+    // e o servidor continua de pé para a próxima requisição.
+    let metodo = req.method ?? "GET";
+    let caminho = "/";
     try {
+      const url = new URL(req.url ?? "/", "http://localhost");
+      caminho = url.pathname;
+      metodo = req.method ?? "GET";
+      const ip = ipDaRequisicao(req);
+      aceitaGzip.set(res, /\bgzip\b/.test(String(req.headers["accept-encoding"] ?? "")));
+      aplicarHeadersSeguranca(req, res);
+      if (metodo === "OPTIONS") {
+        res.writeHead(204);
+        return res.end();
+      }
+      if (!limiteGeral.permitir(ip))
+        return responder(res, 429, { erro: "Muitas requisições, tente em instantes" });
+
       // ---- arquivos web ----
       if (metodo === "GET" && (caminho === "/" || caminho === "/painel")) {
         return servirHtml(req, res, "painel.html");
@@ -508,9 +563,9 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
         // testa o banco, para diagnóstico manual.
         if (url.searchParams.get("detalhe") === "1") {
           await pool.query("SELECT 1");
-          return responder(res, 200, { ok: true, versao: "1.23", banco: true, ifoodLigado: ifoodLigado(), em: agora() });
+          return responder(res, 200, { ok: true, versao: "1.24", banco: true, ifoodLigado: ifoodLigado(), em: agora() });
         }
-        return responder(res, 200, { ok: true, versao: "1.23", ifoodLigado: ifoodLigado(), em: agora() });
+        return responder(res, 200, { ok: true, versao: "1.24", ifoodLigado: ifoodLigado(), em: agora() });
       }
 
       // ---- webhook iFood (assinatura HMAC; sem segredo = desligado) ----
@@ -723,13 +778,17 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
         if (!limiteLogin.permitir(ip)) return responder(res, 429, { erro: "Muitas tentativas de login" });
         const corpo = await lerCorpo(req);
         const login = textoValido(corpo.login, "login", { max: 160 }).trim().toLowerCase();
+        // P1-1: contador de falhas sempre pela chave normalizada
+        // (telefone só dígitos sem 55; e-mail minúsculo) — formato
+        // variado do mesmo identificador soma no mesmo contador.
+        const chaveLogin = chaveFalhaLogin(login);
         const senha = typeof corpo.senha === "string" ? corpo.senha : "";
         // Consultas independentes em paralelo (banco remoto: cada ida é um
         // RTT) e scrypt assíncrono (não trava as outras requisições).
         const telefoneBruto = login.replace(/\D/g, "");
         const telefoneLogin = telefoneBruto.startsWith("55") && telefoneBruto.length > 11 ? telefoneBruto.slice(2) : telefoneBruto;
         const [bloqueado, u, contaMotoboy] = await Promise.all([
-          db.loginBloqueado(pool, login, ip),
+          db.loginBloqueado(pool, chaveLogin, ip),
           db.buscarUsuarioPorLogin(pool, login),
           telefoneLogin.length >= 10
             ? mb.buscarContaPorTelefone(pool, telefoneLogin)
@@ -750,7 +809,7 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
             contaMotoboy.ativo !== false;
           if (!okConta) {
             await Promise.all([
-              db.registrarFalhaLogin(pool, login, ip),
+              db.registrarFalhaLogin(pool, chaveLogin, ip),
               db.auditar(pool, null, null, "login.falha", {}),
             ]);
             return responder(res, 401, { erro: "Login ou senha incorretos" });
@@ -768,7 +827,7 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
                 [contaMotoboy.id, hashToken(suporteToken),
                  new Date(Date.now() + 30 * 60_000).toISOString(), agora()],
               ),
-              db.limparFalhasLogin(pool, login, ip),
+              db.limparFalhasLogin(pool, chaveLogin, ip),
               db.auditar(pool, contaMotoboy.loja_ativa_id, contaMotoboy.id,
                 "login.conta_bloqueada", {}),
             ]);
@@ -789,7 +848,7 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
                 typeof corpo.aparelhoNome === "string"
                   ? corpo.aparelhoNome.slice(0, 80) : "Aplicativo do motoboy",
             }),
-            db.limparFalhasLogin(pool, login, ip),
+            db.limparFalhasLogin(pool, chaveLogin, ip),
           ]);
           await db.auditar(pool, contaMotoboy.loja_ativa_id, contaMotoboy.id, "login.sucesso", {
             perfil: "motoboy", manterConectado: manterConectadoConta,
@@ -831,7 +890,7 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
             });
           }
           await Promise.all([
-            db.registrarFalhaLogin(pool, login, ip),
+            db.registrarFalhaLogin(pool, chaveLogin, ip),
             db.auditar(pool, u?.lojaId ?? null, null, "login.falha", {}),
           ]);
           return responder(res, 401, { erro: "Login ou senha incorretos" });
@@ -855,7 +914,7 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
             aparelhoNome:
               typeof corpo.aparelhoNome === "string" ? corpo.aparelhoNome.slice(0, 80) : undefined,
           }),
-          db.limparFalhasLogin(pool, login, ip),
+          db.limparFalhasLogin(pool, chaveLogin, ip),
         ]);
         await db.auditar(pool, u.lojaId, u.id, "login.sucesso", {
           perfil: u.perfil,
@@ -884,7 +943,7 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
         const corpo = await lerCorpo(req);
         const login = textoValido(corpo.login, "login", { max: 160 }).trim().toLowerCase();
         const senha = typeof corpo.senha === "string" ? corpo.senha : "";
-        const chaveFalha = `plataforma:${login}`;
+        const chaveFalha = `plataforma:${chaveFalhaLogin(login)}`;
         const [bloqueado, admin] = await Promise.all([
           db.loginBloqueado(pool, chaveFalha, ip),
           db.buscarAdminPlataformaPorLogin(pool, login),
@@ -1633,9 +1692,17 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
       // serviço pausado (estado/logout/senha), sem operar. Motoboy não
       // é bloqueado: extrato/acerto seguem, despacho novo é da loja.
       let assinaturaAtual: Awaited<ReturnType<typeof assinaturaDaLoja>> = null;
+      let assinaturaIndisponivel = false;
       if (ehLoja && lojaId) {
-        await aplicarPausasComEvento(pool, lojaId);
-        assinaturaAtual = await assinaturaDaLoja(pool, lojaId).catch(() => null);
+        // P2-8 (v1.24) falhar fechado: se aplicar a pausa automática ou
+        // ler a assinatura falhar (falha transitória de 1 query), a
+        // operação nova é recusada — nunca liberada como "não pausada".
+        // Estado mínimo, eventos, logout e troca de senha seguem livres.
+        const pausaAuto = await aplicarPausasComEvento(pool, lojaId);
+        const leitura = await lerAssinaturaFalhaFechada(
+          pool, lojaId, "ler assinatura da loja");
+        assinaturaAtual = leitura.assinatura;
+        assinaturaIndisponivel = pausaAuto.erro || leitura.erro;
         const rotaLivrePausada =
           (metodo === "GET" && rota === "/api/estado") ||
           (metodo === "GET" && rota === "/api/eventos/aguardar") ||
@@ -1646,6 +1713,12 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
             erro: "Serviço pausado. Favor entrar em contato com o administrador do RotaCerta para reativar.",
             servicoPausado: true,
             assinatura: assinaturaAtual,
+          });
+        }
+        if (assinaturaIndisponivel && !rotaLivrePausada) {
+          return responder(res, 503, {
+            erro: "Não foi possível confirmar o estado do serviço agora. Tente em instantes — nada foi alterado.",
+            assinaturaIndisponivel: true,
           });
         }
       }
@@ -1828,7 +1901,7 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
         // Pausada (v1.20, auditoria adversarial): estado MÍNIMO — nada de
         // pedidos/motoboys/lançamentos/chat por API direta ou APK antigo.
         // Só o necessário para a tela de serviço pausado.
-        if (assinaturaAtual?.pausada) {
+        if (assinaturaAtual?.pausada || assinaturaIndisponivel) {
           const nomeLoja = await pool
             .query("SELECT nome FROM lojas WHERE id = $1", [lojaId])
             .then((r) => r.rows[0]?.nome ?? "")
@@ -1836,7 +1909,8 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
           return responder(res, 200, {
             eu: usuarioPublico(usuario),
             loja: { nome: nomeLoja, aberta: false, assinatura: assinaturaAtual },
-            servicoPausado: true,
+            servicoPausado: assinaturaAtual?.pausada === true,
+            assinaturaIndisponivel,
             motoboys: [], pedidos: [], tabela: null, lancamentos: [],
             solicitacoes: [], saldosADevolver: [], mensagens: [],
             chatNaoLidas: 0, chatNaoLidasPorMotoboy: {}, usuarios: [],
@@ -3829,7 +3903,9 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
             ).length,
           };
         });
-        const assinaturaMeu = await assinaturaDaLoja(pool, lojaId).catch(() => null);
+        const leituraMeu = await lerAssinaturaFalhaFechada(
+          pool, lojaId, "ler assinatura da loja (motoboy)");
+        const assinaturaMeu = leituraMeu.assinatura;
         const [contaMeu, vinculosMeu, pendenciasMeu] = await Promise.all([
           mb.buscarContaPorId(pool, contaMotoboyId),
           mb.vinculosDaConta(pool, contaMotoboyId),
@@ -3839,7 +3915,10 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
           ...meu,
           // Loja pausada: motoboy vê aviso, conclui rota já despachada e
           // mantém extrato/acerto; nada novo é despachado (v1.20).
-          lojaPausada: assinaturaMeu?.pausada === true,
+          // Falha ao ler = trata como pausada p/ despacho novo, mas o
+          // extrato/saldo/rota já despachada acima seguem visíveis.
+          lojaPausada: assinaturaMeu?.pausada === true || leituraMeu.erro,
+          assinaturaIndisponivel: leituraMeu.erro,
           assinaturaLoja: assinaturaMeu,
           // Saldo a devolver e pagamentos aguardando confirmação de TODAS
           // as lojas (a ativa e as desligadas com acerto aberto).
@@ -3864,7 +3943,15 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
       }
       if (metodo === "POST" && rota === "/api/meu/localizacao") {
         if (!usuario.motoboyId) return responder(res, 403, { erro: "Só motoboy" });
-        const assLoc = lojaId ? await assinaturaDaLoja(pool, lojaId).catch(() => null) : null;
+        const leituraLoc = lojaId
+          ? await lerAssinaturaFalhaFechada(pool, lojaId, "ler assinatura da loja (localização)")
+          : { assinatura: null, erro: false };
+        if (leituraLoc.erro)
+          return responder(res, 503, {
+            erro: "Não foi possível confirmar o estado do serviço agora. Tente em instantes; seu extrato e acerto continuam em Minhas lojas.",
+            assinaturaIndisponivel: true,
+          });
+        const assLoc = leituraLoc.assinatura;
         if (assLoc?.pausada)
           return responder(res, 403, {
             erro: "O serviço desta loja está pausado. Seu extrato e acerto continuam em Minhas lojas.",
@@ -3928,17 +4015,24 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
       if (metodo === "POST" && rota === "/api/chat") {
         const texto = textoValido(corpo.texto, "mensagem", { max: 500 });
         const { lojaChat, vinculoChat: motoboyId } = await contextoChat();
-        const assChat = !ehLoja
-          ? await assinaturaDaLoja(pool, lojaChat).catch(() => null)
-          : null;
+        const leituraChat = !ehLoja
+          ? await lerAssinaturaFalhaFechada(pool, lojaChat, "ler assinatura da loja (chat)")
+          : { assinatura: null, erro: false };
+        const assChat = leituraChat.assinatura;
+        // Falha ao ler = como pausada: chat operacional recusa, mas
+        // rota em andamento/acerto continuam conversando (abaixo).
+        const chatPausadoOuIndisponivel =
+          !ehLoja && (leituraChat.erro || assChat?.pausada === true);
         const mensagem = await db.comLoja(pool, lojaChat, (b) => {
           const vinculo = b.motoboys.find((m) => m.id === motoboyId);
-          if (assChat?.pausada) {
+          if (chatPausadoOuIndisponivel) {
             const emAndamento = b.pedidos.some((x) => x.motoboyId === motoboyId &&
               ["despachado", "devolucao_pendente"].includes(x.status));
             if (!emAndamento && !pendenciaNoEstado(b, motoboyId))
               throw new dom.ErroDominio(
-                "O serviço desta loja está pausado. O chat volta quando ela for reativada; seu extrato continua em Minhas lojas.",
+                leituraChat.erro
+                  ? "Não foi possível confirmar o estado do serviço agora. Tente em instantes; seu extrato continua em Minhas lojas."
+                  : "O serviço desta loja está pausado. O chat volta quando ela for reativada; seu extrato continua em Minhas lojas.",
               );
           }
           if (!vinculo) throw new dom.ErroDominio("Motoboy não encontrado");
@@ -4146,6 +4240,12 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
 
       return responder(res, 404, { erro: "Rota não encontrada" });
     } catch (e) {
+      // Resposta já começada/encerrada: nada mais a mandar nesta conexão.
+      if (res.writableEnded || res.destroyed) return;
+      if (res.headersSent) { res.destroy(); return; }
+      if ((e as { code?: string })?.code === "ERR_INVALID_URL") {
+        return responder(res, 400, { erro: "URL inválida" });
+      }
       if (e instanceof ErroHttp) {
         if (e.status === 413) {
           // Corpo não consumido: fecha a conexão para não contaminar a próxima.
@@ -4183,13 +4283,20 @@ async function principal(): Promise<void> {
     console.log("Senha do administrador da plataforma redefinida pelas variáveis — remova PLATAFORMA_ADMIN_REDEFINIR");
   if (plataforma === "sem-variaveis" && PRODUCAO)
     console.log("Painel da plataforma indisponível: defina PLATAFORMA_ADMIN_USUARIO e PLATAFORMA_ADMIN_SENHA no ambiente");
-  await db.expurgarDadosAntigos(pool).catch(() => undefined);
-  setInterval(() => void db.expurgarDadosAntigos(pool).catch(() => undefined), 24 * 3600_000).unref();
+  // P2-8: job que falha loga (sanitizado) em vez de engolir em silêncio.
+  await db.expurgarDadosAntigos(pool).catch((e) =>
+    logErroSanitizado("job de expurgo de dados antigos (subida)", e));
+  setInterval(() => void db.expurgarDadosAntigos(pool).catch((e) =>
+    logErroSanitizado("job de expurgo de dados antigos", e)), 24 * 3600_000).unref();
   // Prazo de 24h da devolução: encerra automático (sem desconto) mesmo
   // sem ninguém abrir a tela.
   const verificarPrazos = async () => {
-    await mb.processarDesvinculosAutomaticos(pool).catch(() => undefined);
-    const lojas = await db.listarLojasPlataforma(pool).catch(() => []);
+    await mb.processarDesvinculosAutomaticos(pool).catch((e) =>
+      logErroSanitizado("job de prazos: desvinculos automáticos", e));
+    const lojas = await db.listarLojasPlataforma(pool).catch((e) => {
+      logErroSanitizado("job de prazos: listar lojas", e);
+      return [];
+    });
     for (const loja of lojas) {
       await db.comLoja(pool, loja.id, async (b, tx) => {
         for (const p of dom.verificarPrazosDevolucao(b)) {
@@ -4197,7 +4304,8 @@ async function principal(): Promise<void> {
             codigo: p.codigo, motoboyId: p.motoboyId,
           });
         }
-      }).catch(() => undefined);
+      }).catch((e) =>
+        logErroSanitizado(`job de prazos: devoluções da loja ${loja.id}`, e));
     }
   };
   setInterval(() => void verificarPrazos(), 5 * 60_000).unref();

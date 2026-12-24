@@ -1,6 +1,6 @@
 {
   "name": "controle-entregas",
-  "version": "1.23.0",
+  "version": "1.24.0",
   "private": true,
   "description": "RotaCerta — controle de entregas próprias multi-loja (PostgreSQL, segurança reforçada, integração iFood)",
   "type": "module",
@@ -8,7 +8,7 @@
     "dev": "tsx watch src/server.ts",
     "build": "node scripts/build.mjs",
     "start": "node dist/server.js",
-    "test": "tsx --test tests/fluxo.test.ts tests/seguranca.test.ts tests/sessoes.test.ts tests/plataforma.test.ts tests/ifood-distribuido.test.ts tests/ifood-ingestao.test.ts tests/ifood-cancelamento.test.ts tests/rodada-turnos-chat.test.ts tests/ifood-diagnostico.test.ts tests/senha-temporaria.test.ts tests/performance.test.ts tests/auditoria.test.ts tests/ifood-confirmacao-entrega.test.ts tests/despacho-concluido.test.ts tests/pedido-preso.test.ts tests/motoboy-separado.test.ts tests/acerto-desligado.test.ts tests/v113.test.ts tests/v114-reconvite.test.ts tests/v115-backend.test.ts tests/v115-servidor.test.ts tests/v116-scanners.test.ts tests/v117-logistica.test.ts tests/v118-verify-logistica.test.ts tests/v118-admin-plataforma.test.ts tests/v119-assinatura-exportacao.test.ts tests/v120-pausa-relatorios.test.ts tests/v121-antiburla.test.ts tests/v123-bloqueio-sessao.test.ts",
+    "test": "tsx --test tests/fluxo.test.ts tests/seguranca.test.ts tests/sessoes.test.ts tests/plataforma.test.ts tests/ifood-distribuido.test.ts tests/ifood-ingestao.test.ts tests/ifood-cancelamento.test.ts tests/rodada-turnos-chat.test.ts tests/ifood-diagnostico.test.ts tests/senha-temporaria.test.ts tests/performance.test.ts tests/auditoria.test.ts tests/ifood-confirmacao-entrega.test.ts tests/despacho-concluido.test.ts tests/pedido-preso.test.ts tests/motoboy-separado.test.ts tests/acerto-desligado.test.ts tests/v113.test.ts tests/v114-reconvite.test.ts tests/v115-backend.test.ts tests/v115-servidor.test.ts tests/v116-scanners.test.ts tests/v117-logistica.test.ts tests/v118-verify-logistica.test.ts tests/v118-admin-plataforma.test.ts tests/v119-assinatura-exportacao.test.ts tests/v120-pausa-relatorios.test.ts tests/v121-antiburla.test.ts tests/v123-bloqueio-sessao.test.ts tests/v124-fase1.test.ts",
     "typecheck": "tsc --noEmit",
     "test:ui": "node tests/ui.test.mjs",
     "bench": "tsx scripts/bench-performance.ts"

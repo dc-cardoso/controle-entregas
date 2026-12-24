@@ -45,3 +45,19 @@ export function sugereBebida(itensResumo: string): boolean {
 
 export const dinheiro = (v: number): string =>
   v.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
+
+// Mensagem de erro segura para log (v1.24): nunca vaza connection string,
+// senha/token/segredo que um erro de banco/rede possa carregar no texto.
+// Usada no pool (P0-2), nos jobs e na checagem de pausa (P2-8).
+export function sanitizarMensagemErro(erro: unknown): string {
+  const bruto =
+    erro instanceof Error ? `${erro.name}: ${erro.message}` : String(erro ?? "");
+  return bruto
+    .replace(/postgres(?:ql)?:\/\/[^\s"']+/gi, "[url-do-banco-redigida]")
+    .replace(/\b(password|senha|token|secret|authorization)\b\s*[:=]\s*[^\s,;]+/gi, "$1=[redigido]")
+    .slice(0, 300);
+}
+
+export function logErroSanitizado(contexto: string, erro: unknown): void {
+  console.error(`[rotacerta] ${contexto}: ${sanitizarMensagemErro(erro)}`);
+}

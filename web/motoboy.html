@@ -29,6 +29,9 @@ document.documentElement.dataset.tema=__t;}catch(e){}</script>
       --sombra:0 1px 2px rgba(0,0,0,.4),0 10px 26px -14px rgba(0,0,0,.65)}
   }
   *{box-sizing:border-box}
+  /* v1.24 · [hidden] vence sempre: selo com 0 some (antes o display
+     inline-flex do .badge ganhava do atributo hidden e o "0" aparecia) */
+  [hidden]{display:none!important}
   html{-webkit-text-size-adjust:100%}
   body{font-family:var(--fonte);margin:0;background:var(--papel);color:var(--texto);
        font-size:15.5px;line-height:1.45}
@@ -1135,7 +1138,9 @@ function render(){
   const devolucoes = dados.pedidos.filter(p=>p.status==='devolucao_pendente');
   const aguardandoDecisao = dados.pedidos.filter(p=>p.pagamentoRotaCancelada?.status==='pendente');
   $('alertas').innerHTML = (dados.lojaPausada
-    ? `<div class="alerta" role="alert">${ICO.alerta}<div>O serviço desta loja está pausado.
+    ? `<div class="alerta" role="alert">${ICO.alerta}<div>${dados.assinaturaIndisponivel
+        ? 'Não foi possível confirmar o estado do serviço desta loja agora.'
+        : 'O serviço desta loja está pausado.'}
        <small>Você pode concluir a rota já despachada e seu extrato/acerto continuam em Minhas lojas. Nenhum despacho novo chega até a loja ser reativada.</small></div></div>` : '')
     + (devolucoes.length
     ? `<div class="alerta">${ICO.alerta}<div>${devolucoes.length} ${devolucoes.length===1?'pedido cancelado':'pedidos cancelados'}: devolver na loja.

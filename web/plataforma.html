@@ -30,6 +30,9 @@ document.documentElement.dataset.tema=__t;}catch(e){}</script>
       --sombra:0 1px 2px rgba(0,0,0,.4),0 8px 24px -12px rgba(0,0,0,.6)}
   }
   *{box-sizing:border-box}
+  /* v1.24 · [hidden] vence sempre: selo com 0 some (antes o display
+     inline-flex do .badge ganhava do atributo hidden e o "0" aparecia) */
+  [hidden]{display:none!important}
   html{-webkit-text-size-adjust:100%}
   body{font-family:var(--fonte);margin:0;background:var(--papel);color:var(--texto);
        font-size:15px;line-height:1.45}
@@ -494,12 +497,12 @@ document.documentElement.dataset.tema=__t;}catch(e){}</script>
         <input id="nlMerchantId" placeholder="ID da loja no iFood (merchantId, opcional)" maxlength="80" style="flex:1;min-width:220px" aria-label="ID da loja no iFood (merchantId, opcional)">
       </div>
       <span class="rotulo-local">Onde fica a loja?</span>
-      <p class="muted dica-local">Arraste o mapa até o pin ficar exatamente sobre a loja. Você também pode tocar no ponto certo ou arrastar o próprio pin.</p>
+      <p class="muted dica-local">Arraste o mapa até o pin ficar exatamente sobre a loja. Você também pode tocar no ponto certo ou arrastar o próprio pin. <b>Sem marcar a localização, a loja não é criada</b> — os campos começam vazios de propósito.</p>
       <div id="mapaNovaLoja" class="mapa-seletor" role="application" aria-label="Mapa para marcar a localização da loja"></div>
       <button type="button" class="sec btn-geo" id="nlUsarLocalizacao" onclick="usarMinhaLocalizacaoNovaLoja()">◎ Usar minha localização</button>
       <div class="coords-linha">
-        <label>Latitude <input id="nlLat" placeholder="ex.: -15.826700" inputmode="decimal" value="-15.819000" aria-label="Latitude da loja"></label>
-        <label>Longitude <input id="nlLng" placeholder="ex.: -48.113900" inputmode="decimal" value="-48.108000" aria-label="Longitude da loja"></label>
+        <label>Latitude <input id="nlLat" placeholder="ex.: -15.826700" inputmode="decimal" aria-label="Latitude da loja"></label>
+        <label>Longitude <input id="nlLng" placeholder="ex.: -48.113900" inputmode="decimal" aria-label="Longitude da loja"></label>
       </div>
       <p id="nlLocalErro" class="erro-local" role="alert"></p>
       <div class="linha-form" style="margin-top:10px">
@@ -1056,7 +1059,7 @@ function alternarNovaLoja(){
   if(abrir) setTimeout(()=>{
     if(!seletorNovaLoja) seletorNovaLoja = criarSeletorLocalizacao({
       mapaId:'mapaNovaLoja', latId:'nlLat', lngId:'nlLng', erroId:'nlLocalErro',
-      centroInicial:CENTRO_PADRAO_LOJA, zoom:15});
+      centroInicial:CENTRO_PADRAO_LOJA, zoom:15, exigirMarcacao:true});
     seletorNovaLoja.iniciar();
   }, 30);
 }
@@ -1081,7 +1084,8 @@ async function criarLojaPlataforma(){
   if(!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test($('nlEmailAdmin').value.trim())){
     $('novaLojaErro').textContent = 'E-mail do administrador inválido.'; $('nlEmailAdmin').focus(); return;
   }
-  const local = validarCoordenadas($('nlLat').value, $('nlLng').value);
+  const local = seletorNovaLoja ? seletorNovaLoja.obter()
+    : validarCoordenadas($('nlLat').value, $('nlLng').value); // D4: sem marcação, recusa
   if(!local.ok){ $('nlLocalErro').textContent = local.erro;
     $(local.campo==='lng' ? 'nlLng' : 'nlLat').focus(); return; }
   const senha = prompt('Confirme sua senha da plataforma para criar a loja:');
@@ -1163,6 +1167,12 @@ function criarSeletorLocalizacao(opcoes){
   const elErro = opcoes.erroId ? $(opcoes.erroId) : null;
   const centroInicial = opcoes.centroInicial || CENTRO_PADRAO_LOJA;
   let mapa = null, pin = null, sujo = false, fallbackMostrado = false;
+  // v1.24 (D4): loja NOVA exige coordenada MARCADA (arrastar/tocar no
+  // mapa, arrastar o pin, usar GPS ou digitar). O centro inicial do
+  // mapa é só onde ele abre — não é valor e não salva sozinho.
+  // Edição de loja existente não exige: a coordenada salva já é a marca.
+  const exigirMarcacao = opcoes.exigirMarcacao === true;
+  let marcada = !exigirMarcacao;
   let programatico = false, arrastandoPin = false;
   function mostrarErro(msg){
     if(elErro) elErro.textContent = msg || '';
@@ -1184,14 +1194,14 @@ function criarSeletorLocalizacao(opcoes){
       if(pin) pin.setLatLng([lat, lng]);
       programatico = false;
     }
-    if(opts.limpo) sujo = false;
-    else if(opts.marcarSujo) sujo = true;
+    if(opts.limpo){ sujo = false; marcada = true; }
+    else if(opts.marcarSujo){ sujo = true; marcada = true; }
   }
   function aoDigitar(){
     const v = validarCoordenadas(elLat.value, elLng.value);
-    if(!v.ok){ mostrarErro(v.erro); return; }
+    if(!v.ok){ marcada = false; mostrarErro(v.erro); return; }
     mostrarErro('');
-    sujo = true;
+    sujo = true; marcada = true; // digitou coordenada válida = marcou
     if(mapa){
       programatico = true;
       mapa.setView([v.lat, v.lng], mapa.getZoom(), {animate:false});
@@ -1213,7 +1223,7 @@ function criarSeletorLocalizacao(opcoes){
       elMapa.innerHTML = '<p class="mapa-indisponivel">Mapa indisponível agora '
         + '(sem conexão com o OpenStreetMap). Você ainda pode digitar a latitude '
         + 'e a longitude nos campos abaixo.</p>';
-      if(!validarCoordenadas(elLat.value, elLng.value).ok)
+      if(!exigirMarcacao && !validarCoordenadas(elLat.value, elLng.value).ok)
         escreverCampos(centroInicial.lat, centroInicial.lng);
       return false;
     }
@@ -1237,28 +1247,51 @@ function criarSeletorLocalizacao(opcoes){
       pin.setLatLng(c);
       escreverCampos(c.lat, c.lng);
       mostrarErro('');
-      if(!programatico) sujo = true;
+      if(!programatico){ sujo = true; marcada = true; }
     });
-    mapa.on('click', e => { sujo = true; mapa.panTo(e.latlng); });
+    mapa.on('click', e => { sujo = true; marcada = true; mapa.panTo(e.latlng); });
     pin.on('dragstart', () => { arrastandoPin = true; });
     pin.on('drag', () => {
       const c = pin.getLatLng();
       escreverCampos(c.lat, c.lng);
       mostrarErro('');
-      sujo = true;
+      sujo = true; marcada = true;
     });
     pin.on('dragend', () => {
       arrastandoPin = false;
       mapa.panTo(pin.getLatLng()); // recentra: o pin volta a ser o centro
     });
-    escreverCampos(centroInicial.lat, centroInicial.lng);
+    if(exigirMarcacao){
+      // Campos nascem vazios (placeholder é exemplo, não valor). Se a
+      // pessoa já digitou uma coordenada válida, ela é a marca: centra
+      // o mapa nela em vez de apagar.
+      const digitada = validarCoordenadas(elLat.value, elLng.value);
+      if(marcada && digitada.ok){
+        programatico = true;
+        mapa.setView([digitada.lat, digitada.lng], opcoes.zoom || 16, {animate:false});
+        pin.setLatLng([digitada.lat, digitada.lng]);
+        programatico = false;
+        escreverCampos(digitada.lat, digitada.lng);
+      } else {
+        marcada = false;
+        elLat.value = ''; elLng.value = '';
+      }
+    } else {
+      escreverCampos(centroInicial.lat, centroInicial.lng);
+      marcada = true;
+    }
     sujo = false;
     setTimeout(() => mapa.invalidateSize(), 50);
     return true;
   }
   return {
     iniciar, definir, mostrarErro,
-    obter: () => validarCoordenadas(elLat.value, elLng.value),
+    obter: () => {
+      if(exigirMarcacao && !marcada)
+        return {ok:false, campo:'lat', erro:'Marque a localização da loja no mapa (arraste até o pin ficar sobre a loja) ou digite a latitude e a longitude — sem coordenada marcada, a loja não é salva.'};
+      return validarCoordenadas(elLat.value, elLng.value);
+    },
+    estaMarcada: () => marcada,
     estaSujo: () => sujo,
     limpar: () => { sujo = false; },
   };

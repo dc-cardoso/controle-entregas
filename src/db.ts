@@ -13,7 +13,7 @@
 import pg from "pg";
 import { statusAssinatura, type AssinaturaLoja } from "./assinatura-status.js";
 import type { Banco, Usuario } from "./tipos.js";
-import { agora, novoId } from "./util.js";
+import { agora, logErroSanitizado, novoId } from "./util.js";
 import {
   cifrar, cpfValido, decifrar, gerarCodigoMotoboy, hashSensivel, hashToken,
   novoTokenSessao,
@@ -63,6 +63,13 @@ export function criarPool(): PoolMinimo {
     keepAlive: true,
     connectionTimeoutMillis: 10_000,
     query_timeout: 20_000,
+  });
+  // P0-2 (v1.24): erro em conexão ociosa do pool (Neon fechando, rede
+  // caindo) é evento 'error' no Pool — sem ouvinte, o Node encerra o
+  // processo inteiro. Log sanitizado (sem connection string) e segue:
+  // a próxima query abre conexão nova.
+  pool.on("error", (erro) => {
+    logErroSanitizado("erro ocioso no pool do banco (processo segue)", erro);
   });
   return pool as unknown as PoolMinimo;
 }
