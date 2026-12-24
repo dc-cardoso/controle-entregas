@@ -1,5 +1,14 @@
 # Especificação — Aplicação de Controle de Entregas Próprias (iFood)
-## Versão 1 — 11/12/2026
+## Versão 1 — 11/12/2026 (com estado atual anotado)
+
+> Estado atual (v1.25): o sistema descrito aqui está construído e em
+> teste hospedado, multi-loja, com motoboy separado da loja (conta
+> única, só CPF, sem CNH), assinatura mensal da loja, painel da
+> plataforma e eventos em tempo real. Onde esta especificação original
+> divergia do construído, o texto abaixo foi corrigido — em especial:
+> **offline é requisito futuro** (hoje tudo é online-only) e
+> **notificação imediata é o serviço Android por long-poll, sem FCM**.
+> Matriz requisito → módulo → teste: `docs/rastreabilidade.md`.
 
 Sistema para lojas que vendem pelo iFood com **motoboys próprios**: controle de despacho, rota, confirmação de entrega por localização e código, e faturamento dos motoboys.
 
@@ -9,7 +18,7 @@ Sistema para lojas que vendem pelo iFood com **motoboys próprios**: controle de
 
 Três partes, com a **nossa API** no centro:
 
-1. **Nossa API (servidor):** conversa com a API oficial do iFood, guarda pedidos, motoboys, localizações e faturamento, aplica as regras e envia notificações push.
+1. **Nossa API (servidor):** conversa com a API oficial do iFood, guarda pedidos, motoboys, localizações e faturamento, aplica as regras e publica eventos em tempo real (long-poll; serviço Android notifica com o app minimizado — FCM é futuro).
 2. **Painel web da loja:** fila de pedidos, despacho, mapa ao vivo, cadastros, valores por região e faturamento.
 3. **APK do motoboy:** entregas atribuídas, rota, confirmação, chat com a loja, GPS e faturamento dele.
 
@@ -20,9 +29,9 @@ Painel e APK falam só com a nossa API. Só a nossa API fala com o iFood.
 ## 2. Usuários e acessos
 
 - **Administrador da loja:** cadastros, tabela de valores, diária, faturamento, pagamentos e vales.
-- **Administrador da loja:** pedidos, despacho, chat, código de devolução, valores e diária. (O perfil de despachante foi eliminado na v1.11.)
+- **Administrador da loja:** pedidos, despacho, chat, código de devolução, valores e diária. (Não existe perfil de despachante separado.)
 - **Motoboy:** só as próprias entregas, chat com a loja e o próprio faturamento.
-- Sem cadastro público: contas criadas pelo administrador. Login do motoboy pelo telefone + senha/PIN.
+- Sem cadastro público em produção (fechado por padrão): loja nasce pelo painel da plataforma; motoboy cria a própria conta única e entra por convite da loja. Login do motoboy pelo telefone + senha.
 - Desenho preparado para **multi-loja**: cada loja vê só os seus pedidos, motoboys e valores.
 
 ## 3. Motoboys: cadastro e escala do dia
@@ -50,7 +59,7 @@ Estados do pedido: novo → confirmado → pronto → despachado → entregue / 
 
 1. Pedidos prontos: a loja **seleciona um ou vários pedidos pelo código** e clica em **Despachar**.
 2. A aplicação pergunta **qual motoboy** (só os ativos no dia); a loja escolhe e confirma.
-3. Os pedidos vão para o APK do motoboy na hora, com push. Uma saída pode levar vários pedidos; cada um mantém o valor da sua região.
+3. Os pedidos vão para o APK do motoboy na hora, com notificação do serviço de eventos. Uma saída pode levar vários pedidos; cada um mantém o valor da sua região.
 4. **A aplicação avisa o iFood automaticamente:** marca os pedidos como prontos e chama o despacho oficial de entrega própria (`/dispatch`) para cada pedido da saída. O status muda no iFood e o cliente recebe o aviso de "saiu para entrega", sem ninguém mexer no Gestor de Pedidos.
 5. Observações e marcação de bebida travam no despacho.
 
@@ -65,8 +74,14 @@ Estados do pedido: novo → confirmado → pronto → despachado → entregue / 
   - Registramos horário e proximidade do GPS ao ponto do cliente como prova complementar.
   - Pagamento na entrega: ao confirmar, registra **quanto recebeu** (dinheiro/troco ou cartão), fechando o caixa da rota.
 - Pedido concluído some da tela do motoboy e aparece **entregue** na tela da loja.
-- **Chat loja ↔ motoboy** no app, com push e mensagens rápidas.
-- Offline: ações ficam em fila e sincronizam quando o sinal voltar (a confirmação oficial no iFood exige internet).
+- **Chat loja ↔ motoboy** no app, com notificação imediata e mensagens rápidas.
+- **Offline é requisito futuro (decisão D1) — hoje NÃO existe fila
+  offline.** Online-only hoje: login, fila de pedidos, despacho,
+  Iniciar rota, CHEGUEI, código do cliente/devolução, chat, GPS,
+  extrato/saldo e notificações. Sem internet, a ação não acontece e
+  nada sincroniza depois; a tela mostra o erro e a pessoa tenta de
+  novo com sinal. Fila offline (idempotência, conflito, expiração)
+  só como produto novo decidido, não como correção.
 
 ## 7. Cancelamento e devolução
 
@@ -116,7 +131,7 @@ Aba de faturamento dos dois lados: a loja acompanha ganhos e rotas concluídas d
 
 - Sandbox gratuito, sem loja real: conta no Portal do Desenvolvedor gera loja e app de teste; pedidos de teste automáticos ou manuais.
 - Produção exige **homologação** com aplicativo completo e funcional, conta **Profissional com CNPJ e CNAE de tecnologia**. Ponto aberto: CNAEs de desenvolvimento de software não são permitidos ao MEI — conferir o CNAE atual contra a lista aceita pelo portal; se não for aceito, alternativas são abrir ME (com custo de contabilidade) ou operar em modo manual.
-- API e homologação: **gratuitos**. Operação: servidor/Firebase (grátis no início, VPS básica R$ 20–60/mês), push gratuito, mapas gratuitos (OpenStreetMap/OSRM), domínio ~R$ 40/ano opcional, Play Store US$ 25 únicos se publicar o APK (instalação direta é grátis).
+- API e homologação: **gratuitos**. Operação: servidor/banco (grátis no início), mapas gratuitos (OpenStreetMap), domínio ~R$ 40/ano opcional, Play Store US$ 25 únicos se publicar o APK (instalação direta é grátis). Firebase/FCM só se o push de verdade for adotado.
 - Cada loja real autoriza o acesso aos pedidos dela após a homologação.
 
 ## 13. Fases de construção
@@ -130,9 +145,9 @@ Aba de faturamento dos dois lados: a loja acompanha ganhos e rotas concluídas d
 
 1. ~~Rota cancelada depois do despacho: paga integral, metade ou não paga?~~ **Resolvido (12/12/2026):** a loja decide caso a caso — integral, parcial (metade) ou nenhum — antes de entrar no faturamento.
 2. Valor por pedido entregue, mesmo levando vários na mesma saída — confirmar.
-3. CPF do motoboy obrigatório ou opcional no cadastro?
-4. Já nasce multi-loja ou primeiro só a primeira loja? (desenho já preparado para multi-loja)
-5. Conta do Portal do Desenvolvedor criada como pessoal (CPF) ou profissional (CNPJ)? Apareceu tela de CNAE?
+3. ~~CPF do motoboy obrigatório ou opcional?~~ **Resolvido**: obrigatório e validado, só CPF identifica (sem CNH).
+4. ~~Já nasce multi-loja?~~ **Resolvido**: multi-loja construído, com isolamento testado.
+5. ~~Conta do Portal pessoal ou profissional?~~ **Resolvido**: profissional, CNPJ do MEI, CNAE 6190-6/99 aceito (ver atualização abaixo).
 
 ## Atualização 11/12/2026 (noite) — conta no Portal do Desenvolvedor
 - Conta criada como **Profissional**, com o CNPJ do MEI vinculado e objetivo de empresa de software declarado.

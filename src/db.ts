@@ -64,7 +64,7 @@ export function criarPool(): PoolMinimo {
     connectionTimeoutMillis: 10_000,
     query_timeout: 20_000,
   });
-  // P0-2 (v1.24): erro em conexão ociosa do pool (Neon fechando, rede
+  // P0-2: erro em conexão ociosa do pool (Neon fechando, rede
   // caindo) é evento 'error' no Pool — sem ouvinte, o Node encerra o
   // processo inteiro. Log sanitizado (sem connection string) e segue:
   // a próxima query abre conexão nova.
@@ -581,7 +581,7 @@ CREATE INDEX IF NOT EXISTS idx_sessoes_conta_motoboy ON sessoes(conta_motoboy_id
     sql: "",
   },
   {
-    // Módulo Logistics do iFood + botão CHEGUEI (v1.17): chegada ao
+    // Módulo Logistics do iFood + botão CHEGUEI: chegada ao
     // cliente e etapas confirmadas por pedido, em JSONB aditivo.
     versao: 17,
     sql: `
@@ -589,7 +589,7 @@ ALTER TABLE pedidos ADD COLUMN IF NOT EXISTS logistica JSONB;
 `,
   },
   {
-    // Assinatura mensal por loja (v1.19): período pago, pausa manual/
+    // Assinatura mensal por loja: período pago, pausa manual/
     // automática do serviço e histórico de pagamentos confirmados pelo
     // administrador (sem dado de cartão). Lojas existentes nascem sem
     // assinatura registrada = funcionam como hoje até o admin ativar.
@@ -620,7 +620,7 @@ CREATE INDEX IF NOT EXISTS idx_pagamentos_assinatura_loja
 `,
   },
   {
-    // v1.20: idempotência do confirmar pagamento (clique duplo/reenvio
+    // idempotência do confirmar pagamento (clique duplo/reenvio
     // não empilha mês em dobro) + índices dos relatórios do admin.
     versao: 19,
     sql: `
@@ -635,14 +635,14 @@ CREATE INDEX IF NOT EXISTS idx_pagamentos_registrado_em
 `,
   },
   {
-    // v1.21 anti-burla (só sinal): distância do GPS no CHEGUEI.
+    // anti-burla (só sinal): distância do GPS no CHEGUEI.
     versao: 20,
     sql: `
 ALTER TABLE pedidos ADD COLUMN IF NOT EXISTS distancia_chegada_m INTEGER;
 `,
   },
   {
-    // v1.23: (a) sessão com escopo — o serviço Android de eventos ganha
+    // (a) sessão com escopo — o serviço Android de eventos ganha
     // sessão PRÓPRIA (escopo 'eventos', só long-poll), separada da sessão
     // da tela; antes os dois guardavam o MESMO token em lugares
     // diferentes e a rotação de um derrubava o outro por "reuso"
@@ -2216,7 +2216,7 @@ export const POLITICA_SESSAO = {
   inatividadeSemManterMs: 12 * 3600_000,
   rotacaoTokenMs: 24 * 3600_000,
   // Janela em que o token anterior ainda é aceito SEM girar de novo
-  // (v1.23): cobre requisições simultâneas, resposta de rotação perdida
+  //: cobre requisições simultâneas, resposta de rotação perdida
   // (rede caiu depois de o servidor girar) e o APK antigo, em que tela e
   // serviço de eventos guardavam o mesmo token em lugares diferentes —
   // girar a cada uso do anterior criava uma cascata que terminava em
@@ -2237,7 +2237,7 @@ export interface OpcoesNovaSessao {
   aparelhoId?: string; // identificador estável do aparelho (guardado com hash)
   aparelhoNome?: string; // ex.: "APK do motoboy", "Painel da loja"
   // 'app' = sessão normal da tela; 'eventos' = sessão do serviço Android
-  // de notificações (v1.23), que SÓ pode aguardar eventos — separada da
+  // de notificações, que SÓ pode aguardar eventos — separada da
   // tela para a rotação de um não derrubar o outro.
   escopo?: "app" | "eventos";
 }
@@ -2514,7 +2514,7 @@ export async function autenticarSessao(
     const manterConectado = r.manter_conectado !== false;
     const expiraEm = iso(agoraMs + prazoInatividade(manterConectado));
     const emitidoMs = Date.parse(r.token_emitido_em || r.ultimo_uso_em);
-    // v1.23 sem cascata: token anterior dentro da graça autentica sem
+    // sem cascata: token anterior dentro da graça autentica sem
     // girar de novo (girar a cada uso do anterior fazia tela e serviço
     // alternarem tokens até um cair fora da graça e revogar a família).
     const deveRotacionar =
@@ -2776,7 +2776,7 @@ export const limparFalhasLogin = (pool: Consultavel, login: string, ip: string) 
 // ------------------------------------------------------------- auditoria
 // Trilha de ações sensíveis, SEM dados sensíveis no detalhe (nada de senha,
 // token, CPF, localizador ou código do cliente).
-// v1.21 anti-burla (só sinal): mesma conta ativa em 2+ aparelhos ou
+// anti-burla (só sinal): mesma conta ativa em 2+ aparelhos ou
 // mesmo aparelho com 2+ contas de motoboy (sessões vivas, uso em 7 dias).
 export async function sinalAparelhosConta(
   pool: Consultavel, contaMotoboyId: string,
@@ -2799,6 +2799,39 @@ export async function sinalAparelhosConta(
   return { aparelhos: Number(rows[0]?.aparelhos ?? 0), contasNoAparelho: Number(rows2[0]?.contas ?? 0) };
 }
 
+// A auditoria nunca grava segredo — e isso é garantia DESTE ponto de
+// escrita, não convenção de cada chamador: chave que nomeia segredo
+// (senha/token/CPF/localizador/código do cliente ou de devolução...)
+// sai redigida, recursivamente, e texto livre perde padrões óbvios
+// (URL do banco, "senha=...", Bearer ..., CPF formatado). Código do
+// PEDIDO (pedidoCodigo/code) não é segredo e continua registrado.
+const CHAVES_SEGREDO_AUDITORIA =
+  /(senha|password|token|segredo|secret|cpf|localizador|authorization|cookie|apikey|privatekey|chaveprivada|codigocliente|codigodevolucao|codigovinculo|codigoidentificador|codigosuporte|credencial)/;
+
+function sanitizarTextoAuditoria(texto: string): string {
+  return texto
+    .replace(/postgres(?:ql)?:\/\/[^\s"']+/gi, "[url-do-banco-redigida]")
+    .replace(/\b(password|senha|token|secret|authorization)\b\s*[:=]\s*[^\s,;]+/gi, "$1=[redigido]")
+    .replace(/\bBearer\s+[^\s,;]+/gi, "Bearer [redigido]")
+    .replace(/\b\d{3}\.\d{3}\.\d{3}-\d{2}\b/g, "[cpf-redigido]");
+}
+
+export function sanitizarDetalheAuditoria(valor: unknown): unknown {
+  if (typeof valor === "string") return sanitizarTextoAuditoria(valor);
+  if (Array.isArray(valor)) return valor.map(sanitizarDetalheAuditoria);
+  if (valor && typeof valor === "object") {
+    const saida: Record<string, unknown> = {};
+    for (const [chave, v] of Object.entries(valor as Record<string, unknown>)) {
+      const normalizada = chave.toLowerCase().replace(/[^a-z0-9]/g, "");
+      saida[chave] = CHAVES_SEGREDO_AUDITORIA.test(normalizada)
+        ? "[redigido]"
+        : sanitizarDetalheAuditoria(v);
+    }
+    return saida;
+  }
+  return valor;
+}
+
 export async function auditar(
   tx: Consultavel,
   lojaId: string | null,
@@ -2808,7 +2841,7 @@ export async function auditar(
 ): Promise<void> {
   await tx.query(
     "INSERT INTO auditoria (id, loja_id, usuario_id, acao, detalhe, criado_em) VALUES ($1,$2,$3,$4,$5,$6)",
-    [novoId(), lojaId, usuarioId, acao, JSON.stringify(detalhe), agora()],
+    [novoId(), lojaId, usuarioId, acao, JSON.stringify(sanitizarDetalheAuditoria(detalhe)), agora()],
   );
 }
 
@@ -2978,7 +3011,7 @@ export async function buscarAdminPlataformaPorLogin(
 
 // Valor colado no painel do Render costuma vir com espaços/quebras nas
 // pontas ou aspas envolventes ("senha" / 'senha') — sem normalizar, o
-// hash gravado é de outra senha e o login nunca entra (v1.18). Só as
+// hash gravado é de outra senha e o login nunca entra. Só as
 // pontas são mexidas: o miolo da senha fica intacto.
 export function normalizarValorAmbiente(valor: string): string {
   let v = valor.trim();
@@ -3002,7 +3035,7 @@ export function redefinicaoSolicitada(env: NodeJS.ProcessEnv): boolean {
 //    recuperação só com PLATAFORMA_ADMIN_REDEFINIR=1 (remover depois do uso).
 //    Se a senha da variável difere da gravada, avisa no log da subida
 //    (sem registrar a senha) — trocar a variável sozinha não muda nada,
-//    e era isso que travava o acesso sem explicação (v1.18).
+// e era isso que travava o acesso sem explicação.
 export async function garantirAdminPlataforma(
   pool: PoolMinimo,
   env: NodeJS.ProcessEnv = process.env,
@@ -3141,7 +3174,7 @@ export async function autenticarSessaoPlataforma(
     const manterConectado = r.manter_conectado !== false;
     const expiraEm = iso(agoraMs + prazoInatividade(manterConectado));
     const emitidoMs = Date.parse(r.token_emitido_em || r.ultimo_uso_em);
-    // v1.23 sem cascata: token anterior dentro da graça autentica sem
+    // sem cascata: token anterior dentro da graça autentica sem
     // girar de novo (girar a cada uso do anterior fazia tela e serviço
     // alternarem tokens até um cair fora da graça e revogar a família).
     const deveRotacionar =

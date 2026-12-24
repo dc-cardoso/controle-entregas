@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>RotaCerta — Painel da loja</title>
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
-<script>/* tema sem flash: aplica antes do CSS pintar (v1.13) */
+<script>/* tema sem flash: aplica antes do CSS pintar */
 try{var __t=localStorage.getItem('rotacerta-tema')||'automatico';
 document.documentElement.dataset.tema=__t;}catch(e){}</script>
 <style>
@@ -30,7 +30,7 @@ document.documentElement.dataset.tema=__t;}catch(e){}</script>
       --sombra:0 1px 2px rgba(0,0,0,.4),0 8px 24px -12px rgba(0,0,0,.6)}
   }
   *{box-sizing:border-box}
-  /* v1.24 · [hidden] vence sempre: selo com 0 some (antes o display
+  /* [hidden] vence sempre: selo com 0 some (antes o display
      inline-flex do .badge ganhava do atributo hidden e o "0" aparecia) */
   [hidden]{display:none!important}
   html{-webkit-text-size-adjust:100%}
@@ -554,7 +554,7 @@ document.documentElement.dataset.tema=__t;}catch(e){}</script>
     #toast{bottom:calc(96px + env(safe-area-inset-bottom,0px))}
   }
 
-  /* ===== v1.13: tema claro/escuro/automático + polimento ===== */
+  /* ===== tema claro/escuro/automático + polimento ===== */
   html[data-tema="escuro"]{--papel:#0b1512;--cartao:#13211d;--linha:#24382f;--texto:#e8f0ec;--suave:#93a89e;
     --rota-claro:#12352a;--sinal-fundo:#3a2d08;--sinal-texto:#ffd97a;--alerta-fundo:#3a1712;
     --maquininha-fundo:#16294f;--bebida-fundo:#3a1226;
@@ -599,7 +599,7 @@ document.documentElement.dataset.tema=__t;}catch(e){}</script>
     html[data-tema="automatico"] button.perigo{color:#ffab9e!important}
     html[data-tema="automatico"] .lanc .valor.pos{color:#5fd3ae}}
 
-  /* ===== v1.21 · refinamento visual (referências: kits/componentes/motion) =====
+  /* ===== refinamento visual (referências: kits/componentes/motion) =====
      Padrões adaptados, sem assets/código de terceiros: hierarquia por
      espaçamento, alvos de toque ≥44px, estados claros, microinteração leve. */
   :root{--raio:18px;--raio-p:12px;--toque:44px;
@@ -666,7 +666,7 @@ document.documentElement.dataset.tema=__t;}catch(e){}</script>
   @media(max-width:640px){body{font-size:15px}main{padding-left:14px;padding-right:14px}
     section.bloco{padding:18px 16px;border-radius:20px}.kpi .num{font-size:27px}}
 
-  /* ===== v1.22 · cartão de rota (padrões de app de entregas) =====
+  /* ===== cartão de rota (padrões de app de entregas) =====
      Mesma linguagem do motoboy: valor em destaque, chips, raios e
      sombras suaves, ação primária grande. Sem marca de terceiros. */
   :root{--raio:20px;--raio-p:14px;--acao:56px}
@@ -1326,7 +1326,7 @@ function criarSeletorLocalizacao(opcoes){
   const elErro = opcoes.erroId ? $(opcoes.erroId) : null;
   const centroInicial = opcoes.centroInicial || CENTRO_PADRAO_LOJA;
   let mapa = null, pin = null, sujo = false, fallbackMostrado = false;
-  // v1.24 (D4): loja NOVA exige coordenada MARCADA (arrastar/tocar no
+  // (D4): loja NOVA exige coordenada MARCADA (arrastar/tocar no
   // mapa, arrastar o pin, usar GPS ou digitar). O centro inicial do
   // mapa é só onde ele abre — não é valor e não salva sozinho.
   // Edição de loja existente não exige: a coordenada salva já é a marca.
@@ -1548,7 +1548,7 @@ function toast(msg, erro){
   t.className = 'mostra' + (erro ? ' erro' : '');
   clearTimeout(toastTimer); toastTimer = setTimeout(()=>{ t.className=''; }, 4200);
 }
-// Baixar arquivo gerado (PDF/JSON) — v1.18: no APK, blob + a[download]
+// Baixar arquivo gerado (PDF/JSON) — no APK, blob + a[download]
 // é ignorado pelo WebView (nada salvava); a ponte nativa
 // (window.RotaCertaNativo) salva de verdade em Downloads e oferece
 // compartilhar. Na web sem ponte, download normal do navegador.
@@ -1817,7 +1817,7 @@ function cardPedido(p, ehAdmin){
     </article>`;
 }
 
-// Assinatura (v1.19): aviso de vencimento/carência e tela de serviço
+// Assinatura: aviso de vencimento/carência e tela de serviço
 // pausado. Pausada, o servidor recusa operar; aqui a mensagem é clara
 // e o resto do painel fica escondido até reativar.
 function renderAvisoAssinatura(){
@@ -1826,7 +1826,7 @@ function renderAvisoAssinatura(){
   const a = estado && estado.loja ? estado.loja.assinatura : null;
   const app = $('app');
   if(estado && estado.assinaturaIndisponivel){
-    // v1.24: falha transitória ao confirmar o serviço — servidor
+    // falha transitória ao confirmar o serviço — servidor
     // recusou operar (falha fechado); verificar de novo costuma resolver.
     caixa.style.display='block';
     caixa.innerHTML = '<h2 style="margin-top:0;color:var(--texto)">Não foi possível confirmar o estado do serviço</h2>' +
@@ -3190,7 +3190,7 @@ async function salvarTabela(){
 // sessão válida, o servidor responde 401 e a tela de login aparece.
 token = 'cookie'; carregar(); conferirCadastroPublico();
 
-/* ===== v1.13: tema claro/escuro/automático (persistido no aparelho) ===== */
+/* ===== tema claro/escuro/automático (persistido no aparelho) ===== */
 function temaAtual(){ try{return localStorage.getItem('rotacerta-tema')||'automatico';}catch(e){return 'automatico';} }
 function definirTema(t){
   try{localStorage.setItem('rotacerta-tema',t);}catch(e){}
@@ -3204,7 +3204,7 @@ function marcarTema(){
 }
 marcarTema();
 
-/* ===== v1.13: eventos em tempo real (chat/despacho/pedido na hora) =====
+/* ===== eventos em tempo real (chat/despacho/pedido na hora) =====
    Long-poll: o servidor responde no instante do evento — sem esperar o
    polling de 8s. O polling continua como rede de segurança. */
 let seqEventos = -1, eventosRodando = false;

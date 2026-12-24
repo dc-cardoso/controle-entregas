@@ -1,4 +1,4 @@
-// Orquestração do módulo Logistics do iFood (v1.17, checklist de
+// Orquestração do módulo Logistics do iFood (checklist de
 // homologação). Desenho aprovado por Daniel: o motoboy sempre está na
 // loja, então assignDriver → goingToOrigin → arrivedAtOrigin → dispatch
 // são disparados automaticamente no despacho, em segundo plano, sem

@@ -13,73 +13,90 @@ logística**, do despacho em diante, e não solicita cancelamento.
 - Segurança (linguagem clara): [`docs/seguranca.md`](docs/seguranca.md)
 - Checklist de homologação iFood: [`docs/homologacao-ifood.md`](docs/homologacao-ifood.md)
 - Sandbox do iFood: [`docs/ifood-sandbox.md`](docs/ifood-sandbox.md)
+- Matriz requisito → módulo → teste: [`docs/rastreabilidade.md`](docs/rastreabilidade.md)
+- Histórico de versões: [`CHANGELOG.md`](CHANGELOG.md)
 
-## Mudanças v1.12 (17/12/2026, aguardando publicação)
+## Estado atual (v1.25 — 24/12/2026)
 
-- **Acerto pós-desligamento**: extrato, valores a devolver e saldo continuam
-  visíveis para motoboy e loja depois do desligamento, até zerar. Tela
-  **Lojas** do motoboy lista todas as lojas (ativas e desligadas) com status
-  e saldo final; tocar abre o detalhe do período. Quitação dos dois lados
-  (loja solicita pagamento, motoboy confirma; loja confirma devolução),
-  auditada e idempotente.
-- **Cadastro sem CNH**: só CPF identifica; endereço começa pelo CEP com
-  preenchimento automático (ViaCEP, fallback manual). Código identificador
-  saiu da tela inicial e fica em **Configurações**.
-- **Extrato geral da loja**: consulta na tela (Faturamento) com filtros de
-  período e motoboy — pedido, despacho, entrega, motoboy (inclusive
-  desligado) e forma de pagamento — e botão **Emitir PDF** com totais.
-- **Redesign v2** (painel, motoboy, plataforma e APKs): identidade
-  "sinalização viária", navegação inferior no celular, alvos de toque
-  grandes, foco visível.
+Versão vigente é a do `package.json` (fonte única; `GET /api/saude`
+lê dela). Histórico em [`CHANGELOG.md`](CHANGELOG.md).
 
-## Estado atual (v1.7 — hospedável para teste)
-
-- **Banco PostgreSQL real** com migrations versionadas, transações e
-  isolamento **multi-loja** (cada loja só vê os próprios dados; teste
-  automatizado forçando IDs de outra loja).
-- **Segurança reforçada**: senhas scrypt + política + bloqueio de login,
-  sessões longas com renovação silenciosa (ver abaixo), autorização por
-  perfil em todas as rotas, headers de segurança, CORS por lista de origens,
-  validação de entrada, rate limiting, CSRF, campos sensíveis cifrados
-  (AES-256-GCM), auditoria sem dados sensíveis e retenção/exclusão LGPD.
-  Detalhes em `docs/seguranca.md`.
-- Camada iFood (`src/ifood/`) implementada contra a API oficial e
-  **desligada por padrão**; liga com as credenciais do sandbox no ambiente.
-  Webhook com assinatura HMAC pronto.
-- Loja nasce pelo cadastro na tela do painel — até o superadmin da
-  plataforma existir; depois, só pelo provisionamento (ver abaixo).
-  Não há modo de demonstração nem dados fictícios em produção.
-- **Painel da plataforma** (`/plataforma`): acesso do dono do RotaCerta,
-  separado das lojas. Vê todas as lojas, ativa/desativa cada uma,
-  configura os administradores de cada loja e provisiona loja nova com
-  senha temporária. Não enxerga pedidos nem faturamento das lojas.
+- **Banco PostgreSQL real** com migrations versionadas (só aditivas),
+  transações e isolamento **multi-loja** (cada loja só vê os próprios
+  dados; teste forçando IDs de outra loja + suíte contra PostgreSQL
+  real em container no CI).
+- **Segurança reforçada**: senhas scrypt + política + bloqueio de
+  login por chave normalizada, sessões longas com renovação
+  silenciosa (ver abaixo), autorização por perfil em todas as rotas,
+  headers de segurança, CORS por lista de origens, validação de
+  entrada, rate limiting, CSRF, campos sensíveis cifrados
+  (AES-256-GCM), auditoria sanitizada no ponto de escrita e
+  retenção/exclusão LGPD. Detalhes em `docs/seguranca.md`.
+- **Barreira de qualidade (CI)**: `.github/workflows/ci.yml` roda em
+  Node 24 `npm ci`, trava anti-esquecimento de teste, typecheck,
+  suíte backend (reprova se houver teste cancelado), testes de
+  interface, build de produção, scanners OSV/Gitleaks e a suíte
+  contra PostgreSQL real. O build do Render continua enxuto
+  (esbuild, sem tsc — memória do plano free); tipos são validados no
+  CI e localmente antes de publicar. **Pendente de publicação:** a integração do GitHub recusou criar o workflow (403, falta permissão `workflows`); o arquivo está pronto e os mesmos comandos rodam localmente antes de publicar. Assim que a permissão for concedida (ou o arquivo criado pela interface do GitHub), ele entra sem mudança.
+- **Motoboy separado da loja**: conta única do motoboy (só CPF
+  identifica, **sem CNH**; endereço começa pelo CEP; código
+  identificador só em **Configurações**), vínculo por convite +
+  aceite, ativo em uma loja por vez. Extrato, saldo e valores a
+  devolver **nunca somem** — desligado, convite pendente/recusado,
+  loja pausada ou conta bloqueada — até o acerto zerar. **Sem
+  cooldown de reconvite.**
+- **Assinatura mensal pré-paga da loja** com pausa aplicada no
+  servidor (loja pausada não opera nem burla; rota despachada antes
+  da pausa conclui e acerta; extrato continua visível). Cadastro
+  público de lojas **fechado em produção** por padrão.
+- **Painel da plataforma** (`/plataforma`): acesso do dono, separado
+  das lojas — provisiona loja, ativa/desativa/pausa, confirma
+  pagamento e renova o mês, bloqueia motoboy, exporta relatórios.
+  Não enxerga pedidos nem faturamento das lojas.
+- **Eventos em tempo real** por long-poll (chat, despacho, pedido
+  novo, financeiro, assinatura) + serviço Android em primeiro plano
+  notificando com o app minimizado. **FCM/push de verdade não está
+  ativo** (depende de projeto Firebase do dono); se o Android matar
+  o app ou houver parada forçada, nada chega até reabrir.
+- **iFood só logística**: ingestão por polling de 30s e/ou webhook
+  pelo mesmo caminho idempotente, fluxo Logistics automatizado
+  (origem silenciosa, CHEGUEI grande, código validado pelo iFood).
+  Confirmação e cancelamento continuam no painel do iFood.
+  Homologação ainda pendente — ver `docs/homologacao-ifood.md`.
 - APKs (projeto irmão `controle-entregas-apk`): **RotaCerta Loja**,
-  **RotaCerta Motoboy**, ícones/pacotes
-  distintos, já configurados para a API hospedada (sem seletor de servidor
-  e sem modo offline), login digitado.
-- **Despachados** em aba própria (quem está com cada pedido e desde
-  quando), retorno de pedido despachado dentro do app para trocar o
-  motoboy (sem comunicar o iFood), **diária por turno** (manhã/tarde/noite
-  configuráveis; contabiliza na conclusão da primeira rota **recebida**
-  dentro do turno), **chat flutuante** com bolinha de não-lidas em todas
-  as telas e **valores a receber/devolver** (dinheiro/notinha da
-  maquininha descontam do saldo do motoboy até a loja confirmar).
+  **RotaCerta Motoboy** e **RotaCerta Admin**, já apontando para a
+  API hospedada, login digitado. APK mínimo suportado e prazo dos
+  aliases antigos: `docs/rastreabilidade.md`.
+- **Online-only hoje** (offline é requisito futuro, decisão D1):
+  login, despacho, CHEGUEI, código do cliente, chat, GPS, extrato e
+  notificações exigem internet; sem sinal, nada fica em fila para
+  sincronizar depois.
+- **1 instância só** (decisão D7): eventos, rate limiting e timers
+  vivem na memória do processo; escalar exige projeto próprio quando
+  houver loja pagante.
+- Dependências: runtime `pg`; build `esbuild`; desenvolvimento
+  TypeScript/tsx/pg-mem/jsdom (lockfile versionado, Node 24).
 
 ### Sessões: ninguém reloga no uso normal
 
-"Manter conectado" é o padrão no APK e já vem marcado no painel: a sessão
-só expira após **30 dias sem uso** e cada uso renova o prazo em silêncio
-(token opaco com hash no banco, girando 1x/dia sem pedir senha; reuso de
-token antigo derruba a sessão). Desmarcado: 12h sem uso. Revogação imediata
-ao sair de todos os aparelhos, trocar a senha ou o administrador encerrar
-sessões/desativar a conta (aba Motoboys do painel). Recarregar a página
-não pede login: o painel tenta restaurar a sessão pelo cookie sempre ao
-abrir, e criar a primeira loja já entra logado. Detalhes e justificativa
-em [`docs/seguranca.md`](docs/seguranca.md).
+"Manter conectado" é o padrão no APK e já vem marcado no painel: a
+sessão só expira após **30 dias sem uso** (desmarcado: 12h sem uso) e
+cada uso renova o prazo em silêncio. O token opaco (só o hash fica no
+banco) gira 1x/dia sem pedir senha. O token anterior é aceito por
+**24h de graça** e, dentro da graça, autentica **sem girar de novo**
+(sem cascata — era a causa do login pedido a toda hora quando tela e
+serviço guardavam cópias do mesmo token); reuso depois da graça
+derruba a família inteira da sessão. O **serviço Android de eventos
+tem sessão própria** (escopo só long-poll), separada da sessão da
+tela. Revogação imediata ao sair, sair de todos os aparelhos, trocar
+a senha, o administrador encerrar sessões/desativar a conta e ao
+**bloquear o motoboy** na plataforma (logout também derruba o
+serviço). Detalhes em [`docs/seguranca.md`](docs/seguranca.md).
 
 ## Rodar local (desenvolvimento)
 
-Requer Node.js 20+ e PostgreSQL local (docker-compose incluído):
+Requer Node.js 24 e PostgreSQL local (docker-compose incluído):
 
 ```bash
 docker compose up -d
@@ -95,12 +112,15 @@ npm run dev
 Sem Docker, os testes rodam com PostgreSQL em memória (pg-mem), sem nuvem:
 
 ```bash
-npm test          # domínio + segurança/multi-loja (integração HTTP real)
+npm run verificar-testes  # trava: nenhum teste fora da lista do script
+npm test          # domínio + segurança/multi-loja (pg-mem, HTTP real)
+npm run test:ci   # idem, reprovando se houver teste cancelado (CI)
 npm run test:ui   # interface (jsdom)
+npm run test:postgres  # PostgreSQL real (DATABASE_URL_TESTE local)
 npm run bench     # benchmark local de performance (fictício, sem rede)
 npm run typecheck
 npm run build     # emite dist/server.js via esbuild (start: npm start)
-                  # build não checa tipos: rode typecheck + testes antes
+                  # build não checa tipos: CI/local rodam typecheck antes
 ```
 
 ## Hospedar para teste (Render + Neon) — passo a passo
@@ -150,24 +170,24 @@ de migração.
 
 ### 4. Primeiro acesso e primeira loja
 
-1. Abra `https://<seu-servico>.onrender.com/painel`.
-2. **Primeira vez? Criar minha loja** — nome da loja, seu nome, e-mail e
-   senha forte (10+ caracteres, letras e números). A localização é marcada
-   num mapa (Leaflet/OpenStreetMap): arraste o mapa até o pin ficar sobre a
-   loja, toque no ponto certo, arraste o pin ou use **Usar minha
-   localização**; latitude/longitude acompanham ao vivo e podem ser
-   digitadas para ajuste fino. Depois, o administrador pode corrigir o
-   ponto em **Configurações → Localização da loja**.
-3. Você já entra logado como administrador (sem precisar relogar ao
-   recarregar). Administradores novos você cadastra digitando uma **senha
-   temporária** (10+ caracteres, letras e números) e repassa — no primeiro
-   login a pessoa troca pela própria senha. **Motoboy não é cadastrado pela
-   loja**: ele cria a conta única dele no aplicativo (identificação
-   completa), informa o **código identificador** e você convida pelo painel;
-   ele aceita no app. Ajuste a tabela de valores com a loja fechada e abra
-   a loja.
-4. Nos APKs não há o que configurar: eles já nascem apontando para a API
-   hospedada, com login digitado.
+Em produção o **cadastro público de lojas é fechado por padrão**
+(`CADASTRO_PUBLICO_LOJAS=nunca` no `render.yaml`): loja nova nasce
+pelo painel da plataforma (passo 5), em **+ Nova loja** — nome,
+localização marcada no mapa (sem coordenada pré-preenchida),
+administrador inicial e merchantId opcional — com **senha temporária**
+mostrada uma única vez para repassar; no primeiro login a loja é
+obrigada a trocar. Só abra o cadastro público de propósito, trocando
+a variável para `sempre`.
+
+Administradores novos da loja você cadastra digitando uma **senha
+temporária** (10+ caracteres, letras e números) e repassa — no
+primeiro login a pessoa troca pela própria senha. **Motoboy não é
+cadastrado pela loja**: ele cria a conta única dele no aplicativo
+(identificação completa, só CPF), informa o **código identificador**
+(que fica em Configurações no app dele) e você convida pelo painel;
+ele aceita no app. Ajuste a tabela de valores com a loja fechada e
+abra a loja. Nos APKs não há o que configurar: eles já nascem
+apontando para a API hospedada, com login digitado.
 
 ### 5. Seu acesso de administrador da plataforma (`/plataforma`)
 
@@ -183,11 +203,9 @@ entrando pelo painel delas (`/painel`); você não usa o login de loja nenhuma.
 2. Na subida, o sistema cria o seu acesso (a senha fica guardada só como
    hash forte). Abra `https://<seu-servico>.onrender.com/plataforma` e
    entre. "Manter conectado" funciona igual ao painel: 30 dias sem uso.
-3. A partir daí o **cadastro público de lojas fecha sozinho**: loja nova
-   só nasce no seu painel, em **+ Nova loja** (nome, localização no mapa,
-   administrador inicial e merchantId opcional). O sistema gera uma
-   **senha temporária** mostrada uma única vez para você repassar; no
-   primeiro login a loja é obrigada a trocar.
+3. Loja nova nasce no seu painel, em **+ Nova loja** (passo 4). O
+   cadastro público continua fechado em produção salvo abertura
+   deliberada por variável.
 4. **Desativar uma loja** (inadimplência, pausa): botão na loja, com
    confirmação e a sua senha. Ninguém da loja entra (sessões caem na
    hora), nenhum despacho/evento é processado para ela e os dados ficam
@@ -246,9 +264,9 @@ incertezas em `docs/ifood-sandbox.md`.
 - **Retornar pedido despachado**: a loja desfaz o despacho
   local (volta à fila como pronto, com auditoria) sem comunicar o iFood,
   para trocar o motoboy. Não gera taxa nem diária.
-- **Motoboy separado da loja (v1.11)**: conta única do motoboy, com
+- **Motoboy separado da loja**: conta única do motoboy, com
   identificação completa (nome, CPF validado, nascimento, endereço,
-  telefone, placa e CNH — cifrados, mascarados no dia a dia, visualização
+  telefone e placa — sem CNH; dados sensíveis cifrados, mascarados no dia a dia, visualização
   completa só pela loja vinculada ou pela plataforma, com motivo, senha e
   auditoria). Vínculo por convite da loja + aceite dele; ativo em **uma
   loja por vez** (selecionar já entra na escala; troca bloqueada em rota ou
@@ -297,55 +315,8 @@ caracteres), `DATA_ENCRYPTION_KEY`.
 `PLATAFORMA_ADMIN_USUARIO`/`PLATAFORMA_ADMIN_SENHA` criam o acesso do dono
 em `/plataforma` (sem elas, o painel da plataforma fica indisponível).
 `CADASTRO_PUBLICO_LOJAS=sempre|nunca` controla o cadastro público de lojas:
-em produção ele é **fechado por padrão** (v1.24, D2) e só abre com
+em produção ele é **fechado por padrão** e só abre com
 `sempre`; o `render.yaml` declara `nunca`. Fora de produção o padrão
 `auto` continua (aberto até o superadmin existir, p/ desenvolvimento).
 
-## v1.23 (23/12/2026) — sessão do serviço, bloqueio de motoboy, sem botão de localização
-
-- **Login repetido corrigido**: tela e serviço Android de eventos
-  guardavam o mesmo token de sessão em lugares diferentes; a rotação
-  diária de um revogava a família inteira por "reuso". Agora o serviço
-  tem sessão própria (`POST /api/sessao/servico-eventos`, escopo
-  `eventos`, só long-poll) e token anterior dentro da graça de 24h
-  autentica sem girar de novo (sem cascata; APK antigo degrada sem
-  derrubar a sessão). Logout derruba também o serviço.
-- **Bloquear motoboy** (plataforma, senha de confirmação + auditoria):
-  sessões caem, login com senha correta mostra "conta bloqueada" e
-  libera mensagem ao suporte (token de 30 min, hash no banco, limite
-  anti-spam), visível ao administrador em Mensagens ao suporte.
-  Despacho novo recusado no servidor; extrato/saldo/histórico
-  preservados e visíveis à loja/admin. Rota em andamento fica
-  despachada (loja pode retornar à fila); desbloquear restaura o
-  acesso com o mesmo histórico/saldo.
-- **Sem botão manual "Enviar minha localização"** e sem o ícone sólido
-  (quadradinho branco) no "Iniciar rota". GPS automático do CHEGUEI e
-  da confirmação atualiza a posição do motoboy (mapa/anti-burla).
-- Migração 21 (aditiva): `sessoes.escopo`, campos de bloqueio/token de
-  suporte em `contas_motoboy`, tabela `mensagens_suporte`.
-
-## v1.24 (24/12/2026) — Fase 1 das auditorias: estabilidade e segurança
-
-- **URL inválida não derruba mais o servidor** (P0-1): handler inteiro
-  dentro do try; `GET //[` responde 400 e o processo segue.
-- **Pool do banco com ouvinte de erro** (P0-2): erro em conexão ociosa
-  loga sanitizado e não encerra o processo.
-- **Bloqueio de login por formato** (P1-1): contador de falhas usa a
-  chave normalizada (telefone só dígitos sem 55; e-mail minúsculo) no
-  login do motoboy, da loja e da plataforma — variar o formato do
-  mesmo telefone soma no mesmo contador e bloqueia na 5ª falha.
-- **Cadastro público fechado em produção** (P1-4/D2): abre só com
-  `CADASTRO_PUBLICO_LOJAS=sempre`; `render.yaml` declara `nunca`.
-  Produção atual (com superadmin) inalterada.
-- **Pausa falha fechado** (P2-8): erro ao aplicar pausa automática ou
-  ler a assinatura recusa operação nova (loja/GPS/chat operacional),
-  com log sanitizado; extrato/saldo e rota já despachada continuam
-  visíveis/concluíveis. Jobs (expurgo/prazos/desvinculos) logam falha
-  em vez de engolir.
-- **Coordenada sem valor pré-preenchido** (P2-11/D4): latitude/longitude
-  de loja nova (cadastro e plataforma) e de pedido manual nascem
-  vazias (placeholder é exemplo); salvar sem marcar no mapa/digitar é
-  recusado com aviso; marcando, salva a marcada. Dados antigos intactos.
-- **Selo com 0 some** (P3-2): regra CSS `[hidden]{display:none!important}`
-  nas 3 telas.
-- Sem migração nova; APK antigo, rotas e payloads intactos.
+Histórico de versões: [`CHANGELOG.md`](CHANGELOG.md).

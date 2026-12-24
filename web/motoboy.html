@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>RotaCerta — Minhas entregas</title>
-<script>/* tema sem flash: aplica antes do CSS pintar (v1.13) */
+<script>/* tema sem flash: aplica antes do CSS pintar */
 try{var __t=localStorage.getItem('rotacerta-tema')||'automatico';
 document.documentElement.dataset.tema=__t;}catch(e){}</script>
 <style>
@@ -29,7 +29,7 @@ document.documentElement.dataset.tema=__t;}catch(e){}</script>
       --sombra:0 1px 2px rgba(0,0,0,.4),0 10px 26px -14px rgba(0,0,0,.65)}
   }
   *{box-sizing:border-box}
-  /* v1.24 · [hidden] vence sempre: selo com 0 some (antes o display
+  /* [hidden] vence sempre: selo com 0 some (antes o display
      inline-flex do .badge ganhava do atributo hidden e o "0" aparecia) */
   [hidden]{display:none!important}
   html{-webkit-text-size-adjust:100%}
@@ -66,7 +66,7 @@ document.documentElement.dataset.tema=__t;}catch(e){}</script>
   #login input{width:100%;margin:0 0 10px}
   #login button{width:100%;padding:14px;font-size:16px}
   #loginErro{color:var(--alerta);font-weight:600;min-height:1.2em;margin:10px 0 0}
-  /* ---- conta bloqueada + suporte (v1.23) ---- */
+  /* ---- conta bloqueada + suporte ---- */
   #contaBloqueada{display:none;max-width:400px;margin:calc(9vh + env(safe-area-inset-top,0px)) auto calc(24px + env(safe-area-inset-bottom,0px));background:var(--cartao);padding:30px 26px;
     border-radius:20px;box-shadow:var(--sombra);border:1px solid var(--linha)}
   #contaBloqueada h2{margin:0 0 8px;font-size:24px;letter-spacing:-.02em;color:var(--alerta)}
@@ -410,7 +410,7 @@ document.documentElement.dataset.tema=__t;}catch(e){}</script>
     #toast{bottom:calc(96px + env(safe-area-inset-bottom,0px))}
   }
 
-  /* ===== v1.13: tema claro/escuro/automático + polimento ===== */
+  /* ===== tema claro/escuro/automático + polimento ===== */
   html[data-tema="escuro"]{--papel:#0b1512;--cartao:#13211d;--linha:#24382f;--texto:#e8f0ec;--suave:#93a89e;
     --rota-claro:#12352a;--sinal-fundo:#3a2d08;--sinal-texto:#ffd97a;--alerta-fundo:#3a1712;
     --maquininha-fundo:#16294f;--bebida-fundo:#3a1226;
@@ -460,7 +460,7 @@ document.documentElement.dataset.tema=__t;}catch(e){}</script>
     html[data-tema="automatico"] .lanc .valor.pos,
     html[data-tema="automatico"] .abrir-indicador{color:#5fd3ae}}
 
-  /* ===== v1.21 · refinamento visual (referências: kits/componentes/motion) =====
+  /* ===== refinamento visual (referências: kits/componentes/motion) =====
      Padrões adaptados, sem assets/código de terceiros: hierarquia por
      espaçamento, alvos de toque ≥44px, estados claros, microinteração leve. */
   :root{--raio:18px;--raio-p:12px;--toque:44px;
@@ -527,7 +527,7 @@ document.documentElement.dataset.tema=__t;}catch(e){}</script>
   @media(max-width:640px){body{font-size:15px}main{padding-left:14px;padding-right:14px}
     section.bloco{padding:18px 16px;border-radius:20px}.kpi .num{font-size:27px}}
 
-  /* ===== v1.22 · cartão de rota (padrões de app de entregas) =====
+  /* ===== cartão de rota (padrões de app de entregas) =====
      Referência só de padrões de UX de apps de entregador: valor em
      destaque, hierarquia endereço>bairro, etapas, ação grande no
      alcance do polegar, navegação inferior. Sem marca/cor/assets de
@@ -968,7 +968,7 @@ function toast(msg, erro){
   t.className = 'mostra' + (erro ? ' erro' : '');
   clearTimeout(toastTimer); toastTimer = setTimeout(()=>{ t.className=''; }, 4200);
 }
-// Baixar arquivo gerado (PDF/JSON) — v1.18: no APK, blob + a[download]
+// Baixar arquivo gerado (PDF/JSON) — no APK, blob + a[download]
 // é ignorado pelo WebView (nada salvava); a ponte nativa
 // (window.RotaCertaNativo) salva de verdade em Downloads e oferece
 // compartilhar. Na web sem ponte, download normal do navegador.
@@ -1044,7 +1044,7 @@ async function confirmarTrocaSenha(){
   }catch(e){ $('trocaSenhaErro').textContent = e.message; }
 }
 
-// ---- conta bloqueada + mensagem ao suporte (v1.23) ----
+// ---- conta bloqueada + mensagem ao suporte ----
 let suporteTokenBloqueio = '';
 function mostrarContaBloqueada(mensagem, suporteToken){
   suporteTokenBloqueio = suporteToken || '';
@@ -1888,7 +1888,7 @@ async function regenerarCodigo(){
 // sempre, sem depender de flag local. Sem sessão, aparece o login.
 token = 'cookie'; carregar();
 
-/* ===== v1.13: tema claro/escuro/automático (persistido no aparelho) ===== */
+/* ===== tema claro/escuro/automático (persistido no aparelho) ===== */
 function temaAtual(){ try{return localStorage.getItem('rotacerta-tema')||'automatico';}catch(e){return 'automatico';} }
 function definirTema(t){
   try{localStorage.setItem('rotacerta-tema',t);}catch(e){}
@@ -1902,7 +1902,7 @@ function marcarTema(){
 }
 marcarTema();
 
-/* ===== v1.13: eventos em tempo real (chat/despacho/pedido na hora) =====
+/* ===== eventos em tempo real (chat/despacho/pedido na hora) =====
    Long-poll: o servidor responde no instante do evento — sem esperar o
    polling de 8s. O polling continua como rede de segurança. */
 let seqEventos = -1, eventosRodando = false;

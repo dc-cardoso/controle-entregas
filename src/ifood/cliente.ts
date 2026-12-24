@@ -555,11 +555,11 @@ export const despacharIfood = (orderId: string, tokenDaLoja?: string) =>
 // O localizador (phone.localizer) é só referência/0800 e NUNCA vai aqui.
 // Fontes oficiais em docs/ifood-sandbox.md ("Confirmação de entrega").
 //
-// v1.18 (17/12/2026): pedido que entrou no fluxo Logistics (v1.17:
+// (17/12/2026): pedido que entrou no fluxo Logistics (
 // assignDriver → … → arrivedAtDestination) verifica o código no
 // endpoint do módulo Logistics — é a última etapa da sequência oficial
 // de homologação (POST /logistics/v1.0/orders/{id}/verifyDeliveryCode).
-// Antes da v1.17 o verify ia só pelo módulo Order e o código de
+// Antes da o verify ia só pelo módulo Order e o código de
 // sandbox era aceito; depois que o pedido passou a andar pelo
 // Logistics, o 9999 deixou de ser aceito no teste do Daniel.
 // Se o Logistics responder inelegível/estado inválido (404/409/412 —

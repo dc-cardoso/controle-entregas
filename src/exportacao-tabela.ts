@@ -1,6 +1,6 @@
 // Exportação genérica de tabela (PDF e Excel .xlsx) sem dependências,
-// compartilhada pela lista de motoboys (v1.19) e pelo extrato de
-// pagamentos da plataforma (v1.20). PDF 1.4 mínimo (Helvetica/WinAnsi,
+// compartilhada pela lista de motoboys e pelo extrato de
+// pagamentos da plataforma. PDF 1.4 mínimo (Helvetica/WinAnsi,
 // A4 paisagem, paginado) e XLSX como zip de XML (método "store").
 // Célula de texto vai sempre como inlineStr: fórmula colada em nome
 // (=...) nunca executa na planilha; número vai como número (soma no

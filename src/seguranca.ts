@@ -166,7 +166,7 @@ export function _resetChaveDados(): void {
 }
 
 // Tag GCM sempre com 16 bytes (128 bits), explícita dos dois lados
-// (Semgrep gcm-no-tag-length, v1.16): sem fixar, o decifrar aceita tag
+// (Semgrep gcm-no-tag-length): sem fixar, o decifrar aceita tag
 // truncada gravada no banco, o que enfraquece a autenticação. Registros
 // antigos já têm tag de 16 bytes (padrão do Node ao cifrar), então a
 // mudança é compatível com o que está gravado.

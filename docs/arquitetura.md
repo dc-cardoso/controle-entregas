@@ -45,12 +45,19 @@ Autenticação: `POST /api/login` cria sessão longa ("manter conectado" é o
 padrão: expira só após 30 dias sem uso; sem manter, 12h sem uso), com
 renovação silenciosa a cada uso e rotação diária do token (cookie httpOnly
 na web; token Bearer no APK, renovado via header `X-RotaCerta-Novo-Token`).
-Reuso de token antigo após 60s de graça derruba a sessão. `POST /api/logout`
+O token anterior é aceito por **24h de graça** e, dentro da graça,
+autentica sem girar de novo (sem cascata); reuso depois da graça
+derruba a família inteira da sessão. O serviço Android de eventos
+tem sessão própria (escopo só long-poll, `POST /api/sessao/servico-eventos`),
+separada da sessão da tela; logout revoga também o serviço, e
+bloquear o motoboy na plataforma revoga as sessões dele na hora.
+`POST /api/logout`
 e `/api/logout/todos` revogam no servidor na hora. Ver `docs/seguranca.md`.
-Cadastro de loja nova: `POST /api/lojas/cadastro` (loja + administrador),
-aberto só até existir o superadministrador da plataforma
-(`CADASTRO_PUBLICO_LOJAS=auto|sempre|nunca`); `GET /api/config-publica`
-informa se está aberto. Painel da plataforma (`/plataforma`, login em
+Cadastro de loja nova: `POST /api/lojas/cadastro` (loja + administrador).
+Em produção é **fechado por padrão** e só abre com
+`CADASTRO_PUBLICO_LOJAS=sempre` (o `render.yaml` declara `nunca`);
+fora de produção, `auto` abre até existir o superadministrador.
+`GET /api/config-publica` informa se está aberto. Painel da plataforma (`/plataforma`, login em
 `POST /api/plataforma/login`, cookie próprio): `GET /api/plataforma/estado`
 (lojas + administradores, sem operação interna),
 `POST /api/plataforma/lojas` (provisiona com senha temporária),
@@ -175,18 +182,7 @@ externas e conexões do pool mantidas por 5 min com keep-alive. Eliminar o
 cold start exige plano pago (Render/Neon) ou um ping externo periódico —
 decisão de custo, não de código.
 
-## Auditoria geral de 2026-12-12
-
-Correções de consistência sem mudar a arquitetura: ordem de entrega
-continua entre levas de despacho para o mesmo motoboy; pedido em
-devolução pendente não regride para cancelado comum; tabela de valores
-exige ao menos uma faixa, sem raios duplicados e com tetos de valor/
-coordenadas; relato de localização só em rota e sem repetir após
-aprovação; valores monetários arredondados em centavos na entrada.
-Detalhes de segurança em `docs/seguranca.md`.
-
-
-## Motoboy separado da loja (v1.11, 13/12/2026)
+## Motoboy separado da loja
 
 Separação lógica no mesmo backend, com fronteira por ator:
 `/api/loja/*` (administrador), `/api/motoboy/*` (conta global do motoboy)
@@ -196,16 +192,19 @@ ativa é resolvido no servidor a partir da conta — o aplicativo nunca
 informa a loja como fonte de verdade.
 
 - `contas_motoboy`: conta única (telefone = login, CPF único validado,
-  nascimento, endereço, placa e CNH; dados sensíveis cifrados, CPF e
+  nascimento, endereço e placa — sem CNH, só CPF identifica; dados
+  sensíveis cifrados, CPF e
   código também como HMAC para busca/unicidade sem texto claro).
 - `motoboys`: vira o **vínculo** conta↔loja (mesmo `id` de antes, então
   pedidos, lançamentos, chat, saldos e diárias não mudam de chave).
   Status: `pendente` (convite), `ativo`, `recusado`, `suspenso`,
   `desligado`. Um vínculo vivo por par loja/conta.
 - Código identificador `RC-XXXX-XXXX`: não é login nem concede acesso;
-  serve só para a loja convidar. Prévia mínima antes do convite, erro
-  genérico, limites de convites, quarentena de 30 dias após recusa e
-  bloqueio de loja pelo motoboy.
+  serve só para a loja convidar (fica só em Configurações no app).
+  Prévia mínima antes do convite, erro genérico e limites de convites
+  pendentes — **sem cooldown/quarentena de reconvite**: recusou ou
+  desligou, a loja pode reconvidar na hora, reusando vínculo, saldo e
+  histórico.
 - Loja ativa única por conta; selecionar entra na escala (D1); diária do
   mesmo turno em duas lojas é paga por cada loja (D2), pois
   `diarias_lancadas` é chaveada por loja+vínculo.
@@ -222,3 +221,22 @@ informa a loja como fonte de verdade.
   (completa no app antes de novo vínculo/troca de loja) e despachantes
   são desativados com sessões revogadas, histórico intacto. Antes de
   aplicar no banco hospedado: backup + ensaio em cópia.
+
+## Limites e compatibilidade
+
+- **1 instância só** (decisão D7): barramento de eventos, rate
+  limiting e timers vivem na memória do processo. Duas instâncias
+  exigiriam LISTEN/NOTIFY, lock distribuído e limitador
+  compartilhado — só projetar com loja pagante exigindo.
+- **Offline é requisito futuro** (decisão D1): login, despacho,
+  CHEGUEI, código, chat, GPS, extrato e notificações são online-only
+  hoje; nenhuma ação fica em fila no aparelho.
+- **Push**: serviço Android em primeiro plano aguardando eventos por
+  long-poll; FCM não está ativo (depende de projeto Firebase do dono).
+- **APK mínimo e aliases**: ver `docs/rastreabilidade.md` (mínimo
+  v1.23; aliases não removem antes de 2027-06-24 e só com aviso).
+- **CI**: `.github/workflows/ci.yml` (Node 24, typecheck, testes com
+  trava de cancelados, interface, build, OSV/Gitleaks e PostgreSQL
+  real em container). Para o deploy depender do CI verde, ligar
+  proteção de branch / desligar auto-deploy no painel — passo do
+  dono, fora do repositório. **Pendente de publicação:** a integração do GitHub recusou criar o workflow (403, falta permissão `workflows`); o arquivo está pronto e os mesmos comandos rodam localmente antes de publicar. Assim que a permissão for concedida (ou o arquivo criado pela interface do GitHub), ele entra sem mudança.

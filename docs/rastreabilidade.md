@@ -1,0 +1,61 @@
+# Matriz de rastreabilidade (requisito → módulo → teste)
+
+Versão vigente: a do `package.json` / `GET /api/saude`. Esta matriz é
+leve de propósito: aponta onde cada garantia mora e qual teste a
+protege. Teste rápido = `npm test` (pg-mem); interface =
+`npm run test:ui`; banco real = `npm run test:postgres` (CI).
+
+| Requisito / garantia | Módulo principal | Teste |
+|---|---|---|
+| Sessão longa sem relogar; rotação diária; graça de 24h sem recascata; reuso após a graça revoga a família | `src/db.ts` (sessões), `src/server.ts` | `tests/sessoes.test.ts`, `tests/v123-bloqueio-sessao.test.ts` |
+| Serviço Android de eventos com sessão própria (escopo só long-poll); logout derruba o serviço | `src/server.ts`, `src/eventos.ts`, APK | `tests/v123-bloqueio-sessao.test.ts`, `tests/v115-backend.test.ts` |
+| Bloqueio de motoboy: sem operação/despacho novo, extrato/saldo/histórico preservados, mensagem ao suporte | `src/server.ts`, `src/db.ts` | `tests/v123-bloqueio-sessao.test.ts` |
+| Extrato/saldo/valores a devolver nunca somem (desligado, convite pendente/recusado, pausado, bloqueado) | `src/db.ts`, `src/dominio.ts`, telas | `tests/acerto-desligado.test.ts`, `tests/v114-reconvite.test.ts`, `tests/v120-pausa-relatorios.test.ts` |
+| Sem cooldown de reconvite; reconvite reusa vínculo/saldo/histórico; aceite nos formatos do APK | `src/motoboys.ts`, `src/server.ts` | `tests/v114-reconvite.test.ts` |
+| Cadastro do motoboy só com CPF (sem CNH), CEP primeiro, código identificador só em Configurações | `src/motoboys.ts`, `web/motoboy.html` | `tests/motoboy-separado.test.ts`, `tests/ui.test.mjs` |
+| Isolamento multi-loja (ID de outra loja não vaza) | `src/db.ts` (`comLoja`/`carregarLoja`) | `tests/seguranca.test.ts`, `tests-integracao/postgres-real.test.ts` |
+| Loja pausada não opera nem burla (API direta, alias, token antigo, login novo); pausa falha fechado; rota pré-pausa conclui/acerta | `src/assinatura.ts`, `src/server.ts` | `tests/v119-assinatura-exportacao.test.ts`, `tests/v120-pausa-relatorios.test.ts`, `tests/v124-fase1.test.ts` |
+| Assinatura pré-paga: confirmar renova +1 mês empilhando, idempotente no clique duplo | `src/assinatura.ts`, índice único | `tests/v119-assinatura-exportacao.test.ts`, `tests-integracao/postgres-real.test.ts` |
+| CSRF: POST por cookie exige `X-RotaCerta`; Bearer do APK não é afetado | `src/server.ts` | `tests/v125-fases2-6.test.ts` |
+| Auditoria sem segredo (sanitização no ponto de escrita) | `src/db.ts` (`auditar`) | `tests/v125-fases2-6.test.ts`, `tests/seguranca.test.ts` |
+| Campos sensíveis cifrados (AES-256-GCM), CPF mascarado, localizador/código nunca na tela | `src/seguranca.ts`, `src/server.ts` | `tests/seguranca.test.ts`, `tests/v115-backend.test.ts` |
+| Bloqueio de login por chave normalizada (formato do telefone não fura) | `src/server.ts`, `src/db.ts` | `tests/v124-fase1.test.ts` |
+| Cadastro público de loja fechado em produção por padrão | `src/server.ts`, `render.yaml` | `tests/v124-fase1.test.ts` |
+| URL inválida responde 400 sem derrubar o processo; pool com ouvinte de erro | `src/server.ts`, `src/db.ts` | `tests/v124-fase1.test.ts` |
+| Coordenada de loja/pedido manual só marcada (sem valor pré-preenchido) | `web/painel.html`, `web/plataforma.html` | `tests/ui.test.mjs`, `tests/v124-fase1.test.ts` |
+| iFood: ingestão idempotente (polling/webhook), ack após persistir, isolamento por merchantId | `src/ifood/ingestao.ts` | `tests/ifood-ingestao.test.ts`, `tests/ifood-distribuido.test.ts` |
+| iFood: código de entrega validado pelo iFood (errado recusa, 5 erros bloqueiam, certo lança taxa uma vez) | `src/ifood/cliente.ts`, `src/server.ts` | `tests/ifood-confirmacao-entrega.test.ts`, `tests/v118-verify-logistica.test.ts` |
+| iFood Logistics: sequência automatizada sem duplicar passo, CHEGUEI idempotente | `src/ifood/logistica.ts`, `web/motoboy.html` | `tests/v117-logistica.test.ts` |
+| Cancelado despachado: devolução com código, decisão de pagamento, prazo de 24h | `src/dominio.ts`, `src/server.ts` | `tests/ifood-cancelamento.test.ts`, `tests/fluxo.test.ts` |
+| Diária por turno uma vez, na primeira rota recebida no turno | `src/dominio.ts` | `tests/rodada-turnos-chat.test.ts`, `tests/fluxo.test.ts` |
+| Eventos em tempo real isolados por loja/motoboy; long-poll sem acordar alheio | `src/eventos.ts` | `tests/v113.test.ts`, `tests/v115-backend.test.ts`, `tests/v125-fases2-6.test.ts` |
+| Retenção LGPD (anonimização 90d, chat 180d, sessões) e exportação sem segredos | `src/db.ts`, `src/server.ts` | `tests/auditoria.test.ts`, `tests/seguranca.test.ts` |
+| Anti-burla só-sinal (GPS impossível/distância no CHEGUEI sinalizam, nunca bloqueiam código) | `src/server.ts`, `src/dominio.ts` | `tests/v121-antiburla.test.ts` |
+| Migrations do zero, constraints e concorrência no PostgreSQL real | `src/db.ts` (`MIGRACOES`) | `tests-integracao/postgres-real.test.ts` (CI) |
+| Nenhum teste fora da lista; nenhum teste cancelado passa no CI | `scripts/verificar-lista-testes.mjs`, `scripts/testes-ci.mjs` | `tests/v125-fases2-6.test.ts`, CI |
+| Versão única (package.json = /api/saude) | `src/server.ts` | `tests/v125-fases2-6.test.ts` |
+
+## Compatibilidade e limites documentados
+
+- **APK mínimo e aliases**: rotas antigas e aliases
+  (`/api/loja/*`, `/api/motoboy/*` e os caminhos pré-separação) ficam
+  enquanto houver APK instalado dependendo deles. APK mínimo
+  suportado hoje: **v1.23** (versionCode 24) — é a primeira com sessão
+  do serviço separada; APK anterior degrada sem derrubar a sessão da
+  tela, mas pode pedir login após rotação. Prazo de remoção dos
+  aliases: **não remover antes de 2027-06-24** e, mesmo depois, só com
+  APK mínimo novo publicado, aviso às lojas e teste de que nenhum
+  aparelho ativo usa o caminho antigo. `/despachante` responde 404 de
+  propósito (perfil eliminado) e segue assim. Nada foi removido nesta
+  versão.
+- **1 instância só** (decisão D7): eventos em tempo real, rate
+  limiting e timers vivem na memória do processo. Escalar para 2+
+  instâncias exige LISTEN/NOTIFY + lock distribuído + limitador
+  compartilhado — só projetar quando houver loja pagante exigindo.
+- **Offline é requisito futuro** (decisão D1): hoje tudo é online-only
+  (lista na especificação e no README). Fila offline é produto novo
+  (idempotência, conflito, expiração), não correção.
+- **Push**: notificação imediata é o serviço Android em primeiro
+  plano aguardando eventos por long-poll (aviso fixo discreto). FCM
+  não está ativo — depende de projeto Firebase do dono. Se o Android
+  matar o app ou houver parada forçada, nada chega até reabrir.

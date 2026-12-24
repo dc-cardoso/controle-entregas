@@ -1,4 +1,4 @@
-// Operações de assinatura mensal por loja (v1.19): confirmar pagamento
+// Operações de assinatura mensal por loja: confirmar pagamento
 // e renovar +1 mês, pausar/reativar serviço, pausa automática após
 // 5 dias corridos de carência. Cálculo de status em assinatura-status.ts.
 import * as db from "./db.js";
@@ -175,7 +175,7 @@ export async function registrarPagamentoERenovar(
     if (Date.parse(fim) - Date.parse(inicio) > 400 * DIA_MS)
       throw new ErroValidacao("Período longo demais (máximo ~13 meses por registro)");
     // Clique duplo/reenvio com a MESMA chave de idempotência não
-    // empilha mês em dobro (v1.20); confirmar outro pagamento de
+    // empilha mês em dobro; confirmar outro pagamento de
     // verdade usa chave nova. Sem chave (API antiga), segue como antes.
     const chave = typeof dados.chaveIdempotencia === "string"
       ? dados.chaveIdempotencia.trim().slice(0, 80) || null : null;

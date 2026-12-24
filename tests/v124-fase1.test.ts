@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import { connect } from "node:net";
 import { newDb } from "pg-mem";
 import * as db from "../src/db.js";
-import { chaveFalhaLogin, criarServidor } from "../src/server.js";
+import { chaveFalhaLogin, criarServidor, VERSAO_APLICACAO } from "../src/server.js";
 import { sanitizarMensagemErro } from "../src/util.js";
 import { vincularMotoboyTeste } from "./seed.js";
 
@@ -90,7 +90,7 @@ test("P0-1: URL inválida por socket cru responde 400 e o servidor continua", as
     "GET /api/saude HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",
   );
   assert.match(saude, /^HTTP\/1\.1 200 /);
-  assert.match(saude, /"versao":"1\.24"/);
+  assert.ok(saude.includes(`"versao":"${VERSAO_APLICACAO}"`), "saúde na versão do package.json");
 });
 
 test("P0-2: erro ocioso do pool loga sanitizado e não encerra o processo", async () => {

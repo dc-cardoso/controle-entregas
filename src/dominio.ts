@@ -538,7 +538,7 @@ export function codigoEntregaValido(codigoCliente: string): string {
   return codigo;
 }
 
-// v1.23: sem botão manual de localização — o GPS que já vem no CHEGUEI
+// sem botão manual de localização — o GPS que já vem no CHEGUEI
 // e na confirmação atualiza a posição do motoboy (mapa da loja e sinal
 // anti-burla de salto/velocidade continuam vivos, só sinal).
 export function registrarLocalizacaoAutomatica(
@@ -556,7 +556,7 @@ export function registrarLocalizacaoAutomatica(
   };
 }
 
-// Botão CHEGUEI (v1.17): o motoboy chegou no cliente. Registra a
+// Botão CHEGUEI: o motoboy chegou no cliente. Registra a
 // chegada (persistida — fechar/reabrir o app mantém a etapa), some o
 // botão e aparece o campo do código. Idempotente: apertar de novo não
 // muda o horário nem reenvia nada. Vale para pedido manual também
@@ -570,7 +570,7 @@ export function registrarChegada(
   const p = pedidoEmRota(b, pedidoId, motoboyId);
   if (!p.logistica?.chegouEm) {
     p.logistica = { ...p.logistica, chegouEm: agora() };
-    // v1.21 anti-burla (só sinal): distância do GPS até o cliente no
+    // anti-burla (só sinal): distância do GPS até o cliente no
     // CHEGUEI. Não bloqueia — prédio/condomínio tem erro de GPS.
     if (gps) p.distanciaChegadaM = Math.round(distanciaKm(gps.lat, gps.lng, p.lat, p.lng) * 1000);
   }
@@ -578,7 +578,7 @@ export function registrarChegada(
   return p;
 }
 
-// v1.21 anti-burla (só sinal, nunca bloqueio): ponto de localização
+// anti-burla (só sinal, nunca bloqueio): ponto de localização
 // implausível — velocidade acima de ~120 km/h com deslocamento real
 // (>300 m, p/ ignorar tremida de GPS parado) ou salto >5 km em <60 s.
 export function avaliarPlausibilidadeLocalizacao(

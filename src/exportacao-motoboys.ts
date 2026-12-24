@@ -1,4 +1,4 @@
-// Exportação da lista de motoboys cadastrados (plataforma, v1.19):
+// Exportação da lista de motoboys cadastrados (plataforma):
 // PDF e Excel (.xlsx de verdade) gerados no servidor SEM dependência
 // nova — PDF no mesmo padrão mínimo do extrato e XLSX como zip de XML
 // (método "store", sem compressão) montado aqui. Ação sensível: quem

@@ -20,11 +20,15 @@ operação (contas Render/Neon, segredos, backups).
 
 ## Contas e senhas
 
-- Senhas guardadas com **scrypt** (derivação forte recomendada pelo OWASP),
-  salt aleatório por senha. Nem o administrador consegue ver a senha de
-  ninguém — nem no banco.
+- Senhas guardadas com **scrypt** e salt aleatório por senha (custo
+  atual abaixo do recomendado pelo OWASP — dívida declarada, com
+  teto de parâmetros validado; subir o custo exige a ordem teto →
+  medição de memória → custo novo → regravamento no login). Nem o
+  administrador consegue ver a senha de ninguém — nem no banco.
 - Política de senha: mínimo de 10 caracteres, letras e números.
-- **Bloqueio de login**: 5 falhas bloqueiam aquele login+IP por 15 minutos;
+- **Bloqueio de login**: 5 falhas bloqueiam aquele login+IP por 15 minutos
+  (contador por chave normalizada: variar o formato do telefone ou a
+  caixa do e-mail soma no mesmo contador);
   rate limiting adicional por IP. A resposta não revela se o login existe e
   o tempo de verificação é constante.
 - Troca de senha exige a senha atual e **derruba as outras sessões**.
@@ -66,18 +70,27 @@ O que continua protegendo, mesmo sem relogar:
   vazar o banco não entrega sessões válidas.
 - **Rotação silenciosa**: o token gira sozinho **1 vez por dia** (cookie
   novo na web; header `X-RotaCerta-Novo-Token` no APK, que guarda sem o
-  motoboy perceber). O token anterior só é aceito por **60 segundos**
-  (requisições simultâneas do polling); se alguém reutilizar um token
-  antigo depois disso, o sistema entende como possível roubo e **derruba
-  a sessão inteira na hora** — nem o token atual continua valendo.
+  motoboy perceber). O token anterior é aceito por **24h de graça** e,
+  dentro da graça, autentica **sem girar de novo** (sem cascata: tela e
+  serviço com cópias em ritmos diferentes não derrubam um ao outro —
+  era a causa do login pedido a toda hora). Reuso depois da graça é
+  tratado como possível roubo e **derruba a família inteira da sessão
+  na hora**. O preço da graça longa é declarado: token anterior vazado
+  vale por até 24h; revogação (abaixo) corta na hora.
+- **Sessão do serviço separada**: o serviço Android de eventos tem
+  sessão própria (escopo só long-poll) — token dele vazado não opera,
+  não lê extrato, não despacha; e a rotação dele não derruba a tela.
 - Web: cookie `HttpOnly` (JavaScript não lê — proteção contra XSS),
   `SameSite=Strict`, `Secure` em HTTPS. APK: token Bearer guardado no
   aparelho confiável, junto do identificador do aparelho (com hash).
-- **Revogação imediata no servidor**: sair (logout), **"sair de todos os
-  aparelhos"**, trocar a senha (derruba as outras sessões e gira a atual
-  sem obrigar a relogar), o administrador **encerrar as sessões** de um
-  usuário/motoboy ou **desativar** a conta dele (bloqueia o login, sai da
-  escala e derruba as sessões na hora; reativar devolve o acesso).
+- **Revogação imediata no servidor**: sair (logout — derruba também a
+  sessão do serviço de eventos), **"sair de todos os aparelhos"**,
+  trocar a senha (derruba as outras sessões e gira a atual sem obrigar
+  a relogar), o administrador **encerrar as sessões** de um
+  usuário/motoboy, **desativar** a conta dele ou a plataforma
+  **bloquear o motoboy** (sessões caem na hora, login correto mostra
+  "conta bloqueada" com mensagem ao suporte, extrato/saldo/histórico
+  preservados; desbloquear devolve o acesso).
 - **Confirmação de senha pontual** só em ação rara e sensível: desativar
   uma conta e exportar os dados da loja pedem a senha do administrador de
   novo. O fluxo diário (despachar, decidir pagamento de rota cancelada,
@@ -136,9 +149,10 @@ faturamento ou conversas das lojas.
   vai para auditoria/log). No primeiro login, o servidor bloqueia tudo
   exceto trocar a senha e sair — troca obrigatória de verdade, não só na
   tela.
-- **Cadastro público de lojas**: aberto só até o superadmin existir
-  (`CADASTRO_PUBLICO_LOJAS=auto`, padrão); depois, loja nova só pelo
-  provisionamento na plataforma. `sempre`/`nunca` forçam o comportamento.
+- **Cadastro público de lojas**: em produção, **fechado por padrão**
+  e só abre com `CADASTRO_PUBLICO_LOJAS=sempre` (o `render.yaml`
+  declara `nunca`); loja nova nasce pelo provisionamento na
+  plataforma. Fora de produção, `auto` abre até o superadmin existir.
 
 ## Banco de dados (PostgreSQL)
 
@@ -219,7 +233,9 @@ faturamento ou conversas das lojas.
 - Trilha de auditoria de ações sensíveis (login, despacho, cancelamento,
   decisão de pagamento, vale/pagamento, tabela, diária, cadastro, expurgo),
   com autor e horário — **sem** senha, token, CPF, localizador ou código do
-  cliente no registro.
+  cliente no registro. Isso é garantia do ponto de escrita
+  (`auditar()` sanitiza chave e texto antes de gravar), não convenção
+  de cada chamador; código do pedido continua registrado.
 - Logs de erro sem corpo da requisição nem headers.
 
 ## LGPD: retenção e exclusão
@@ -236,12 +252,13 @@ faturamento ou conversas das lojas.
 
 ## Dependências
 
-- Runtime: **uma única dependência** (`pg`, driver oficial do PostgreSQL).
-  Todo o resto é Node puro — superfície de ataque e de supply-chain mínima.
-- Lockfile versionado; Node LTS (20+).
-- `npm audit`: o registro de pacotes deste ambiente de desenvolvimento
-  bloqueia o endpoint de auditoria; rodar `npm audit` na máquina do Daniel
-  ou no CI antes de cada publicação e tratar qualquer alerta alto/crítico.
+- Runtime: `pg` (driver oficial do PostgreSQL); build: `esbuild`.
+  Todo o resto é Node puro — superfície de ataque e de supply-chain
+  mínima. Desenvolvimento: TypeScript, tsx, pg-mem, jsdom.
+- Lockfile versionado; **Node 24** (LTS suportada) em produção, CI e
+  `engines`.
+- CI (`.github/workflows/ci.yml`) roda OSV-Scanner sobre o lockfile e
+  Gitleaks sobre o fonte a cada push, além de typecheck e testes. **Pendente de publicação:** a integração do GitHub recusou criar o workflow (403, falta permissão `workflows`); o arquivo está pronto e os mesmos comandos rodam localmente antes de publicar. Assim que a permissão for concedida (ou o arquivo criado pela interface do GitHub), ele entra sem mudança.
 
 ## O que depende da operação (Daniel)
 
@@ -259,16 +276,23 @@ faturamento ou conversas das lojas.
 
 ## Limites honestos desta versão de teste
 
-- Rate limiting em memória: correto numa instância; com várias instâncias,
-  mover para banco/Redis.
+- Rate limiting, eventos e timers em memória: correto em **1
+  instância** (decisão documentada); escalar exige limitador
+  compartilhado e barramento entre processos.
 - Sem 2FA dentro do RotaCerta ainda (planejado antes de produção ampla).
 - Sem recuperação de senha por e-mail ainda: o administrador redefine
   criando nova senha para o usuário (fluxo a formalizar).
-- Push/GPS em segundo plano do APK ainda não existem; o token do APK fica
-  no armazenamento do app (padrão Capacitor) — migrar para armazenamento
+- Notificação imediata existe via serviço Android em primeiro plano
+  aguardando eventos por long-poll (aviso fixo discreto); **FCM/push
+  de verdade não está ativo** (depende de projeto Firebase do dono) e
+  não há GPS em segundo plano. Se o Android matar o app ou houver
+  parada forçada, nada chega até reabrir. O token do APK fica no
+  armazenamento do app (padrão Capacitor) — migrar para armazenamento
   seguro do Android antes da loja de aplicativos.
+- **Offline não existe** (requisito futuro): sem internet, nenhuma
+  ação fica em fila no aparelho.
 
-## Auditoria geral de 2026-12-12 (correções aplicadas)
+## Robustez (garantias atuais)
 
 - **XSS em `onclick`**: nome/login interpolados em atributo com `esc()`
   sozinho eram decodificados pelo navegador antes do JavaScript rodar
@@ -292,9 +316,8 @@ faturamento ou conversas das lojas.
   cookie malformado responde 401, rate limiter poda chaves vencidas,
   timeouts de requisição/conexão e incremento atômico de falhas de login.
 - **Dia civil** da diária é o de `America/Sao_Paulo`, não UTC.
-- **APK**: `allowBackup=false`, sem permissão de câmera (não usada),
-  URL da API hospedada só `https` (localhost de teste é a exceção) e a
-  API local offline segue as mesmas visões seguras/validações do servidor.
+- **APK**: `allowBackup=false`, sem permissão de câmera (não usada) e
+  URL da API hospedada só `https` (localhost de teste é a exceção).
 
 
 ## Identificação do motoboy (LGPD)
@@ -302,7 +325,8 @@ faturamento ou conversas das lojas.
 Finalidade declarada no cadastro e aceite registrado (versão dos termos):
 criar a conta, vincular às lojas que convidarem, registrar entregas e
 valores e permitir que a loja vinculada identifique o motoboy em caso de
-problema, inclusive judicialmente. CPF, nascimento, endereço e CNH são
+problema, inclusive judicialmente. CPF, nascimento, endereço e placa
+(sem CNH — só CPF identifica) são
 guardados cifrados (AES-256-GCM); CPF e código identificador também como
 HMAC para unicidade/busca sem texto claro. Exibição padrão mascarada.
 Visualização completa: o próprio motoboy; a loja vinculada

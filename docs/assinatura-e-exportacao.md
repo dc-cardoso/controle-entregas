@@ -1,4 +1,4 @@
-# Assinatura mensal da loja e exportação de motoboys (v1.19)
+# Assinatura mensal da loja e exportação de motoboys
 
 ## Cobrança — desenho adotado
 
@@ -58,7 +58,7 @@ vinculadas, cadastro (Excel também e-mail e loja ativa).
 - No APK Admin salva em **Downloads** e oferece compartilhar (ponte
   nativa da v1.18); na web baixa normalmente.
 
-## v1.20 — pausa na hora, extrato de pagamentos e rotas por loja
+## Pausa na hora, extrato de pagamentos e rotas por loja
 
 - **Card "Serviço pausado" legível**: a causa era variável CSS
   inexistente (`--superficie`) com fallback branco + texto do tema
@@ -83,7 +83,7 @@ vinculadas, cadastro (Excel também e-mail e loja ativa).
 - **Confirmar pagamento idempotente**: chave por confirmação; clique
   duplo/reenvio não empilha mês em dobro (migração 19, aditiva).
 
-### Auditoria adversarial da pausa (v1.20)
+### Auditoria adversarial da pausa
 
 Regra definida: **rota já despachada antes da pausa pode concluir e
 gerar acerto** (o cliente já está esperando; bloquear criaria prejuízo

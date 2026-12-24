@@ -79,6 +79,7 @@ import {
   ErroValidacao,
   cifrar,
   cpfValido,
+  erroDataEncryptionKey,
   decifrar,
   gerarCodigoMotoboy,
   hashSensivel,
@@ -99,17 +100,27 @@ import {
 } from "./seguranca.js";
 
 const pastaWeb = join(dirname(fileURLToPath(import.meta.url)), "..", "web");
+// Fonte única da versão: package.json (src/ em dev/teste e dist/ no
+// build ficam um nível abaixo da raiz, então o caminho é o mesmo).
+// /api/saude expõe "1.25" a partir de "1.25.0" — ninguém edita versão
+// em dois lugares nem ela diverge do pacote publicado.
+export const VERSAO_APLICACAO: string = (() => {
+  const bruto = JSON.parse(
+    readFileSync(join(dirname(fileURLToPath(import.meta.url)), "..", "package.json"), "utf8"),
+  ).version as string;
+  return bruto.split(".").slice(0, 2).join(".");
+})();
 const PRODUCAO = process.env.NODE_ENV === "production";
 const LIMITE_CORPO = 64 * 1024; // 64 KB — pedido/chat são pequenos
 
-// Pausa automática aplicada + aviso imediato (v1.20): quem aplica a
+// Pausa automática aplicada + aviso imediato: quem aplica a
 // pausa (leitura, timer do servidor) avisa loja e motoboys na hora pelo
 // canal de eventos — ninguém espera o polling de 8s para refletir.
 async function aplicarPausasComEvento(
   pool: Parameters<typeof aplicarPausasAutomaticas>[0],
   lojaId?: string,
 ): Promise<{ aplicadas: string[]; erro: boolean }> {
-  // P2-8 (v1.24): falha ao aplicar pausa automática NÃO é engolida —
+  // P2-8: falha ao aplicar pausa automática NÃO é engolida —
   // loga sanitizado e sinaliza erro para quem chama falhar fechado
   // (loja vencida além da carência não opera por falha transitória).
   let aplicadas: string[];
@@ -129,10 +140,10 @@ async function aplicarPausasComEvento(
   return { aplicadas, erro: false };
 }
 
-// P2-8 (v1.24): ler a assinatura falhando fechado. Antes, erro na query
+// P2-8: ler a assinatura falhando fechado. Antes, erro na query
 // virava null e a operação seguia como se a loja não estivesse pausada.
 // Quem chama decide: operação nova recusa; extrato/rota já despachada
-// continuam (regra da pausa, v1.20).
+// continuam (regra da pausa).
 async function lerAssinaturaFalhaFechada(
   pool: db.PoolMinimo,
   lojaId: string,
@@ -147,15 +158,19 @@ async function lerAssinaturaFalhaFechada(
 }
 
 // Em produção, segredos fracos/ausentes impedem a subida (falhar fechado).
-export function conferirAmbienteProducao(): void {
-  if (!PRODUCAO) return;
+export function conferirAmbienteProducao(
+  ambiente: NodeJS.ProcessEnv = process.env,
+  producao: boolean = PRODUCAO,
+): void {
+  if (!producao) return;
   const faltas: string[] = [];
-  if (!process.env.DATABASE_URL) faltas.push("DATABASE_URL");
-  if (!process.env.SESSION_SECRET || process.env.SESSION_SECRET.length < 32)
+  if (!ambiente.DATABASE_URL) faltas.push("DATABASE_URL");
+  if (!ambiente.SESSION_SECRET || ambiente.SESSION_SECRET.length < 32)
     faltas.push("SESSION_SECRET (mín. 32 caracteres)");
-  if (!process.env.DATA_ENCRYPTION_KEY) faltas.push("DATA_ENCRYPTION_KEY (32 bytes base64)");
-  else if (Buffer.from(process.env.DATA_ENCRYPTION_KEY, "base64").length !== 32)
-    faltas.push("DATA_ENCRYPTION_KEY inválida (precisa decodificar para 32 bytes)");
+  // Mesma validação de quem cifra (src/seguranca.ts): uma regra só,
+  // para a subida nunca aceitar chave que a cifragem recusaria depois.
+  const erroChave = erroDataEncryptionKey(ambiente.DATA_ENCRYPTION_KEY);
+  if (erroChave) faltas.push(erroChave);
   if (faltas.length) throw new Error(`Ambiente de produção incompleto: ${faltas.join(", ")}`);
 }
 
@@ -197,7 +212,7 @@ function aplicarHeadersSeguranca(req: IncomingMessage, res: ServerResponse): voi
     res.setHeader("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
   }
   // CORS restrito: só origens da lista (APK Capacitor + painel). Sem "*".
-  // Falso positivo do Semgrep (v1.16): a origem refletida já passou pela
+  // Falso positivo do Semgrep: a origem refletida já passou pela
   // lista de permissões acima; não é reflexão livre de qualquer Origin.
   const origem = req.headers.origin;
   if (origem && origensPermitidas().includes(origem)) {
@@ -436,7 +451,7 @@ const limparCookieSessao = (res: ServerResponse, nomeCookie = "rotacerta_sessao"
   );
 };
 
-// Cadastro público de lojas (D2, v1.24): em PRODUÇÃO é fechado por
+// Cadastro público de lojas (D2): em PRODUÇÃO é fechado por
 // padrão — abre só com CADASTRO_PUBLICO_LOJAS=sempre (o nome antigo
 // PERMITIR_CADASTRO_LOJAS=1 não abre em produção). Deploy novo sem
 // superadmin e sem a variável não nasce aberto; loja nova entra pelo
@@ -452,7 +467,7 @@ async function cadastroPublicoLojasAberto(pool: db.PoolMinimo): Promise<boolean>
   return !(await db.existeAdminPlataforma(pool));
 }
 
-// P1-1 (v1.24): chave do contador de falhas de login normalizada.
+// P1-1: chave do contador de falhas de login normalizada.
 // Antes a conta era achada pelos dígitos, mas o contador usava o texto
 // cru: "(61) 99999-0001", "+55 61 99999-0001" e "61999990001" eram
 // contadores diferentes e o bloqueio de 5 falhas era contornável
@@ -518,7 +533,7 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
   };
 
   const servidor = createServer(async (req, res) => {
-    // P0-1 (v1.24): handler INTEIRO dentro do try, inclusive o parse da
+    // P0-1: handler INTEIRO dentro do try, inclusive o parse da
     // URL e os headers. Antes, `new URL` ficava fora: um GET //[
     // sem login lançava ERR_INVALID_URL fora de qualquer catch e o
     // processo morria (DoS trivial). URL inválida agora responde 400
@@ -563,9 +578,9 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
         // testa o banco, para diagnóstico manual.
         if (url.searchParams.get("detalhe") === "1") {
           await pool.query("SELECT 1");
-          return responder(res, 200, { ok: true, versao: "1.24", banco: true, ifoodLigado: ifoodLigado(), em: agora() });
+          return responder(res, 200, { ok: true, versao: VERSAO_APLICACAO, banco: true, ifoodLigado: ifoodLigado(), em: agora() });
         }
-        return responder(res, 200, { ok: true, versao: "1.24", ifoodLigado: ifoodLigado(), em: agora() });
+        return responder(res, 200, { ok: true, versao: VERSAO_APLICACAO, ifoodLigado: ifoodLigado(), em: agora() });
       }
 
       // ---- webhook iFood (assinatura HMAC; sem segredo = desligado) ----
@@ -742,7 +757,7 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
       }
 
       // ---- login ----
-      // Mensagem ao suporte do motoboy bloqueado (v1.23): sem sessão — o
+      // Mensagem ao suporte do motoboy bloqueado: sem sessão — o
       // login com a senha correta devolve um token de suporte de 30 min
       // (só o hash fica no banco) que autoriza SÓ enviar esta mensagem.
       // Limite por IP e por token; texto limitado; nada de sessão nasce
@@ -814,7 +829,7 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
             ]);
             return responder(res, 401, { erro: "Login ou senha incorretos" });
           }
-          // Conta bloqueada pela plataforma (v1.23): senha correta NÃO
+          // Conta bloqueada pela plataforma: senha correta NÃO
           // cria sessão — mostra "conta bloqueada" e libera só o canal
           // de mensagem ao suporte (token curto, hash no banco). Senha
           // errada caiu no erro genérico acima, sem revelar o bloqueio.
@@ -853,7 +868,7 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
           await db.auditar(pool, contaMotoboy.loja_ativa_id, contaMotoboy.id, "login.sucesso", {
             perfil: "motoboy", manterConectado: manterConectadoConta,
           });
-          // v1.21 anti-burla (só sinal, não bloqueia): conta em dois
+          // anti-burla (só sinal, não bloqueia): conta em dois
           // aparelhos / aparelho com várias contas vira auditoria.
           const sinalAp = await db.sinalAparelhosConta(pool, contaMotoboy.id).catch(() => null);
           if (sinalAp && (sinalAp.aparelhos >= 2 || sinalAp.contasNoAparelho >= 2)) {
@@ -1235,7 +1250,7 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
         }
 
 
-        // ---- assinatura mensal da loja (v1.19) ----
+        // ---- assinatura mensal da loja ----
         // Fluxo principal (Daniel): a loja paga (Pix etc.), o admin
         // confirma aqui e o sistema renova +1 mês automaticamente
         // (empilha se renovar antes de vencer; reativa se pausada).
@@ -1302,7 +1317,7 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
             });
           }
         }
-        // ---- relatórios do admin (v1.20) ----
+        // ---- relatórios do admin ----
         // Extrato de pagamentos de assinatura (todas as lojas) e
         // lojas × rotas realizadas. Só plataforma (sessão acima);
         // exportação financeira exige senha + auditoria, como a de
@@ -1398,7 +1413,7 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
           const motoboys = await mb.listarMotoboysPlataforma(pool, busca);
           return responder(res, 200, { motoboys, total: motoboys.length });
         }
-        // Mensagens ao suporte de motoboys bloqueados (v1.23): quem
+        // Mensagens ao suporte de motoboys bloqueados: quem
         // enviou, quando, texto e se a conta segue bloqueada — para o
         // administrador agir (desbloquear na ficha) a partir daqui.
         if (metodo === "GET" && caminho === "/api/plataforma/suporte/mensagens") {
@@ -1500,7 +1515,7 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
               return responder(res, 200, { ok: true, telefone });
             }
             if (acaoPlat === "bloquear" || acaoPlat === "desbloquear") {
-              // Bloqueio pela plataforma (v1.23): ação sensível — senha
+              // Bloqueio pela plataforma: ação sensível — senha
               // de confirmação + auditoria nos dois sentidos. Bloquear
               // encerra TODAS as sessões (tela e serviço de eventos) e
               // impede login/despacho novo no servidor; dados, extrato,
@@ -1620,7 +1635,7 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
         else res.setHeader("X-RotaCerta-Novo-Token", sessao.novoToken);
       }
       res.setHeader("X-RotaCerta-Sessao-Expira", sessao.expiraEm);
-      // Sessão do serviço de eventos (v1.23, escopo 'eventos'): SÓ aguarda
+      // Sessão do serviço de eventos (escopo 'eventos'): SÓ aguarda
       // eventos. Token vazado do serviço não opera, não lê extrato, não
       // despacha — e a rotação dele não derruba a sessão da tela.
       if (sessao.escopo === "eventos" &&
@@ -1687,14 +1702,14 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
         .replace(/^\/api\/motoboy\/financeiro\//, "/api/financeiro/");
       const lojaId = usuario.lojaId;
       const contaMotoboyId = sessao.contaMotoboyId;
-      // Assinatura (v1.19): pausa automática devida é aplicada antes de
+      // Assinatura: pausa automática devida é aplicada antes de
       // qualquer operação da loja; loja pausada só vê a mensagem de
       // serviço pausado (estado/logout/senha), sem operar. Motoboy não
       // é bloqueado: extrato/acerto seguem, despacho novo é da loja.
       let assinaturaAtual: Awaited<ReturnType<typeof assinaturaDaLoja>> = null;
       let assinaturaIndisponivel = false;
       if (ehLoja && lojaId) {
-        // P2-8 (v1.24) falhar fechado: se aplicar a pausa automática ou
+        // P2-8 falhar fechado: se aplicar a pausa automática ou
         // ler a assinatura falhar (falha transitória de 1 query), a
         // operação nova é recusada — nunca liberada como "não pausada".
         // Estado mínimo, eventos, logout e troca de senha seguem livres.
@@ -1777,7 +1792,7 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
         });
       };
 
-      // Sessão própria do serviço Android de eventos (v1.23): a tela
+      // Sessão própria do serviço Android de eventos: a tela
       // (já autenticada) pede um token de escopo 'eventos' para o
       // serviço de notificações. Antes o serviço guardava o MESMO
       // token da tela em outro lugar e a rotação de um revogava a
@@ -1799,7 +1814,7 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
           : await db.criarSessao(pool, tokenServico, usuario, opcoesServico);
         return responder(res, 200, { token: tokenServico, expiraEm: criada.expiraEm });
       }
-      // ---- eventos em tempo real (long-poll, v1.13) ----
+      // ---- eventos em tempo real (long-poll) ----
       // Responde na hora quando surge chat/despacho/pedido/financeiro
       // para este usuário; sem evento, segura até `espera` segundos
       // (máx. 25) e devolve vazio. desde=0 = linha de base (sem passado).
@@ -1823,7 +1838,7 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
             (ev.destino === "motoboy" && !!ev.motoboyId && meus.has(ev.motoboyId)) ||
             (ev.destino === "loja_e_motoboys" && minhasLojas.has(ev.lojaId));
         }
-        const resultado = await aguardarEventos(filtro, desde, esperaSeg * 1000);
+        const resultado = await aguardarEventos(filtro, desde, esperaSeg * 1000, { naoSegurarProcesso: true });
         return responder(res, 200, resultado);
       }
       if (metodo === "POST" && rota === "/api/logout") {
@@ -1898,7 +1913,7 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
       // ---- estado geral (painel) ----
       if (metodo === "GET" && rota === "/api/estado") {
         if (!ehLoja) return responder(res, 403, { erro: "Sem acesso" });
-        // Pausada (v1.20, auditoria adversarial): estado MÍNIMO — nada de
+        // Pausada (auditoria adversarial): estado MÍNIMO — nada de
         // pedidos/motoboys/lançamentos/chat por API direta ou APK antigo.
         // Só o necessário para a tela de serviço pausado.
         if (assinaturaAtual?.pausada || assinaturaIndisponivel) {
@@ -2970,7 +2985,7 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
         if (!ehLoja) return responder(res, 403, { erro: "Sem acesso" });
         const pedidoIds = listaIdsValida(corpo.pedidoIds, "pedidos");
         const motoboyId = textoValido(corpo.motoboyId, "motoboy", { max: 64 });
-        // Motoboy bloqueado pela plataforma (v1.23) não recebe despacho
+        // Motoboy bloqueado pela plataforma não recebe despacho
         // novo — trava no servidor, não só escondendo na tela.
         const bloqueadoDespacho = await pool.query(
           `SELECT c.bloqueado_em FROM motoboys m
@@ -3009,7 +3024,7 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
             despacharDaLoja(pool, lojaId, orderId),
           );
         }
-        // Módulo Logistics (v1.17): sequência automatizada até "saiu
+        // Módulo Logistics: sequência automatizada até "saiu
         // para entrega" — assignDriver → goingToOrigin →
         // arrivedAtOrigin → dispatch, em segundo plano, idempotente.
         // Pedido manual não entra aqui (sem ifoodOrderId).
@@ -3189,7 +3204,7 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
         if (usuario.perfil === "motoboy" && usuario.motoboyId) {
           const meuId = usuario.motoboyId;
           if (acao === "cheguei") {
-            // Botão CHEGUEI (v1.17): registra a chegada ao cliente
+            // Botão CHEGUEI: registra a chegada ao cliente
             // (persistida; idempotente) e avisa o iFood em segundo
             // plano (arrivedAtDestination, retomando etapas pendentes
             // antes). Falha do iFood não bloqueia o campo do código.
@@ -3207,7 +3222,7 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
               await db.auditar(tx, lojaId, usuario.id, "pedido.chegou_ao_cliente", {
                 codigo: p.codigo,
                 distanciaChegadaM: p.distanciaChegadaM ?? null,
-                // v1.21 só sinal: chegou "longe" não bloqueia o código.
+                // só sinal: chegou "longe" não bloqueia o código.
                 sinalDistancia: (p.distanciaChegadaM ?? 0) > 300,
               });
               return { pedido: pedidoParaMotoboy(p), ehIfood: Boolean(p.ifoodOrderId) };
@@ -3245,7 +3260,7 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
                 codigoEsperado: p.codigoClienteEsperado,
                 chegou: Boolean(p.logistica?.chegouEm),
                 chegadaAvisada: Boolean(p.logistica?.etapas?.arrivedAtDestination),
-                // v1.18: pedido no fluxo Logistics verifica o código
+                // pedido no fluxo Logistics verifica o código
                 // pelo endpoint Logistics (última etapa da sequência
                 // oficial); fora dele, segue pelo módulo Order.
                 viaLogistica: Boolean(
@@ -3524,7 +3539,7 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
         if (metodo === "POST" && rota === "/api/motoboy/conta/completar-identificacao") {
           // Conta migrada do modelo antigo completa a identificação (D3).
           // Nome/CPF já guardados valem se o formulário não os enviar
-          // (v1.15: o formulário não tinha esses campos e o servidor os
+          // (o formulário não tinha esses campos e o servidor os
           // exigia — beco sem saída). Se enviar, o enviado prevalece,
           // pois a conta antiga pode ter só o primeiro nome.
           const conta = await contaAtual();
@@ -3914,7 +3929,7 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
         return responder(res, 200, {
           ...meu,
           // Loja pausada: motoboy vê aviso, conclui rota já despachada e
-          // mantém extrato/acerto; nada novo é despachado (v1.20).
+          // mantém extrato/acerto; nada novo é despachado.
           // Falha ao ler = trata como pausada p/ despacho novo, mas o
           // extrato/saldo/rota já despachada acima seguem visíveis.
           lojaPausada: assinaturaMeu?.pausada === true || leituraMeu.erro,
@@ -3959,7 +3974,7 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
           });
         const lat = numeroValido(corpo.lat, "latitude", { min: -90, max: 90 });
         const lng = numeroValido(corpo.lng, "longitude", { min: -180, max: 180 });
-        // v1.21 anti-burla (só sinal, nunca bloqueia): plausibilidade
+        // anti-burla (só sinal, nunca bloqueia): plausibilidade
         // de velocidade/salto + frequência mínima entre pontos.
         let suspeito = false;
         await naLoja(async (b, tx) => {
@@ -4309,7 +4324,7 @@ async function principal(): Promise<void> {
     }
   };
   setInterval(() => void verificarPrazos(), 5 * 60_000).unref();
-  // Pausa automática (v1.20): o servidor aplica sozinho a cada minuto e
+  // Pausa automática: o servidor aplica sozinho a cada minuto e
   // avisa loja+motoboys na hora — não depende de alguém abrir a tela
   // (antes era preguiçosa, só na leitura, e parecia demora).
   setInterval(() => void aplicarPausasComEvento(pool), 60_000).unref();

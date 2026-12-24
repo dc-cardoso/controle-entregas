@@ -1,4 +1,4 @@
-// Estado da assinatura mensal por loja (v1.19) — cálculo puro, sem banco
+// Estado da assinatura mensal por loja — cálculo puro, sem banco
 // (db.ts usa para listar lojas; assinatura.ts usa para operar).
 // Desenho de Daniel 17/12/2026:
 // o administrador da plataforma ativa/renova o período pago (valor e

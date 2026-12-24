@@ -7,7 +7,8 @@
 //
 // O esbuild NÃO checa tipos: a validação de tipos continua sendo
 // `npm run typecheck` (tsc --noEmit), rodado localmente junto com os
-// testes antes de publicar. Não publique sem typecheck + testes verdes.
+// testes antes de publicar (CI em .github/workflows/ci.yml roda os
+// mesmos comandos). Não publique sem typecheck + testes verdes.
 import { build } from "esbuild";
 import { rmSync } from "node:fs";
 
@@ -18,7 +19,7 @@ await build({
   bundle: true,
   platform: "node",
   format: "esm",
-  target: "node20",
+  target: "node24",
   // pg continua externo: é dependência de runtime instalada no servidor.
   external: ["pg"],
   outfile: "dist/server.js",

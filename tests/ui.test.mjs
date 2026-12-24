@@ -1463,7 +1463,7 @@ for (const [rotulo, caminho] of [
 
   // v1.21: refinamento visual consistente nas três superfícies
   for (const [rotuloV121, htmlV121] of [["painel", htmlPainelV119], ["motoboy", htmlMotoV119], ["plataforma", htmlPlatV119]]) {
-    ok(htmlV121.includes("v1.21 · refinamento visual") && htmlV121.includes("--toque:44px")
+    ok(htmlV121.includes("refinamento visual") && htmlV121.includes("--toque:44px")
        && htmlV121.includes("min-height:var(--toque)") && htmlV121.includes(".esqueleto")
        && htmlV121.includes("prefers-reduced-motion") && !htmlV121.includes("var(--superficie"),
        `v1.21 ${rotuloV121}: toque ≥44px, esqueleto de carregamento, movimento reduzido respeitado`);
@@ -1471,7 +1471,7 @@ for (const [rotulo, caminho] of [
 
   // v1.22: cartão de rota (padrões de app de entregas, sem marca de terceiros)
   for (const [rotuloV122, htmlV122] of [["painel", htmlPainelV119], ["motoboy", htmlMotoV119], ["plataforma", htmlPlatV119]]) {
-    ok(htmlV122.includes("v1.22 · cartão de rota") && htmlV122.includes("--acao:"),
+    ok(htmlV122.includes("cartão de rota") && htmlV122.includes("--acao:"),
        `v1.22 ${rotuloV122}: camada cartão de rota presente`);
   }
   ok(htmlMotoV119.includes('class="valor-rota"') && htmlMotoV119.includes("Valor da rota</small><b>${brl(p.valorRota)}")
@@ -1479,7 +1479,7 @@ for (const [rotulo, caminho] of [
      && htmlMotoV119.includes(".detalhes-pedido .confirmar{position:sticky")
      && htmlMotoV119.includes("button.cheguei{min-height:66px"),
      "v1.22 motoboy: valor em destaque, etapas, barra de ação fixa e CHEGUEI grande");
-  ok(!/ifood/i.test(htmlMotoV119.split("v1.22 · cartão de rota")[1].split("</style>")[0]),
+  ok(!/ifood/i.test(htmlMotoV119.split("cartão de rota")[1].split("</style>")[0]),
      "v1.22 motoboy: nenhuma marca de terceiros na camada visual");
 
 

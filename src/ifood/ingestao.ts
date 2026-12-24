@@ -491,7 +491,7 @@ export async function processarEventoIfood(
       .catch(() => {});
     return { resultado: "ignorado", lojaId: loja.id };
   }
-  // Pausa automática da assinatura (v1.19): vencida além da carência,
+  // Pausa automática da assinatura: vencida além da carência,
   // pausa antes de processar — evento continua registrado abaixo.
   await aplicarPausasAutomaticas(pool, loja.id).catch(() => []);
   if (loja.servicoPausado === undefined) {

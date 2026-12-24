@@ -1,4 +1,4 @@
-// Relatórios do administrador da plataforma (v1.20):
+// Relatórios do administrador da plataforma:
 //  - extrato de pagamentos de assinatura de todas as lojas (filtro por
 //    loja e período, total no período, exportação PDF/Excel);
 //  - lojas × rotas realizadas no período (7/30/90 dias).

@@ -42,16 +42,18 @@ Eventos e Comerciante). Base: `docs/seguranca.md` e `docs/ifood-sandbox.md`.
 - [x] Senhas scrypt + política + bloqueio de login + rate limiting.
 - [x] Sessões opacas com hash no banco, cookie httpOnly/SameSite/Secure,
       renovação silenciosa (30 dias de inatividade com "manter conectado",
-      padrão; 12h sem), rotação diária do token com detecção de reuso,
-      revogação imediata (logout, sair de todos, troca de senha,
-      desativação pelo administrador); proteção CSRF.
+      padrão; 12h sem), rotação diária do token com graça de 24h sem
+      recascata e detecção de reuso após a graça, sessão do serviço de
+      eventos separada, revogação imediata (logout, sair de todos,
+      troca de senha, desativação/bloqueio); proteção CSRF.
 - [x] HTTPS + HSTS, headers de segurança, CORS por lista de origens.
 - [x] Consultas SQL parametrizadas; validação de entrada; limite de
       payload; escape anti-XSS nas telas.
 - [x] Webhook com assinatura HMAC obrigatória (desligado sem segredo).
 - [x] Auditoria de ações sensíveis sem dados sensíveis; logs limpos.
-- [x] Dependência única de runtime (`pg`), lockfile, Node LTS.
-- [ ] `npm audit` limpo rodado fora deste ambiente (endpoint bloqueado aqui).
+- [x] Runtime só `pg` (+ `esbuild` no build), lockfile, Node 24 LTS.
+- [ ] CI com OSV-Scanner (lockfile) e Gitleaks a cada push
+      (`.github/workflows/ci.yml`), além de typecheck/testes.
 - [ ] 2FA nas contas Render/Neon/GitHub do responsável (operação).
 - [ ] Backup testado: restaurar um backup do Neon/exportação em ambiente
       separado ao menos uma vez.

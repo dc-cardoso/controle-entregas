@@ -1,4 +1,4 @@
-// Barramento de eventos em tempo real (v1.13): notificação imediata de
+// Barramento de eventos em tempo real: notificação imediata de
 // chat, despacho, pedido novo e financeiro, sem esperar o polling de 8s
 // das telas. É memória do processo (1 instância no Render): o evento é
 // um AVISO para a tela/serviço recarregar e notificar — a verdade continua
@@ -87,10 +87,23 @@ export function seqEventosAtual(): number {
  * que ainda está guardado — importante para o 1º evento (seq 1) não se
  * perder quando o servidor acabou de subir.
  */
+export interface OpcoesAguardarEventos {
+  /**
+   * true = o timer do long-poll não segura o processo (unref). Quem
+   * serve HTTP passa true: o socket do servidor já mantém o processo
+   * vivo e o long-poll não deve atrasar um encerramento. O padrão
+   * (false) mantém o loop vivo — sem isso, um teste que só aguarda
+   * evento via o loop esvaziar e o runner cancelava testes seguintes
+   * como se tivessem passado.
+   */
+  naoSegurarProcesso?: boolean;
+}
+
 export async function aguardarEventos(
   filtro: FiltroEvento,
   desde: number,
   esperaMs: number,
+  opcoes: OpcoesAguardarEventos = {},
 ): Promise<{ seq: number; eventos: EventoTempoReal[] }> {
   if (!Number.isFinite(desde) || desde < 0)
     return { seq: seqAtual, eventos: [] };
@@ -120,7 +133,7 @@ export async function aguardarEventos(
         resolve();
       };
       const timer = setTimeout(terminar, restante);
-      timer.unref?.();
+      if (opcoes.naoSegurarProcesso) timer.unref?.();
       ouvintes.add(ouvinte);
       // Evento pode ter entrado entre coletar() e registrar o ouvinte.
       if (coletar().length) terminar();
@@ -131,7 +144,7 @@ export async function aguardarEventos(
 }
 
 /**
- * Mudança de assinatura (pausar/reativar/renovar, v1.20): avisa a loja
+ * Mudança de assinatura (pausar/reativar/renovar): avisa a loja
  * E todos os motoboys vinculados a ela no mesmo evento — antes só a
  * loja era avisada e o motoboy só percebia no polling de 8s (e a loja,
  * se o long-poll estivesse entre ciclos, também demorava a refletir).
