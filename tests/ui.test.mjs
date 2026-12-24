@@ -3,7 +3,7 @@
 // Android), foco/teclado preservados, diária editável, raio digitável e
 // seleção circular moderna.
 // Rodar: node tests/ui.test.mjs   (requer jsdom; JSDOM_PATH aponta p/ a lib)
-import { readFileSync } from "node:fs";
+import { readFileSync, existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 
@@ -14,6 +14,14 @@ catch { ({ JSDOM, VirtualConsole } = await import(process.env.JSDOM_PATH || "/tm
 
 const raiz = join(dirname(fileURLToPath(import.meta.url)), "..");
 const apkWww = join(raiz, "..", "controle-entregas-apk", "app", "www");
+// No CI só este repo é baixado: sem o repo irmão do APK, as checagens das
+// telas do APK são puladas e contadas (nunca fingidas). Localmente, com o
+// irmão presente, rodam todas. (Run #6 do CI, 24/12/2026: ENOENT aqui.)
+const apkDisponivel = existsSync(join(apkWww, "painel.html"));
+let puladosApk = 0;
+const comApk = (lista) => apkDisponivel ? lista
+  : lista.filter((item) => { const caminho = Array.isArray(item) ? item[1] : item;
+      if (String(caminho).startsWith(apkWww)) { puladosApk++; return false; } return true; });
 let passou = 0, falhou = 0;
 const ok = (cond, nome) => { cond ? (passou++, console.log("  ok -", nome)) : (falhou++, console.log("  FALHOU -", nome)); };
 
@@ -113,10 +121,10 @@ function abrirPainel(html, chamadas) {
   return dom.window;
 }
 
-for (const [rotulo, caminho] of [
+for (const [rotulo, caminho] of comApk([
   ["web", join(raiz, "web", "painel.html")],
   ["apk", join(apkWww, "painel.html")],
-]) {
+])) {
   console.log(`Painel (${rotulo}):`);
   const html = readFileSync(caminho, "utf8");
   ok(html.includes("viewport-fit=cover") && html.includes("safe-area-inset-top") && html.includes("safe-area-inset-bottom"),
@@ -606,10 +614,10 @@ for (const [rotulo, caminho] of [
 
 // Visão do motoboy: abas + campo digitado preservado + safe-area
 // v1.13: botão de pagamento visível no topo do Faturamento + tema + eventos
-for (const [rotulo, caminho] of [
+for (const [rotulo, caminho] of comApk([
   ["web painel", join(raiz, "web", "painel.html")],
   ["apk painel", join(apkWww, "painel.html")],
-]) {
+])) {
   const html = readFileSync(caminho, "utf8");
   ok(html.includes("Registrar pagamento ao motoboy")
      && html.includes('id="blocoPagamentoMotoboy"')
@@ -622,10 +630,10 @@ for (const [rotulo, caminho] of [
   ok(html.includes("/api/eventos/aguardar") && html.includes("aguardarEventosTempoReal"),
      rotulo + ": eventos em tempo real (long-poll) ligados");
 }
-for (const [rotulo, caminho] of [
+for (const [rotulo, caminho] of comApk([
   ["web motoboy", join(raiz, "web", "motoboy.html")],
   ["apk motoboy", join(apkWww, "motoboy.html")],
-]) {
+])) {
   const html = readFileSync(caminho, "utf8");
   ok(html.includes("data-tema-opcao=\"escuro\"") && html.includes("definirTema(")
      && html.includes("/api/eventos/aguardar"),
@@ -633,7 +641,7 @@ for (const [rotulo, caminho] of [
 }
 
 console.log("Motoboy (web + apk):");
-for (const caminho of [join(raiz, "web", "motoboy.html"), join(apkWww, "motoboy.html")]) {
+for (const caminho of comApk([join(raiz, "web", "motoboy.html"), join(apkWww, "motoboy.html")])) {
   const html = readFileSync(caminho, "utf8");
   ok(html.includes("safe-area-inset-top") && html.includes("safe-area-inset-bottom"), "safe-area topo/rodapé");
   ok(html.includes('id="manterConectado" checked') && html.includes("30 dias sem usar"),
@@ -816,9 +824,11 @@ for (const caminho of [join(raiz, "web", "motoboy.html"), join(apkWww, "motoboy.
 }
 
 // APK sem barra de papel/servidor: entrada enxuta, API hospedada fixa
-const mainTs = readFileSync(join(raiz, "..", "controle-entregas-apk", "app", "src", "main.ts"), "utf8");
-ok(!mainTs.includes("barraPapel") && !mainTs.includes("reiniciarDemo"),
-   "APK sem barra de troca de papel nem demonstração");
+if (apkDisponivel) {
+  const mainTs = readFileSync(join(raiz, "..", "controle-entregas-apk", "app", "src", "main.ts"), "utf8");
+  ok(!mainTs.includes("barraPapel") && !mainTs.includes("reiniciarDemo"),
+     "APK sem barra de troca de papel nem demonstração");
+} else puladosApk++;
 
 
 // ===== Painel da plataforma (/plataforma) + cadastro fechado/troca obrigatória
@@ -1065,6 +1075,7 @@ ok(!mainTs.includes("barraPapel") && !mainTs.includes("reiniciarDemo"),
   }
   // APK compartilha a mesma lógica nas duas telas dele
   for (const arq of ["painel.html", "motoboy.html"]) {
+    if (!apkDisponivel) { puladosApk++; continue; }
     const h = readFileSync(join(apkWww, arq), "utf8");
     ok(h.includes('id="carregandoSessao"') && h.includes("mostrarLoginLimpo()")
        && h.includes("mostrarCarregandoSessao()") && h.includes('id="btnEntrar"')
@@ -1078,10 +1089,10 @@ ok(!mainTs.includes("barraPapel") && !mainTs.includes("reiniciarDemo"),
 {
   console.log("Convite pelo código (painel web + APK, motoboy):");
   const dormirS = ms => new Promise(r => setTimeout(r, ms));
-  for (const [rotulo, caminho] of [
+  for (const [rotulo, caminho] of comApk([
     ["web", join(raiz, "web", "painel.html")],
     ["apk", join(apkWww, "painel.html")],
-  ]) {
+  ])) {
     const html = readFileSync(caminho, "utf8");
     ok(html.includes('id="mbCodigo"') && html.includes("convidarMotoboy")
        && html.includes("/api/loja/motoboys/convidar")
@@ -1110,10 +1121,10 @@ ok(!mainTs.includes("barraPapel") && !mainTs.includes("reiniciarDemo"),
        rotulo + ": reset do administrador envia a temporária e fecha o modal");
     w.close();
   }
-  for (const [rotulo, caminho] of [
+  for (const [rotulo, caminho] of comApk([
     ["web", join(raiz, "web", "motoboy.html")],
     ["apk", join(apkWww, "motoboy.html")],
-  ]) {
+  ])) {
     const html = readFileSync(caminho, "utf8");
     ok(html.includes('id="trocaSenhaObrigatoria"') && html.includes("confirmarTrocaSenha")
        && html.includes("trocarSenhaObrigatoria") && html.includes("/api/minha-senha"),
@@ -1139,10 +1150,10 @@ ok(!mainTs.includes("barraPapel") && !mainTs.includes("reiniciarDemo"),
 
 
 // Cancelamento iFood com motivo + botão Atualizar pedidos + sem pedido de teste
-for (const [rotulo, caminho] of [
+for (const [rotulo, caminho] of comApk([
   ["web", join(raiz, "web", "painel.html")],
   ["apk", join(apkWww, "painel.html")],
-]) {
+])) {
   const html = readFileSync(caminho, "utf8");
   ok(!html.includes("Pedido de teste") && !html.includes("pedidoSimulado"),
      rotulo + ": sem botão/função de pedido de teste");
@@ -1242,10 +1253,10 @@ for (const [rotulo, caminho] of [
 }
 
 // Nenhum perfil cancela pelo RotaCerta (web e APK): só no painel do iFood.
-for (const [rotulo, caminho] of [
+for (const [rotulo, caminho] of comApk([
   ["web", join(raiz, "web", "motoboy.html")],
   ["apk", join(apkWww, "motoboy.html")],
-]) {
+])) {
   const html = readFileSync(caminho, "utf8");
   ok(!html.includes("motivos-cancelamento") && !html.includes("/cancelar"),
      rotulo + " motoboy: sem botão nem chamada de cancelamento");
@@ -1261,11 +1272,11 @@ for (const arq of ["painel.html", "motoboy.html", "plataforma.html"]) {
 
 // XSS em onclick com nome/login: esc() sozinho não basta (o navegador
 // decodifica &#39; antes do JS). Todas as telas usam escJs (JSON+esc).
-for (const [rotulo, caminho] of [
+for (const [rotulo, caminho] of comApk([
   ["web painel", join(raiz, "web", "painel.html")],
   ["web plataforma", join(raiz, "web", "plataforma.html")],
   ["apk painel", join(apkWww, "painel.html")],
-]) {
+])) {
   const html = readFileSync(caminho, "utf8");
   ok(html.includes("const escJs") && html.includes("escJs(")
      && !/esc\([^)]*\)\.replace/.test(html),
@@ -1279,10 +1290,10 @@ for (const [rotulo, caminho] of [
 }
 
 // Lançamento manual: código do cliente opcional cadastrado pela loja
-for (const [rotulo, caminho] of [
+for (const [rotulo, caminho] of comApk([
   ["web painel", join(raiz, "web", "painel.html")],
   ["apk painel", join(apkWww, "painel.html")],
-]) {
+])) {
   const html = readFileSync(caminho, "utf8");
   ok(html.includes('id="npCodigoCliente"') && html.includes("codigoClienteEsperado"),
      rotulo + ": lançamento manual aceita código do cliente opcional");
@@ -1485,10 +1496,10 @@ for (const [rotulo, caminho] of [
 
   // v1.23: sem botão manual de localização, sem quadradinho no Iniciar
   // rota, conta bloqueada + suporte, bloquear/desbloquear no admin.
-  for (const [rotuloV123, caminhoV123] of [
+  for (const [rotuloV123, caminhoV123] of comApk([
     ["web motoboy", join(raiz, "web", "motoboy.html")],
     ["apk motoboy", join(apkWww, "motoboy.html")],
-  ]) {
+  ])) {
     const htmlV123 = readFileSync(caminhoV123, "utf8");
     ok(!htmlV123.includes("Enviar minha localização")
        && !htmlV123.includes("enviarGps") && !htmlV123.includes("gpsAviso")
@@ -1675,5 +1686,5 @@ for (const [rotulo, caminho] of [
      "v1.26 motoboy: aba Ajustes + extrato paginado");
 }
 
-console.log(`\nUI: ${passou} passaram, ${falhou} falharam`);
+console.log(`\nUI: ${passou} passaram, ${falhou} falharam` + (puladosApk ? `, ${puladosApk} seções do APK puladas (repo irmão ausente)` : ""));
 process.exit(falhou ? 1 : 0);
