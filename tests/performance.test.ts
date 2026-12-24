@@ -216,7 +216,7 @@ test("existePedidoIfood é pontual e isolado por loja", async () => {
 
 test("scrypt assíncrono: mesmos parâmetros e verificação correta", async () => {
   const hash = await hashSenhaAsync("senha-forte-123");
-  assert.match(hash, /^scrypt\$16384\$8\$1\$/);
+  assert.match(hash, /^scrypt\$32768\$8\$1\$/);
   assert.ok(await verificarSenhaAsync("senha-forte-123", hash));
   assert.ok(!(await verificarSenhaAsync("errada", hash)));
 });

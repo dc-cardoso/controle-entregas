@@ -15,7 +15,7 @@ import { statusAssinatura, type AssinaturaLoja } from "./assinatura-status.js";
 import type { Banco, Usuario } from "./tipos.js";
 import { agora, logErroSanitizado, novoId } from "./util.js";
 import {
-  cifrar, cpfValido, decifrar, gerarCodigoMotoboy, hashSensivel, hashToken,
+  cifrar, cpfValido, decifrar, gerarCodigoMotoboy, hashSensivel, hashesSensivel, hashToken,
   novoTokenSessao,
 } from "./seguranca.js";
 import { hashSenhaAsync, verificarSenhaAsync } from "./seguranca.js";
@@ -671,6 +671,28 @@ CREATE INDEX IF NOT EXISTS idx_mensagens_suporte_conta
   ON mensagens_suporte(conta_motoboy_id, criada_em DESC);
 `,
   },
+  {
+    // v1.26 Fases 3-4 (aditiva): índices da leitura enxuta/extrato por
+    // período e contador de atraso progressivo por conta (persistido:
+    // deploy não zera). Nenhuma coluna/tabela existente muda.
+    versao: 22,
+    sql: `
+CREATE INDEX IF NOT EXISTS idx_pedidos_loja_status_criado
+  ON pedidos(loja_id, status, criado_em);
+CREATE INDEX IF NOT EXISTS idx_lancamentos_loja_motoboy_criado
+  ON lancamentos(loja_id, motoboy_id, criado_em);
+CREATE INDEX IF NOT EXISTS idx_mensagens_loja_motoboy_criado
+  ON mensagens(loja_id, motoboy_id, criado_em);
+CREATE INDEX IF NOT EXISTS idx_solicitacoes_loja_status_criado
+  ON solicitacoes(loja_id, status, criado_em);
+CREATE TABLE IF NOT EXISTS login_atraso_conta (
+  login TEXT PRIMARY KEY,
+  falhas INTEGER NOT NULL DEFAULT 0,
+  ultimo_erro_em TEXT,
+  atualizado_em TEXT NOT NULL
+);
+`,
+  },
 ];
 
 // Constraint de dono único da sessão, idempotente: só adiciona se ainda
@@ -780,6 +802,7 @@ export async function migrar(pool: Consultavel): Promise<void> {
     // Auditoria só na primeira aplicação, para não repetir a cada boot.
     await garantirIndiceMerchantUnico(tx, { registrarAuditoria: v16AplicadaAgora });
     await migrarMotoboysLegados(tx);
+    await migrarIndicesHmacV2(tx);
   };
   const comConnect = pool as PoolMinimo;
   if (typeof comConnect.connect === "function") {
@@ -842,8 +865,12 @@ export async function migrarMotoboysLegados(
       let cpfHash: string | null = null;
       if (cpfValido(cpf)) {
         const candidato = hashSensivel(cpf, "cpf");
+        const [candV2, candV1] = hashesSensivel(cpf, "cpf");
         const usado = (
-          await pool.query("SELECT id FROM contas_motoboy WHERE cpf_hash = $1", [candidato])
+          await pool.query(
+            "SELECT id FROM contas_motoboy WHERE cpf_hash IN ($1, $2)",
+            [candV2, candV1],
+          )
         ).rows[0];
         if (!usado) cpfHash = candidato;
       }
@@ -944,20 +971,43 @@ const linhasAgregadas = (v: unknown): any[] => {
 // Carrega o estado da loja em 2 consultas (loja + coleções agregadas numa
 // só ida ao banco): com o PostgreSQL remoto (Neon), cada consulta extra é
 // um RTT inteiro — antes eram 9 consultas sequenciais na mesma conexão.
+export interface OpcoesCarregarLoja {
+  travar?: boolean;
+  // Leitura enxuta (Fase 3): só pedidos ativos + janela recente e
+  // coleções recentes. Totais do histórico inteiro vêm de SUM no banco
+  // (totaisLoja) e o extrato completo continua no endpoint paginado —
+  // nada some, muda só o que o refresh carrega. Escrita (comLoja) NÃO
+  // usa janela: domínio continua vendo o estado inteiro sob trava.
+  janela?: { pedidosDias: number; recenteDias: number };
+}
 export async function carregarLoja(
   tx: Consultavel,
   lojaId: string,
-  { travar = false }: { travar?: boolean } = {},
+  { travar = false, janela }: OpcoesCarregarLoja = {},
 ): Promise<Banco | null> {
-  const loja = (
-    await tx.query(
-      `SELECT * FROM lojas WHERE id = $1${travar ? " FOR UPDATE" : ""}`,
-      [lojaId],
-    )
-  ).rows[0];
-  if (!loja) return null;
-  const agg = (
-    await tx.query(
+  const cortePedidos = janela
+    ? new Date(Date.now() - janela.pedidosDias * 24 * 3600_000).toISOString()
+    : "";
+  const corteRecente = janela
+    ? new Date(Date.now() - janela.recenteDias * 24 * 3600_000).toISOString()
+    : "";
+  const filtroPedidos = janela
+    ? ` AND (status NOT IN ('entregue','cancelado','devolvido','nao_devolvido')
+              OR pagamento_rota_cancelada->>'status' = 'pendente'
+              OR criado_em >= $2)`
+    : "";
+  const filtroLanc = janela ? " AND criado_em >= $3" : "";
+  const filtroMsg = janela ? " AND criado_em >= $3" : "";
+  const filtroSolic = janela
+    ? " AND (status = 'pendente' OR criado_em >= $3)" : "";
+  const filtroSaldos = janela
+    ? " AND (status = 'pendente' OR criado_em >= $3)" : "";
+  const paramsAgg = janela ? [lojaId, cortePedidos, corteRecente] : [lojaId];
+  const buscarLoja = () => tx.query(
+    `SELECT * FROM lojas WHERE id = $1${travar ? " FOR UPDATE" : ""}`,
+    [lojaId],
+  );
+  const buscarAgg = () => tx.query(
       `SELECT
         (SELECT COALESCE(json_agg(x ORDER BY x.criado_em), '[]'::json)
            FROM (SELECT * FROM usuarios
@@ -972,22 +1022,36 @@ export async function carregarLoja(
                    LEFT JOIN contas_motoboy c ON c.id = m.conta_id
                   WHERE m.loja_id = $1) x) AS motoboys,
         (SELECT COALESCE(json_agg(x ORDER BY x.criado_em), '[]'::json)
-           FROM (SELECT * FROM pedidos WHERE loja_id = $1) x) AS pedidos,
+           FROM (SELECT * FROM pedidos WHERE loja_id = $1${filtroPedidos}) x) AS pedidos,
         (SELECT COALESCE(json_agg(x ORDER BY x.versao), '[]'::json)
            FROM (SELECT * FROM tabelas_valores WHERE loja_id = $1) x) AS tabelas,
         (SELECT COALESCE(json_agg(x ORDER BY x.criado_em), '[]'::json)
-           FROM (SELECT * FROM lancamentos WHERE loja_id = $1) x) AS lancamentos,
+           FROM (SELECT * FROM lancamentos WHERE loja_id = $1${filtroLanc}) x) AS lancamentos,
         (SELECT COALESCE(json_agg(x ORDER BY x.criado_em), '[]'::json)
-           FROM (SELECT * FROM solicitacoes WHERE loja_id = $1) x) AS solicitacoes,
+           FROM (SELECT * FROM solicitacoes WHERE loja_id = $1${filtroSolic}) x) AS solicitacoes,
         (SELECT COALESCE(json_agg(x ORDER BY x.criado_em), '[]'::json)
-           FROM (SELECT * FROM mensagens WHERE loja_id = $1) x) AS mensagens,
+           FROM (SELECT * FROM mensagens WHERE loja_id = $1${filtroMsg}) x) AS mensagens,
         (SELECT COALESCE(json_agg(x ORDER BY x.criado_em), '[]'::json)
-           FROM (SELECT * FROM saldos_a_devolver WHERE loja_id = $1) x) AS saldos,
+           FROM (SELECT * FROM saldos_a_devolver WHERE loja_id = $1${filtroSaldos}) x) AS saldos,
         (SELECT COALESCE(json_agg(x), '[]'::json)
            FROM (SELECT motoboy_id, dia FROM diarias_lancadas WHERE loja_id = $1) x) AS diarias`,
-      [lojaId],
-    )
-  ).rows[0];
+      paramsAgg,
+    );
+  // Sem trava (leitura): loja + coleções em paralelo, sem transação e
+  // sem FOR UPDATE — refresh não enfileira atrás de despacho/chat/GPS.
+  // Com trava (escrita): sequencial na transação, como sempre.
+  let loja: any;
+  let agg: any;
+  if (travar) {
+    loja = (await buscarLoja()).rows[0];
+    if (!loja) return null;
+    agg = (await buscarAgg()).rows[0];
+  } else {
+    const [rLoja, rAgg] = await Promise.all([buscarLoja(), buscarAgg()]);
+    loja = rLoja.rows[0];
+    if (!loja) return null;
+    agg = rAgg.rows[0];
+  }
   const usuarios = linhasAgregadas(agg?.usuarios);
   const motoboys = linhasAgregadas(agg?.motoboys);
   const pedidos = linhasAgregadas(agg?.pedidos);
@@ -1659,6 +1723,165 @@ export async function comLoja<T>(
     if (gravar) await salvarLoja(tx, b, antes);
     return resultado;
   });
+}
+
+// Leitura sem trava (Fase 3 P1-3a): /api/estado, /api/meu e extrato
+// geral leem direto do pool — sem transação, sem FOR UPDATE. Quem
+// escreve continua em comLoja (trava + estado inteiro).
+export async function lerLoja(
+  pool: Consultavel,
+  lojaId: string,
+  opcoes: { janela?: OpcoesCarregarLoja["janela"] } = {},
+): Promise<Banco> {
+  const b = await carregarLoja(pool, lojaId, { janela: opcoes.janela });
+  if (!b) throw new Error("Loja não encontrada");
+  return b;
+}
+
+const arredondaCentavos = (v: unknown) => Math.round((Number(v) || 0) * 100) / 100;
+
+export interface TotaisMotoboyLoja {
+  saldoBruto: number;
+  rotas: number;
+  totalADevolver: number;
+  saldo: number;
+}
+// Totais do histórico INTEIRO por SUM no banco (Fase 3 P1-3b): o
+// refresh enxuto não carrega lançamento antigo, mas saldo/rotas/caixa
+// são exatamente os mesmos da soma em memória de antes.
+export async function totaisLoja(
+  pool: Consultavel, lojaId: string,
+): Promise<Map<string, TotaisMotoboyLoja>> {
+  const [lanc, saldos] = await Promise.all([
+    pool.query(
+      `SELECT motoboy_id, COALESCE(SUM(valor),0) AS bruto,
+              SUM(CASE WHEN tipo = 'taxa_entrega' THEN 1 ELSE 0 END) AS rotas
+         FROM lancamentos WHERE loja_id = $1 GROUP BY motoboy_id`,
+      [lojaId],
+    ),
+    pool.query(
+      `SELECT motoboy_id, COALESCE(SUM(valor),0) AS devolver
+         FROM saldos_a_devolver
+        WHERE loja_id = $1 AND status = 'pendente' GROUP BY motoboy_id`,
+      [lojaId],
+    ),
+  ]);
+  const mapa = new Map<string, TotaisMotoboyLoja>();
+  const pegar = (id: string) => {
+    let t = mapa.get(id);
+    if (!t) {
+      t = { saldoBruto: 0, rotas: 0, totalADevolver: 0, saldo: 0 };
+      mapa.set(id, t);
+    }
+    return t;
+  };
+  for (const r of lanc.rows) {
+    const t = pegar(r.motoboy_id);
+    t.saldoBruto = arredondaCentavos(r.bruto);
+    t.rotas = Number(r.rotas) || 0;
+  }
+  for (const r of saldos.rows) {
+    pegar(r.motoboy_id).totalADevolver = arredondaCentavos(r.devolver);
+  }
+  for (const t of mapa.values()) {
+    t.saldo = arredondaCentavos(t.saldoBruto - t.totalADevolver);
+  }
+  return mapa;
+}
+
+// Não-lidas do chat por conversa, contadas no banco (a janela de
+// mensagens do refresh não pode esconder bolinha antiga não lida).
+export async function chatNaoLidasLoja(
+  pool: Consultavel, lojaId: string,
+): Promise<Record<string, number>> {
+  const { rows } = await pool.query(
+    `SELECT motoboy_id, COUNT(*) AS n FROM mensagens
+      WHERE loja_id = $1 AND de = 'motoboy' AND lida_loja_em IS NULL
+      GROUP BY motoboy_id`,
+    [lojaId],
+  );
+  const saida: Record<string, number> = {};
+  for (const r of rows) saida[r.motoboy_id] = Number(r.n) || 0;
+  return saida;
+}
+
+// Lojas com devolução pendente VENCIDA (prazo = canceladoEm + 24h,
+// mesma regra de dominio.prazoDevolucaoPedido). O job e as telas só
+// entram em comLoja nas lojas daqui — loja sem pendência vencida não
+// carrega histórico nem trava nada (Fase 3 P1-3c).
+export async function lojasComDevolucaoVencida(
+  pool: Consultavel, agoraMs = Date.now(),
+): Promise<string[]> {
+  const limite = new Date(agoraMs - 24 * 3600_000).toISOString();
+  const { rows } = await pool.query(
+    `SELECT DISTINCT loja_id FROM pedidos
+      WHERE status = 'devolucao_pendente' AND nao_devolucao IS NULL
+        AND pagamento_rota_cancelada->>'canceladoEm' IS NOT NULL
+        AND pagamento_rota_cancelada->>'canceladoEm' <= $1`,
+    [limite],
+  );
+  return rows.map((r) => r.loja_id);
+}
+export async function lojaTemDevolucaoVencida(
+  pool: Consultavel, lojaId: string, agoraMs = Date.now(),
+): Promise<boolean> {
+  const limite = new Date(agoraMs - 24 * 3600_000).toISOString();
+  const { rows } = await pool.query(
+    `SELECT id FROM pedidos
+      WHERE loja_id = $1 AND status = 'devolucao_pendente'
+        AND nao_devolucao IS NULL
+        AND pagamento_rota_cancelada->>'canceladoEm' IS NOT NULL
+        AND pagamento_rota_cancelada->>'canceladoEm' <= $2
+      LIMIT 1`,
+    [lojaId, limite],
+  );
+  return rows.length > 0;
+}
+
+// Migração dos índices HMAC v1 -> v2 (HKDF, Fase 4 P2-3): idempotente,
+// roda na subida. Decifra CPF/código guardados (v1 ou v2) e regrava o
+// índice no formato v2. Linha ilegível fica como está (busca dual
+// continua achando pelo v1) e é contada no log, sem dado sensível.
+export async function migrarIndicesHmacV2(
+  pool: Consultavel,
+): Promise<{ migrados: number; ilegíveis: number }> {
+  const { rows } = await pool.query(
+    `SELECT id, cpf_cifrado, cpf_hash, codigo_cifrado, codigo_hash
+       FROM contas_motoboy
+      WHERE (cpf_hash IS NOT NULL AND cpf_hash NOT LIKE 'v2:%')
+         OR codigo_hash NOT LIKE 'v2:%'`,
+  );
+  let migrados = 0;
+  let ilegiveis = 0;
+  for (const r of rows) {
+    let cpfHash = r.cpf_hash;
+    let codigoHash = r.codigo_hash;
+    let mudou = false;
+    if (cpfHash && !String(cpfHash).startsWith("v2:")) {
+      const cpf = decifrar(r.cpf_cifrado).replace(/\D/g, "");
+      if (cpfValido(cpf)) { cpfHash = hashSensivel(cpf, "cpf"); mudou = true; }
+      else ilegiveis += 1;
+    }
+    if (codigoHash && !String(codigoHash).startsWith("v2:")) {
+      const codigo = decifrar(r.codigo_cifrado);
+      if (codigo) { codigoHash = hashSensivel(codigo, "codigo"); mudou = true; }
+      else ilegiveis += 1;
+    }
+    if (mudou) {
+      await pool.query(
+        "UPDATE contas_motoboy SET cpf_hash = $2, codigo_hash = $3 WHERE id = $1",
+        [r.id, cpfHash, codigoHash],
+      );
+      migrados += 1;
+    }
+  }
+  if (migrados || ilegiveis) {
+    console.log(
+      `[migracao] índices HMAC v2: ${migrados} conta(s) migrada(s), ` +
+        `${ilegiveis} campo(s) ilegível(is) mantido(s) no formato antigo`,
+    );
+  }
+  return { migrados, ilegíveis: ilegiveis };
 }
 
 // ------------------------------------------------------- usuários/sessões
@@ -2772,6 +2995,55 @@ export async function registrarFalhaLogin(
 
 export const limparFalhasLogin = (pool: Consultavel, login: string, ip: string) =>
   pool.query("DELETE FROM login_falhas WHERE login = $1 AND ip = $2", [login, ip]);
+
+// Atraso progressivo POR CONTA (Fase 4 P1-2): falhas de qualquer IP
+// somam na conta; a próxima tentativa espera um atraso crescente
+// (teto curto), mas NUNCA há lockout permanente por conta — o dono
+// com a senha certa entra depois do atraso. Contador persistido
+// (login_atraso_conta): deploy não zera. O bloqueio login+IP de 15min
+// acima continua valendo em paralelo.
+export function atrasoLoginContaMs(falhas: number): number {
+  const base = Number(process.env.ROTACERTA_LOGIN_ATRASO_BASE_MS ?? 1000);
+  const baseValida = Number.isFinite(base) && base >= 0 ? base : 1000;
+  if (falhas < 3) return 0;
+  // 3 falhas: 1x base; dobra a cada falha, teto de 30x base (30s no
+  // padrão). Terceiro atrasando o dono é minutos no pior caso somado
+  // ao bloqueio por IP, nunca trava definitiva.
+  return Math.min(30 * baseValida, baseValida * 2 ** (falhas - 3));
+}
+export async function falhasContaLogin(
+  pool: Consultavel, login: string,
+): Promise<number> {
+  const { rows } = await pool.query(
+    "SELECT falhas, ultimo_erro_em FROM login_atraso_conta WHERE login = $1",
+    [login],
+  );
+  const r = rows[0];
+  if (!r) return 0;
+  // Falha velha (>1h sem novo erro) não atrasa mais ninguém.
+  if (r.ultimo_erro_em && Date.parse(r.ultimo_erro_em) < Date.now() - 3600_000) {
+    await pool.query("DELETE FROM login_atraso_conta WHERE login = $1", [login]);
+    return 0;
+  }
+  return Number(r.falhas) || 0;
+}
+export async function registrarFalhaContaLogin(
+  pool: Consultavel, login: string,
+): Promise<void> {
+  await pool.query(
+    `INSERT INTO login_atraso_conta (login, falhas, ultimo_erro_em, atualizado_em)
+     VALUES ($1, 1, $2, $2)
+     ON CONFLICT (login) DO UPDATE SET
+       falhas = CASE
+         WHEN login_atraso_conta.ultimo_erro_em IS NOT NULL
+          AND login_atraso_conta.ultimo_erro_em < $3 THEN 1
+         ELSE login_atraso_conta.falhas + 1 END,
+       ultimo_erro_em = $2, atualizado_em = $2`,
+    [login, agora(), new Date(Date.now() - 3600_000).toISOString()],
+  );
+}
+export const limparFalhasContaLogin = (pool: Consultavel, login: string) =>
+  pool.query("DELETE FROM login_atraso_conta WHERE login = $1", [login]);
 
 // ------------------------------------------------------------- auditoria
 // Trilha de ações sensíveis, SEM dados sensíveis no detalhe (nada de senha,

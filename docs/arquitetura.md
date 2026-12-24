@@ -154,13 +154,29 @@ Correções aplicadas, sem mudar comportamento de produto nem segurança:
   o que sumiu. Refresh sem mudança = zero escritas.
 - **Carregamento em 2 consultas** (loja com trava + coleções agregadas com
   `json_agg`) em vez de 9 sequenciais na mesma conexão.
+- **Leitura sem trava** (v1.26): `/api/estado`, `/api/meu`, extrato
+  geral, exportação e lista de usuários leem direto do pool, sem
+  transação nem `FOR UPDATE` — refresh não enfileira atrás de
+  despacho/CHEGUEI/cancelamento (escrita continua em `comLoja`, com
+  trava e estado inteiro). Devolução vencida fecha sob trava antes
+  da leitura, só quando existe vencida; o job de prazos idem, só nas
+  lojas com devolução pendente vencida.
 - **Estado v2 enxuto** (header `X-RotaCerta-Estado: 2`, usado pelas telas
-  web e pela visão do motoboy do APK): pedidos encerrados fora, extrato
+  web e pela visão do motoboy do APK): o banco já devolve só pedidos
+  ativos + janela de 7 dias e coleções de 30 dias; extrato
   (30/motoboy no painel, 100 no motoboy) e chat (100/motoboy) recentes,
-  totais de saldo/rotas/caixa como agregados do servidor. Sem o header
-  (APK antigo), o payload completo continua igual. Exportação segue completa.
+  totais de saldo/rotas/caixa por `SUM` no banco sobre o histórico
+  inteiro (idênticos aos de antes). Sem o header (APK antigo), o
+  payload completo continua igual, também sem trava. Exportação segue
+  completa. Extrato do motoboy paginado por período em
+  `GET /api/motoboy/faturamento/:vinculoId?inicio&fim&limite&deslocamento`
+  (sem parâmetros = completo; a página traz total do período e o
+  saldo do histórico inteiro continua no vínculo).
+- **GPS e chat com SQL direto**: localização, enviar mensagem e
+  marcar-lido não carregam nem travam a loja; pendência financeira do
+  chat é conferida por `SUM`/`COUNT`.
 - **gzip** em JSON e HTML; HTML em cache de memória com ETag/304.
-- **scrypt assíncrono** com os mesmos parâmetros (N=16384): login não trava
+- **scrypt assíncrono** N=32768 (medido ~121ms/32MB; ver seguranca.md): login não trava
   mais o event loop nem as outras requisições. Consultas independentes do
   login/estado em paralelo; sessão válida sem rotação devida = 1 consulta
   de leitura, sem transação.
@@ -170,8 +186,10 @@ Correções aplicadas, sem mudar comportamento de produto nem segurança:
   renovação duplicada, motivos de cancelamento em cache de 60s por
   loja+pedido e despacho avisando em paralelo. Polling continua ≥30s com
   o mesmo backoff/429.
-- **Índices** (migração 9, aditiva): merchantId, `ifood_order_id`,
-  `(loja_id, criado_em)` em pedidos/lançamentos/mensagens e sessões por loja.
+- **Índices** aditivos: migração 9 (merchantId, `ifood_order_id`,
+  `(loja_id, criado_em)`, sessões) e migração 22 (leitura enxuta/
+  extrato por período: pedidos por status, lançamentos/mensagens por
+  motoboy, solicitações por status).
 - Refresh de 8s pausa com a aba oculta e retoma ao voltar.
 
 Limitação que **não** é resolvida aqui: no Render free o serviço dorme após
@@ -200,7 +218,7 @@ informa a loja como fonte de verdade.
   Status: `pendente` (convite), `ativo`, `recusado`, `suspenso`,
   `desligado`. Um vínculo vivo por par loja/conta.
 - Código identificador `RC-XXXX-XXXX`: não é login nem concede acesso;
-  serve só para a loja convidar (fica só em Configurações no app).
+  serve só para a loja convidar (fica só em Ajustes/Configurações no app).
   Prévia mínima antes do convite, erro genérico e limites de convites
   pendentes — **sem cooldown/quarentena de reconvite**: recusou ou
   desligou, a loja pode reconvidar na hora, reusando vínculo, saldo e
@@ -235,8 +253,9 @@ informa a loja como fonte de verdade.
   long-poll; FCM não está ativo (depende de projeto Firebase do dono).
 - **APK mínimo e aliases**: ver `docs/rastreabilidade.md` (mínimo
   v1.23; aliases não removem antes de 2027-06-24 e só com aviso).
-- **CI**: `.github/workflows/ci.yml` (Node 24, typecheck, testes com
-  trava de cancelados, interface, build, OSV/Gitleaks e PostgreSQL
-  real em container). Para o deploy depender do CI verde, ligar
-  proteção de branch / desligar auto-deploy no painel — passo do
-  dono, fora do repositório. **Pendente de publicação:** a integração do GitHub recusou criar o workflow (403, falta permissão `workflows`); o arquivo está pronto e os mesmos comandos rodam localmente antes de publicar. Assim que a permissão for concedida (ou o arquivo criado pela interface do GitHub), ele entra sem mudança.
+- **CI pendente de permissão**: o workflow do GitHub ainda NÃO está
+  publicado (403 ao criar `.github/workflows/ci.yml`, falta permissão
+  `workflows`). Até lá, typecheck, testes com trava de cancelados,
+  interface, build, scanners e PostgreSQL real (com banco de teste)
+  rodam localmente antes de publicar; deploy não depende de CI
+  inexistente.

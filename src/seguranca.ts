@@ -3,6 +3,7 @@
 // módulo crypto do Node (menos superfície de ataque e de supply-chain).
 import {
   createCipheriv,
+  hkdfSync,
   createDecipheriv,
   createHash,
   createHmac,
@@ -17,17 +18,28 @@ const scryptAsync = promisify(scrypt) as (
   senha: string,
   salt: Buffer,
   keylen: number,
-  opcoes: { N: number; r: number; p: number },
+  opcoes: { N: number; r: number; p: number; maxmem?: number },
 ) => Promise<Buffer>;
 
 // ---------------------------------------------------------------- senhas
 // scrypt (função de derivação forte, recomendada pelo OWASP) com salt
 // aleatório por senha. Formato guardado: scrypt$N$r$p$salt$hash (base64).
-const SCRYPT = { N: 16384, r: 8, p: 1, keylen: 64 } as const;
+// Custo medido em 24/12/2026 neste ambiente: N=16384 ~62ms/16MB,
+// N=32768 ~121ms/32MB, N=65536 ~249ms/64MB por verificação. Com o
+// threadpool padrão (4) e 512MB no Render, N=32768 é o teto seguro
+// (4 x 32MB = 128MB); N=65536 quadruplicaria o pico junto do resto do
+// processo. NUNCA 2^17 literal: o teto de parâmetros abaixo rejeita.
+export const SCRYPT = { N: 32768, r: 8, p: 1, keylen: 64 } as const;
+// maxmem explícito: o padrão do Node (32MB) REJEITA N=32768
+// (ERR_CRYPTO_INVALID_SCRYPT_PARAMS medido) — sem isto, subir o custo
+// trancaria todo mundo fora. 128MB cobre o teto aceito (N=65536,r=8).
+const SCRYPT_MAXMEM = 128 * 1024 * 1024;
+export const opcoesScrypt = (N: number, r: number, p: number) =>
+  ({ N, r, p, maxmem: SCRYPT_MAXMEM });
 
 export function hashSenha(senha: string): string {
   const salt = randomBytes(16);
-  const hash = scryptSync(senha, salt, SCRYPT.keylen, SCRYPT);
+  const hash = scryptSync(senha, salt, SCRYPT.keylen, opcoesScrypt(SCRYPT.N, SCRYPT.r, SCRYPT.p));
   return ["scrypt", SCRYPT.N, SCRYPT.r, SCRYPT.p, salt.toString("base64"), hash.toString("base64")].join("$");
 }
 
@@ -50,25 +62,22 @@ export function verificarSenha(senha: string, guardado: string): boolean {
     const esperado = Buffer.from(hashB64, "base64");
     const salt = Buffer.from(saltB64, "base64");
     if (!parametrosScryptValidos(n, r, p, salt, esperado)) return false;
-    const calculado = scryptSync(senha, salt, esperado.length, {
-      N: Number(n),
-      r: Number(r),
-      p: Number(p),
-    });
+    const calculado = scryptSync(senha, salt, esperado.length,
+      opcoesScrypt(Number(n), Number(r), Number(p)));
     return calculado.length === esperado.length && timingSafeEqual(calculado, esperado);
   } catch {
     return false;
   }
 }
 
-// Versões assíncronas (MESMOS parâmetros N=16384/r=8/p=1 — custo de
+// Versões assíncronas (MESMOS parâmetros do SCRYPT acima — custo de
 // segurança intacto): o scrypt roda no threadpool do libuv em vez de
 // travar o event loop por ~50-300ms a cada login, congelando todas as
 // outras requisições (refresh do painel, polling, motoboys). Use estas
 // em qualquer caminho de requisição; as síncronas ficam para seed/testes.
 export async function hashSenhaAsync(senha: string): Promise<string> {
   const salt = randomBytes(16);
-  const hash = await scryptAsync(senha, salt, SCRYPT.keylen, SCRYPT);
+  const hash = await scryptAsync(senha, salt, SCRYPT.keylen, opcoesScrypt(SCRYPT.N, SCRYPT.r, SCRYPT.p));
   return ["scrypt", SCRYPT.N, SCRYPT.r, SCRYPT.p, salt.toString("base64"), hash.toString("base64")].join("$");
 }
 
@@ -80,15 +89,19 @@ export async function verificarSenhaAsync(senha: string, guardado: string): Prom
     const esperado = Buffer.from(hashB64, "base64");
     const salt = Buffer.from(saltB64, "base64");
     if (!parametrosScryptValidos(n, r, p, salt, esperado)) return false;
-    const calculado = await scryptAsync(senha, salt, esperado.length, {
-      N: Number(n),
-      r: Number(r),
-      p: Number(p),
-    });
+    const calculado = await scryptAsync(senha, salt, esperado.length,
+      opcoesScrypt(Number(n), Number(r), Number(p)));
     return calculado.length === esperado.length && timingSafeEqual(calculado, esperado);
   } catch {
     return false;
   }
+}
+
+// Hash antigo (custo menor) continua verificando; no login com senha
+// certa ele é regravado no custo atual (parâmetros vão no próprio hash).
+export function hashSenhaDesatualizado(guardado: string): boolean {
+  const [alg, n, r, p] = String(guardado ?? "").split("$");
+  return alg !== "scrypt" || Number(n) < SCRYPT.N || Number(r) < SCRYPT.r || Number(p) < SCRYPT.p;
 }
 
 // Hash descartável para gastar o mesmo tempo quando o login não existe
@@ -155,14 +168,42 @@ function chaveDados(): Buffer {
     if (erro) throw new Error(erro);
     chaveCache = Buffer.from(bruta.trim(), "base64");
   } else {
+    // Sem DATA_ENCRYPTION_KEY só em desenvolvimento/teste EXPLÍCITOS.
+    // Banco real com NODE_ENV errado (ou ausente) falha fechado em vez
+    // de cifrar com chave derivada de segredo fraco/padrão.
+    const ambiente = process.env.NODE_ENV ?? "";
+    if (ambiente !== "development" && ambiente !== "test") {
+      throw new Error(
+        "DATA_ENCRYPTION_KEY ausente e NODE_ENV não é development/test: " +
+          "recusando cifrar com chave derivada (falha fechado).",
+      );
+    }
     const segredo = process.env.SESSION_SECRET ?? "dev-apenas-nao-usar-em-producao";
     chaveCache = createHash("sha256").update(`rotacerta-dados:${segredo}`).digest();
   }
   return chaveCache;
 }
+// Subchaves v2 (HKDF sobre a MESMA chave-mestra; DATA_ENCRYPTION_KEY
+// não muda): cifrar e indexar (HMAC de busca) usam material separado.
+// Leitura dual: registro v1 (chave-mestra direta) continua legível;
+// escrita nova é sempre v2. Índices HMAC antigos são migrados na
+// subida (db.migrarIndicesHmacV2) e a busca aceita v1+v2 no caminho.
+let subchavesCache: { cifrar: Buffer; indexar: Buffer } | null = null;
+function subchavesV2(): { cifrar: Buffer; indexar: Buffer } {
+  if (subchavesCache) return subchavesCache;
+  const mestra = chaveDados();
+  const derivar = (info: string) =>
+    Buffer.from(hkdfSync("sha256", mestra, "rotacerta-v2", info, 32));
+  subchavesCache = {
+    cifrar: derivar("rotacerta:cifrar:v2"),
+    indexar: derivar("rotacerta:indexar:v2"),
+  };
+  return subchavesCache;
+}
 // Só para testes trocarem o ambiente entre cenários.
 export function _resetChaveDados(): void {
   chaveCache = null;
+  subchavesCache = null;
 }
 
 // Tag GCM sempre com 16 bytes (128 bits), explícita dos dois lados
@@ -175,12 +216,12 @@ const TAMANHO_TAG_GCM = 16;
 export function cifrar(texto: string): string {
   if (!texto) return "";
   const iv = randomBytes(12);
-  const cipher = createCipheriv("aes-256-gcm", chaveDados(), iv, {
+  const cipher = createCipheriv("aes-256-gcm", subchavesV2().cifrar, iv, {
     authTagLength: TAMANHO_TAG_GCM,
   });
   const dados = Buffer.concat([cipher.update(texto, "utf8"), cipher.final()]);
   const tag = cipher.getAuthTag();
-  return ["v1", iv.toString("base64"), tag.toString("base64"), dados.toString("base64")].join(".");
+  return ["v2", iv.toString("base64"), tag.toString("base64"), dados.toString("base64")].join(".");
 }
 
 // Falha ao decifrar NÃO pode ser silêncio total (chave trocada em produção
@@ -201,7 +242,7 @@ function logarFalhaDecifrar(motivo: string): void {
 export function decifrar(guardado: string | null | undefined): string {
   if (!guardado) return "";
   const [versao, ivB64, tagB64, dadosB64] = guardado.split(".");
-  if (versao !== "v1" || !ivB64 || !tagB64 || !dadosB64) {
+  if ((versao !== "v1" && versao !== "v2") || !ivB64 || !tagB64 || !dadosB64) {
     logarFalhaDecifrar("formato inválido");
     return "";
   }
@@ -211,7 +252,8 @@ export function decifrar(guardado: string | null | undefined): string {
     return "";
   }
   try {
-    const decipher = createDecipheriv("aes-256-gcm", chaveDados(), Buffer.from(ivB64, "base64"), {
+    const chave = versao === "v2" ? subchavesV2().cifrar : chaveDados();
+    const decipher = createDecipheriv("aes-256-gcm", chave, Buffer.from(ivB64, "base64"), {
       authTagLength: TAMANHO_TAG_GCM,
     });
     decipher.setAuthTag(tag);
@@ -248,10 +290,20 @@ export function cpfValido(cpf: unknown): boolean {
 // em claro: CPF e código identificador. A chave deriva do mesmo material
 // da cifra de dados, com contexto próprio por tipo de dado.
 export function hashSensivel(texto: string, contexto: string): string {
+  return "v2:" + createHmac("sha256", subchavesV2().indexar)
+    .update(`rotacerta:${contexto}:${texto}`)
+    .digest("hex");
+}
+// Formato antigo (v1, HMAC com a chave-mestra): só para BUSCA de
+// registro ainda não migrado e para a migração reconhecer o antigo.
+export function hashSensivelV1(texto: string, contexto: string): string {
   return createHmac("sha256", chaveDados())
     .update(`rotacerta:${contexto}:${texto}`)
     .digest("hex");
 }
+// Candidatos de busca: v2 (atual) e v1 (legado não migrado).
+export const hashesSensivel = (texto: string, contexto: string): string[] =>
+  [hashSensivel(texto, contexto), hashSensivelV1(texto, contexto)];
 
 // Código identificador do motoboy: RC-XXXX-XXXX, alfabeto de 32 símbolos
 // sem ambíguos (sem 0/O, 1/I/L) = 40 bits. Não é login nem dá acesso:

@@ -52,8 +52,10 @@ Eventos e Comerciante). Base: `docs/seguranca.md` e `docs/ifood-sandbox.md`.
 - [x] Webhook com assinatura HMAC obrigatória (desligado sem segredo).
 - [x] Auditoria de ações sensíveis sem dados sensíveis; logs limpos.
 - [x] Runtime só `pg` (+ `esbuild` no build), lockfile, Node 24 LTS.
-- [ ] CI com OSV-Scanner (lockfile) e Gitleaks a cada push
-      (`.github/workflows/ci.yml`), além de typecheck/testes.
+- [ ] CI no GitHub publicado (hoje **pendente de permissão**
+      `workflows`, 403 ao criar o workflow) com OSV-Scanner,
+      Gitleaks, typecheck e testes a cada push; até lá, os mesmos
+      comandos rodam localmente antes de publicar.
 - [ ] 2FA nas contas Render/Neon/GitHub do responsável (operação).
 - [ ] Backup testado: restaurar um backup do Neon/exportação em ambiente
       separado ao menos uma vez.

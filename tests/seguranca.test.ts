@@ -86,9 +86,9 @@ test("login emite cookie httpOnly e headers de segurança; sem login = 401", asy
   assert.equal(r.headers.get("x-content-type-options"), "nosniff");
   assert.equal(r.headers.get("x-frame-options"), "DENY");
   assert.match(r.headers.get("content-security-policy") ?? "", /frame-ancestors 'none'/);
-  // CSP libera só o unpkg (Leaflet do seletor de localização), nada além disso
-  assert.match(r.headers.get("content-security-policy") ?? "", /script-src 'self' 'unsafe-inline' https:\/\/unpkg\.com/);
-  assert.match(r.headers.get("content-security-policy") ?? "", /style-src 'self' 'unsafe-inline' https:\/\/unpkg\.com/);
+  // CSP sem domínio externo (Leaflet local desde a v1.26)
+  assert.match(r.headers.get("content-security-policy") ?? "", /script-src 'self' 'unsafe-inline';/);
+  assert.doesNotMatch(r.headers.get("content-security-policy") ?? "", /unpkg/);
   // CORS não reflete origem estranha
   const cors = await chamar("/api/saude", { headers: { Origin: "https://site-malicioso.example" } });
   assert.equal(cors.headers.get("access-control-allow-origin"), null);

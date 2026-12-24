@@ -15,7 +15,7 @@
 - **Distribuído (modelo de produção multi-loja):** cada loja autoriza o
   aplicativo no Portal do Parceiro e o RotaCerta guarda o refresh token
   daquela loja (cifrado). É o caminho do botão **Conectar loja ao iFood**
-  nas Configurações. Credencial de aplicativo Distribuído **não** autentica
+  nos Ajustes. Credencial de aplicativo Distribuído **não** autentica
   sozinha (`client_credentials` é recusado) — por isso o "Testar conexão"
   direto falhava com o app de teste Distribuído.
 - **Centralizado:** o sistema usa só a credencial do aplicativo
@@ -32,7 +32,7 @@
    Environment**, variáveis `IFOOD_CLIENT_ID` e `IFOOD_CLIENT_SECRET`.
    Salvar; o Render reinicia o serviço. (`GET /api/saude` passa a mostrar
    `ifoodLigado: true`.) Localmente, elas vivem só no `.env` ignorado pelo git.
-3. No painel da loja, abrir **Configurações → Integração iFood** e tocar em
+3. No painel da loja, abrir **Ajustes → Integração iFood** e tocar em
    **Conectar loja ao iFood**. O servidor pede um código de vínculo
    (`POST /authentication/v1.0/oauth/userCode`, só com o `clientId`) e a tela
    mostra o `userCode` (ex.: `ABCD-EFGH`), o link do Portal do Parceiro
@@ -141,7 +141,7 @@
      RotaCerta é logística e não solicita cancelamento — sem botão, rota
      nem chamada `requestCancellation`). O resultado chega por evento:
      cancelado **sem despacho** some das telas ativas; cancelado **já
-     despachado** permanece na aba Despachados e na tela do motoboy como
+     despachado** permanece na aba Em rota e na tela do motoboy como
      "cancelado — retornar à loja": o motoboy volta com o pedido, solicita
      o código de devolução à loja (botão na tela dele, cai no
      chat) e a devolução só conclui com esse código; a loja decide o
@@ -156,7 +156,7 @@
    - Loja desativada pela plataforma: evento só auditado e confirmado
      (ack), nenhum pedido criado. `merchantId` desconhecido: auditado e
      ignorado com segurança.
-   - Em **Configurações → Integração iFood** aparece a sincronização da
+   - Em **Ajustes → Integração iFood** aparece a sincronização da
      loja: última verificação, último pedido recebido e erro recente em
      linguagem simples (sem segredos), com a causa provável quando
      conhecida (ex.: refresh recusado 401 → reconectar; 403 no polling →
@@ -176,14 +176,14 @@
    - Com a loja conectada (Distribuído), o botão **Testar conexão** vira
      **Verificar sincronização**: confere token da loja + merchantId
      entre as autorizadas, sem o erro confuso do teste centralizado.
-7. **Desconectar** (Configurações) apaga os tokens e qualquer vínculo
+7. **Desconectar** (Ajustes) apaga os tokens e qualquer vínculo
    pendente. O `merchantId` é **mantido** de propósito, para rotear
    webhooks e reconectar sem redescobrir o ID. Revogar de verdade também
    pode ser feito pelo dono no Portal do Parceiro (documentação: só quem
    autorizou revoga); se o refresh for recusado, a tela passa a pedir
    reconexão.
 8. Se o portal pedir URL de webhook, cadastrar
-   `https://<serviço>/api/ifood/webhook` (a página de Configurações mostra
+   `https://<serviço>/api/ifood/webhook` (a página de Ajustes mostra
    a URL completa com botão de copiar) e criar `IFOOD_WEBHOOK_SECRET` no
    Render com o mesmo segredo cadastrado no portal.
 9. Gerar um **pedido de teste**: no **Portal do Desenvolvedor**, abrir
@@ -198,7 +198,7 @@
    teste online.
 10. Validar o fluxo: pedido aparece no painel → confirmar na loja →
     pronto → despacho (avisa o iFood) → motoboy confirma com o código do
-    cliente. Se não aparecer, olhar **Configurações → Integração iFood**:
+    cliente. Se não aparecer, olhar **Ajustes → Integração iFood**:
     última verificação, último pedido recebido e erro recente dizem onde
     parou (loja não conectada, credencial recusada, merchantId de outra
     loja etc.).
@@ -281,7 +281,7 @@
   conectou (merchantId vinculado), mas a sincronização registrou erro
   genérico sem detalhe — foi o que motivou o log de diagnóstico: na
   próxima falha, operação/endpoint/status/código/mensagem do iFood
-  ficam gravados e visíveis em Configurações. Causas prováveis
+  ficam gravados e visíveis em Ajustes. Causas prováveis
   tratadas nessa rodada: caminho de polling/ack divergente entre as
   páginas oficiais (Events × Order — agora oficial com fallback legado
   só em 404/405) e `Content-Type` enviado em GET sem corpo (removido). Os detalhes não trazem um

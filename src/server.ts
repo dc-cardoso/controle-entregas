@@ -83,6 +83,8 @@ import {
   decifrar,
   gerarCodigoMotoboy,
   hashSensivel,
+  hashesSensivel,
+  hashSenhaDesatualizado,
   HASH_DUMMY,
   Limitador,
   assinaturaValida,
@@ -102,7 +104,7 @@ import {
 const pastaWeb = join(dirname(fileURLToPath(import.meta.url)), "..", "web");
 // Fonte única da versão: package.json (src/ em dev/teste e dist/ no
 // build ficam um nível abaixo da raiz, então o caminho é o mesmo).
-// /api/saude expõe "1.25" a partir de "1.25.0" — ninguém edita versão
+// /api/saude expõe "1.26" a partir de "1.26.0" — ninguém edita versão
 // em dois lugares nem ela diverge do pacote publicado.
 export const VERSAO_APLICACAO: string = (() => {
   const bruto = JSON.parse(
@@ -201,11 +203,14 @@ function aplicarHeadersSeguranca(req: IncomingMessage, res: ServerResponse): voi
   res.setHeader("Permissions-Policy", "geolocation=(self), camera=(), microphone=()");
   res.setHeader(
     "Content-Security-Policy",
-    // unpkg só p/ Leaflet (seletor de localização da loja); tiles do
-    // OpenStreetMap já cabem em img-src https:. Nada mais foi afrouxado.
-    "default-src 'self'; script-src 'self' 'unsafe-inline' https://unpkg.com; " +
-      "style-src 'self' 'unsafe-inline' https://unpkg.com; " +
-      "img-src 'self' data: https:; connect-src 'self' https: capacitor:; font-src 'self'; " +
+    // Leaflet servido LOCALMENTE (web/vendor, Fase 4 P2-1 curto):
+    // nenhum domínio externo em script/style. Tiles do OpenStreetMap
+    // são só imagem, no domínio exato. 'unsafe-inline' continua
+    // (dívida declarada P2-1 longo: JS inline das telas).
+    "default-src 'self'; script-src 'self' 'unsafe-inline'; " +
+      "style-src 'self' 'unsafe-inline'; " +
+      "img-src 'self' data: https://tile.openstreetmap.org; " +
+      "connect-src 'self' https: capacitor:; font-src 'self'; " +
       "frame-ancestors 'none'; base-uri 'self'; form-action 'self'",
   );
   if (PRODUCAO || req.headers["x-forwarded-proto"] === "https") {
@@ -305,6 +310,39 @@ function servirHtml(req: IncomingMessage, res: ServerResponse, arquivo: string):
   }
   res.writeHead(200, cabecalhos);
   res.end(entrada.bruto);
+}
+
+// Arquivos do Leaflet local (web/vendor): lista fechada, sem caminho
+// do usuário no disco. Cache longo + ETag (versão fixa no nome da pasta
+// não muda; trocar o Leaflet troca o conteúdo e o ETag).
+const ARQUIVOS_VENDOR: Record<string, string> = {
+  "/vendor/leaflet.js": "text/javascript; charset=utf-8",
+  "/vendor/leaflet.css": "text/css; charset=utf-8",
+  "/vendor/images/layers.png": "image/png",
+  "/vendor/images/layers-2x.png": "image/png",
+  "/vendor/images/marker-icon.png": "image/png",
+  "/vendor/images/marker-icon-2x.png": "image/png",
+  "/vendor/images/marker-shadow.png": "image/png",
+};
+function servirVendor(req: IncomingMessage, res: ServerResponse, caminho: string): boolean {
+  const tipo = ARQUIVOS_VENDOR[caminho];
+  if (!tipo) return false;
+  const arquivo = join(pastaWeb, caminho.replace(/^\//, ""));
+  let bruto: Buffer;
+  try { bruto = readFileSync(arquivo); } catch { return false; }
+  const etag = `"${createHash("sha256").update(bruto).digest("hex").slice(0, 32)}"`;
+  const cab: Record<string, string> = {
+    "Content-Type": tipo,
+    "Cache-Control": "public, max-age=604800",
+    ETag: etag,
+  };
+  if (req.headers["if-none-match"] === etag) { res.writeHead(304, cab); res.end(); return true; }
+  if (aceitaGzip.get(res) && tipo.startsWith("text/")) {
+    cab["Content-Encoding"] = "gzip";
+    cab.Vary = "Accept-Encoding";
+    res.writeHead(200, cab); res.end(gzipSync(bruto)); return true;
+  }
+  res.writeHead(200, cab); res.end(bruto); return true;
 }
 
 class ErroHttp extends Error {
@@ -502,12 +540,40 @@ export interface OpcoesServidor {
   sincronizadorIfood?: SincronizadorIfood;
 }
 
+// Cadastro duplicado (Fase 4 P2-4): resposta genérica e indistinguível
+// — não confirma se e-mail/telefone/CPF/merchantId já tem conta.
+// Quem já tem conta recebe o caminho útil (login/recuperação) sem a
+// confirmação; quem errou o dado confere e tenta de novo. O hash
+// descartável iguala o tempo ao do cadastro que prossegue.
+const ERRO_CADASTRO_GENERICO =
+  "Não foi possível concluir o cadastro com os dados informados. " +
+  "Se você já tem conta, faça login ou use a recuperação de acesso; " +
+  "se não tem, confira os dados e tente novamente.";
+async function recusarCadastroGenerico(
+  res: ServerResponse, senhaParaTempo: string,
+): Promise<void> {
+  await hashSenhaAsync(senhaParaTempo || "tempo-constante-123").catch(() => "");
+  responder(res, 409, { erro: ERRO_CADASTRO_GENERICO });
+}
+
 export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
   // Mesmo sincronizador do polling automático (botão "Atualizar pedidos"
   // compartilha trava, intervalo oficial e backoff com o ciclo de 30s).
   const sincronizador = sincronizadorIfood ?? criarSincronizadorIfood(pool);
-  const limiteGeral = new Limitador(300, 60_000); // 300 req/min por IP
+  // Fase 4 P2-5: requisição autenticada conta por SESSÃO/usuário
+  // (chave = hash do token), não por IP — motoboys atrás do mesmo NAT
+  // de operadora não dividem cota. Sem token, conta por IP.
+  const limiteGeral = new Limitador(300, 60_000); // 300 req/min por usuário/IP
+  // Webhook iFood tem cota PRÓPRIA, fora do limite geral: rajada de
+  // eventos não é barrada pelo tráfego das telas (assinatura HMAC
+  // continua exigida antes de processar).
+  const limiteWebhook = new Limitador(600, 60_000);
+  // Login: 20/15min por (IP+login) — motoboys no mesmo IP com logins
+  // diferentes não dividem — mais teto largo por IP contra varredura
+  // de muitos logins. Contador de falhas/bloqueio é persistido no
+  // banco (login_falhas + login_atraso_conta): deploy não zera.
   const limiteLogin = new Limitador(20, 15 * 60_000);
+  const limiteLoginIp = new Limitador(100, 15 * 60_000);
   const limiteCadastro = new Limitador(5, 60 * 60_000);
   // Autorização iFood distribuída: gerar código e concluir são ações raras;
   // limite por loja contra abuso/erro em loop.
@@ -551,8 +617,21 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
         res.writeHead(204);
         return res.end();
       }
-      if (!limiteGeral.permitir(ip))
-        return responder(res, 429, { erro: "Muitas requisições, tente em instantes" });
+      const ehWebhook = metodo === "POST" && caminho === "/api/ifood/webhook";
+      if (ehWebhook) {
+        if (!limiteWebhook.permitir(ip))
+          return responder(res, 429, { erro: "Muitas requisições, tente em instantes" });
+      } else {
+        const tokenBruto = tokenDaRequisicao(req).token ||
+          tokenDaRequisicao(req, "rotacerta_plataforma").token;
+        const chaveLimite = tokenBruto ? `sessao:${hashToken(tokenBruto)}` : `ip:${ip}`;
+        if (!limiteGeral.permitir(chaveLimite))
+          return responder(res, 429, { erro: "Muitas requisições, tente em instantes" });
+      }
+      if (metodo === "GET" && caminho.startsWith("/vendor/")) {
+        if (servirVendor(req, res, caminho)) return;
+        return responder(res, 404, { erro: "Página não encontrada" });
+      }
 
       // ---- arquivos web ----
       if (metodo === "GET" && (caminho === "/" || caminho === "/painel")) {
@@ -656,7 +735,7 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
           db.buscarAdminPlataformaPorLogin(pool, email),
         ]);
         if (jaUsuario || jaAdminPlat) {
-          return responder(res, 409, { erro: "Já existe conta com este e-mail" });
+          return recusarCadastroGenerico(res, String(corpo.senhaAdmin ?? ""));
         }
         let merchantCadastro: string | undefined;
         if (corpo.ifoodMerchantId !== undefined) {
@@ -666,7 +745,7 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
           if (merchantCadastro && !/^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(merchantCadastro))
             throw new ErroValidacao("ID da loja no iFood inválido: copie o merchantId exatamente como aparece no portal.");
           if (merchantCadastro && (await db.buscarLojaIdPorMerchantId(pool, merchantCadastro)))
-            return responder(res, 409, { erro: "Este merchantId já está vinculado a outra loja no RotaCerta." });
+            return recusarCadastroGenerico(res, String(corpo.senhaAdmin ?? ""));
         }
         const { lojaId, admin } = await db.criarLoja(pool, {
           nomeLoja: textoValido(corpo.nomeLoja, "nome da loja", { max: 120 }),
@@ -718,18 +797,11 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
           mb.buscarContaPorTelefone(pool, dados.telefone),
           db.buscarUsuarioPorLogin(pool, dados.telefone),
           db.buscarAdminPlataformaPorLogin(pool, dados.telefone),
-          pool.query("SELECT id FROM contas_motoboy WHERE cpf_hash = $1",
-            [hashSensivel(dados.cpf, "cpf")]),
+          pool.query("SELECT id FROM contas_motoboy WHERE cpf_hash IN ($1, $2)",
+            hashesSensivel(dados.cpf, "cpf")),
         ]);
-        if (jaConta || jaUsuario || jaPlat) {
-          return responder(res, 409, {
-            erro: "Este telefone já tem conta no RotaCerta. Faça login com ele.",
-          });
-        }
-        if (jaCpf.rows.length) {
-          return responder(res, 409, {
-            erro: "Este CPF já tem conta no RotaCerta. Faça login ou fale com o suporte.",
-          });
+        if (jaConta || jaUsuario || jaPlat || jaCpf.rows.length) {
+          return recusarCadastroGenerico(res, String(corpo.senha ?? ""));
         }
         const conta = await mb.criarConta(pool, dados, await hashSenhaAsync(String(corpo.senha)));
         const token = novoTokenSessao();
@@ -790,9 +862,11 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
         });
       }
       if (metodo === "POST" && caminho === "/api/login") {
-        if (!limiteLogin.permitir(ip)) return responder(res, 429, { erro: "Muitas tentativas de login" });
         const corpo = await lerCorpo(req);
         const login = textoValido(corpo.login, "login", { max: 160 }).trim().toLowerCase();
+        if (!limiteLogin.permitir(`${ip}:${chaveFalhaLogin(login)}`) ||
+            !limiteLoginIp.permitir(ip))
+          return responder(res, 429, { erro: "Muitas tentativas de login" });
         // P1-1: contador de falhas sempre pela chave normalizada
         // (telefone só dígitos sem 55; e-mail minúsculo) — formato
         // variado do mesmo identificador soma no mesmo contador.
@@ -814,6 +888,12 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
             erro: "Login temporariamente bloqueado por tentativas. Tente em 15 minutos.",
           });
         }
+        // Atraso progressivo por conta (todos os IPs): espera antes de
+        // verificar; dono com senha certa entra após o atraso, sem
+        // lockout permanente. Falha velha (>1h) não atrasa.
+        const atrasoMs = db.atrasoLoginContaMs(
+          await db.falhasContaLogin(pool, chaveLogin));
+        if (atrasoMs > 0) await new Promise((r) => setTimeout(r, atrasoMs));
         // Verifica mesmo sem usuário (tempo constante) e não revela se existe
         // nem se a conta está desativada.
         // Motoboy: login é a conta global (telefone). Loja: administrador.
@@ -825,6 +905,7 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
           if (!okConta) {
             await Promise.all([
               db.registrarFalhaLogin(pool, chaveLogin, ip),
+              db.registrarFalhaContaLogin(pool, chaveLogin),
               db.auditar(pool, null, null, "login.falha", {}),
             ]);
             return responder(res, 401, { erro: "Login ou senha incorretos" });
@@ -843,6 +924,7 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
                  new Date(Date.now() + 30 * 60_000).toISOString(), agora()],
               ),
               db.limparFalhasLogin(pool, chaveLogin, ip),
+              db.limparFalhasContaLogin(pool, chaveLogin),
               db.auditar(pool, contaMotoboy.loja_ativa_id, contaMotoboy.id,
                 "login.conta_bloqueada", {}),
             ]);
@@ -864,6 +946,13 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
                   ? corpo.aparelhoNome.slice(0, 80) : "Aplicativo do motoboy",
             }),
             db.limparFalhasLogin(pool, chaveLogin, ip),
+            db.limparFalhasContaLogin(pool, chaveLogin),
+            // Hash antigo regravado no custo atual do scrypt.
+            hashSenhaDesatualizado(contaMotoboy.senha_hash)
+              ? hashSenhaAsync(senha).then((h) => pool.query(
+                  "UPDATE contas_motoboy SET senha_hash = $2, atualizado_em = $3 WHERE id = $1",
+                  [contaMotoboy.id, h, agora()]))
+              : Promise.resolve(),
           ]);
           await db.auditar(pool, contaMotoboy.loja_ativa_id, contaMotoboy.id, "login.sucesso", {
             perfil: "motoboy", manterConectado: manterConectadoConta,
@@ -906,6 +995,7 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
           }
           await Promise.all([
             db.registrarFalhaLogin(pool, chaveLogin, ip),
+            db.registrarFalhaContaLogin(pool, chaveLogin),
             db.auditar(pool, u?.lojaId ?? null, null, "login.falha", {}),
           ]);
           return responder(res, 401, { erro: "Login ou senha incorretos" });
@@ -930,6 +1020,11 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
               typeof corpo.aparelhoNome === "string" ? corpo.aparelhoNome.slice(0, 80) : undefined,
           }),
           db.limparFalhasLogin(pool, chaveLogin, ip),
+          db.limparFalhasContaLogin(pool, chaveLogin),
+          hashSenhaDesatualizado(u.senhaHash)
+            ? hashSenhaAsync(senha).then((h) => pool.query(
+                "UPDATE usuarios SET senha_hash = $2 WHERE id = $1", [u.id, h]))
+            : Promise.resolve(),
         ]);
         await db.auditar(pool, u.lojaId, u.id, "login.sucesso", {
           perfil: u.perfil,
@@ -954,9 +1049,11 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
       // Acesso separado das lojas: cookie próprio, tabelas próprias. Quem é
       // de uma loja NÃO entra aqui; o superadmin NÃO usa endpoints de loja.
       if (metodo === "POST" && caminho === "/api/plataforma/login") {
-        if (!limiteLogin.permitir(ip)) return responder(res, 429, { erro: "Muitas tentativas de login" });
         const corpo = await lerCorpo(req);
         const login = textoValido(corpo.login, "login", { max: 160 }).trim().toLowerCase();
+        if (!limiteLogin.permitir(`${ip}:plataforma:${chaveFalhaLogin(login)}`) ||
+            !limiteLoginIp.permitir(ip))
+          return responder(res, 429, { erro: "Muitas tentativas de login" });
         const senha = typeof corpo.senha === "string" ? corpo.senha : "";
         const chaveFalha = `plataforma:${chaveFalhaLogin(login)}`;
         const [bloqueado, admin] = await Promise.all([
@@ -968,11 +1065,15 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
             erro: "Login temporariamente bloqueado por tentativas. Tente em 15 minutos.",
           });
         }
+        const atrasoPlatMs = db.atrasoLoginContaMs(
+          await db.falhasContaLogin(pool, chaveFalha));
+        if (atrasoPlatMs > 0) await new Promise((r) => setTimeout(r, atrasoPlatMs));
         const ok =
           (await verificarSenhaAsync(senha, admin?.senhaHash ?? HASH_DUMMY)) && Boolean(admin);
         if (!ok || !admin) {
           await Promise.all([
             db.registrarFalhaLogin(pool, chaveFalha, ip),
+            db.registrarFalhaContaLogin(pool, chaveFalha),
             db.auditar(pool, null, null, "plataforma.login_falha", {}),
           ]);
           return responder(res, 401, { erro: "Login ou senha incorretos" });
@@ -987,6 +1088,12 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
         });
         await Promise.all([
           db.limparFalhasLogin(pool, chaveFalha, ip),
+          db.limparFalhasContaLogin(pool, chaveFalha),
+          hashSenhaDesatualizado(admin.senhaHash)
+            ? hashSenhaAsync(senha).then((h) => pool.query(
+                "UPDATE plataforma_admins SET senha_hash = $2 WHERE id = $1",
+                [admin.id, h]))
+            : Promise.resolve(),
           db.auditar(pool, null, admin.id, "plataforma.login_sucesso", { manterConectado }),
         ]);
         definirCookieSessao(req, res, token, manterConectado, "rotacerta_plataforma");
@@ -1755,6 +1862,18 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
       await processarDesvinculosSeDevido();
       const naLoja = <T,>(fn: (b: Banco, tx: db.Consultavel) => Promise<T> | T, gravar = true) =>
         db.comLoja(pool, lojaId, fn, { gravar });
+      // Devolução vencida fecha sob trava (escrita); sem vencida, a
+      // leitura nem toca a trava (Fase 3 P1-3a/c).
+      const fecharDevolucoesVencidas = async (idLoja: string) => {
+        if (!(await db.lojaTemDevolucaoVencida(pool, idLoja))) return;
+        await db.comLoja(pool, idLoja, async (b, tx) => {
+          for (const ped of dom.verificarPrazosDevolucao(b)) {
+            await db.auditar(tx, idLoja, usuario.id, "pedido.nao_devolvido_automatico", {
+              codigo: ped.codigo, motoboyId: ped.motoboyId,
+            });
+          }
+        });
+      };
 
       // Aviso oficial ao iFood (pronto/despacho/entrega) com o token DA
       // LOJA quando ela autorizou (distribuído); sem autorização, o do
@@ -1942,12 +2061,17 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
             // Diagnóstico técnico (erros recentes sanitizados) só para o
             db.listarErrosIntegracaoIfood(pool, lojaId, 20).catch(() => []),
           ]);
-        const estado = await naLoja(async (b, tx) => {
-          for (const p of dom.verificarPrazosDevolucao(b)) {
-            await db.auditar(tx, lojaId, usuario.id, "pedido.nao_devolvido_automatico", {
-              codigo: p.codigo, motoboyId: p.motoboyId,
-            });
-          }
+        await fecharDevolucoesVencidas(lojaId);
+        // Leitura SEM trava: enxuto carrega ativos + janela recente e
+        // totais por SUM; cliente antigo (sem header) recebe o
+        // histórico completo de sempre, também sem travar a loja.
+        const [b, totais, naoLidasSql] = await Promise.all([
+          db.lerLoja(pool, lojaId, enxuto
+            ? { janela: { pedidosDias: 7, recenteDias: 30 } } : {}),
+          enxuto ? db.totaisLoja(pool, lojaId) : Promise.resolve(null),
+          enxuto ? db.chatNaoLidasLoja(pool, lojaId) : Promise.resolve(null),
+        ]);
+        const estado = (() => {
           // Perfil unico da loja (administrador): estado completo.
           const pedidosAtivos = (enxuto
             ? b.pedidos.filter(
@@ -1960,33 +2084,31 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
           ).map(pedidoParaLoja);
           const mensagens = enxuto ? ultimosPorMotoboy(b.mensagens, 100) : b.mensagens;
           // Não lidas do chat (bolinha vermelha), por conversa.
-          const chatNaoLidasPorMotoboy: Record<string, number> = {};
-          for (const m of b.mensagens) {
-            if (m.de === "motoboy" && !m.lidaPelaLojaEm) {
-              chatNaoLidasPorMotoboy[m.motoboyId] =
-                (chatNaoLidasPorMotoboy[m.motoboyId] ?? 0) + 1;
+          const chatNaoLidasPorMotoboy: Record<string, number> = naoLidasSql ?? {};
+          if (!naoLidasSql) {
+            for (const m of b.mensagens) {
+              if (m.de === "motoboy" && !m.lidaPelaLojaEm) {
+                chatNaoLidasPorMotoboy[m.motoboyId] =
+                  (chatNaoLidasPorMotoboy[m.motoboyId] ?? 0) + 1;
+              }
             }
           }
           const chatNaoLidas = Object.values(chatNaoLidasPorMotoboy).reduce((a, v) => a + v, 0);
           // Agregados do histórico inteiro (só no v2): a tela mostra os
           // mesmos saldos/caixa de sempre sem baixar todas as linhas.
-          const resumo = enxuto
+          const resumo = enxuto && totais
             ? (() => {
                 const saldoPorMotoboy: Record<string, number> = {};
                 const rotasPorMotoboy: Record<string, number> = {};
                 const caixaPorMotoboy: Record<string, number> = {};
-                for (const l of b.lancamentos) {
-                  saldoPorMotoboy[l.motoboyId] = (saldoPorMotoboy[l.motoboyId] ?? 0) + l.valor;
-                  if (l.tipo === "taxa_entrega")
-                    rotasPorMotoboy[l.motoboyId] = (rotasPorMotoboy[l.motoboyId] ?? 0) + 1;
-                }
-                for (const x of b.saldosADevolver ?? []) {
-                  if (x.status !== "pendente") continue;
-                  caixaPorMotoboy[x.motoboyId] = (caixaPorMotoboy[x.motoboyId] ?? 0) + x.valor;
-                  saldoPorMotoboy[x.motoboyId] = (saldoPorMotoboy[x.motoboyId] ?? 0) - x.valor;
+                for (const [mid, t] of totais) {
+                  saldoPorMotoboy[mid] = t.saldo;
+                  rotasPorMotoboy[mid] = t.rotas;
+                  if (t.totalADevolver) caixaPorMotoboy[mid] = t.totalADevolver;
                 }
                 return {
-                  saldoTotal: Object.values(saldoPorMotoboy).reduce((a, v) => a + v, 0),
+                  saldoTotal: Math.round(
+                    Object.values(saldoPorMotoboy).reduce((a, v) => a + v, 0) * 100) / 100,
                   saldoPorMotoboy,
                   rotasPorMotoboy,
                   caixaPorMotoboy,
@@ -2051,7 +2173,7 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
                 })),
             },
           };
-        });
+        })();
         return responder(res, 200, estado);
       }
 
@@ -2180,7 +2302,9 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
             mensagemIfood: "Loja sem token de acesso disponível.",
           });
           const lojasAutorizadas = await listarLojasAutorizadasIfood(token);
-          const merchantAtual = await naLoja((b) => b.loja.ifoodMerchantId ?? "", false);
+          const merchantAtual = (await pool.query(
+          "SELECT ifood_merchant_id FROM lojas WHERE id = $1", [lojaId],
+        )).rows[0]?.ifood_merchant_id ?? "";
           const sincronizacao = await db.statusSincronizacaoIfood(pool, lojaId);
           const merchantOk = !merchantAtual ||
             lojasAutorizadas.some((l) => l.id === merchantAtual);
@@ -2351,7 +2475,9 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
           });
           lojasAutorizadas = [];
         }
-        const merchantAtual = await naLoja((b) => b.loja.ifoodMerchantId ?? "", false);
+        const merchantAtual = (await pool.query(
+          "SELECT ifood_merchant_id FROM lojas WHERE id = $1", [lojaId],
+        )).rows[0]?.ifood_merchant_id ?? "";
         let merchantVinculado = "";
         let precisaEscolherLoja = false;
         let conflitoMerchant = false;
@@ -2526,7 +2652,7 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
       if (metodo === "GET" && rota === "/api/usuarios") {
         if (!ehAdmin) return responder(res, 403, { erro: "Só administrador" });
         const [usuarios, sessoes] = await Promise.all([
-          naLoja((b) => b.usuarios.map(usuarioPublico), false),
+          db.lerLoja(pool, lojaId).then((b) => b.usuarios.map(usuarioPublico)),
           db.listarSessoesDaLoja(pool, lojaId),
         ]);
         return responder(res, 200, {
@@ -3553,12 +3679,13 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
             cpf: (typeof corpo.cpf === "string" && corpo.cpf.replace(/\D/g, "")) ? corpo.cpf : cpfGuardado,
             telefone: conta.telefone,
           });
+          const [cpfV2, cpfV1] = hashesSensivel(dados.cpf, "cpf");
           const jaCpf = await pool.query(
-            "SELECT id FROM contas_motoboy WHERE cpf_hash = $1 AND id <> $2",
-            [hashSensivel(dados.cpf, "cpf"), contaMotoboyId],
+            "SELECT id FROM contas_motoboy WHERE cpf_hash IN ($1, $2) AND id <> $3",
+            [cpfV2, cpfV1, contaMotoboyId],
           );
           if (jaCpf.rows.length)
-            return responder(res, 409, { erro: "Este CPF já tem conta no RotaCerta. Fale com o suporte." });
+            return responder(res, 409, { erro: ERRO_CADASTRO_GENERICO });
           await pool.query(
             `UPDATE contas_motoboy SET nome = $2, email = $3, cpf_cifrado = $4,
                cpf_hash = $5, data_nascimento_cifrada = $6, endereco_cifrado = $7,
@@ -3834,7 +3961,14 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
         }
         const rotaExtrato = rota.match(/^\/api\/motoboy\/faturamento\/([^/]+)$/);
         if (metodo === "GET" && rotaExtrato) {
-          const extrato = await mb.extratoVinculo(pool, contaMotoboyId, rotaExtrato[1]);
+          const dataOk = (v: string | null) =>
+            v && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : undefined;
+          const extrato = await mb.extratoVinculo(pool, contaMotoboyId, rotaExtrato[1], {
+            inicio: dataOk(url.searchParams.get("inicio")),
+            fim: dataOk(url.searchParams.get("fim")),
+            limite: Number(url.searchParams.get("limite")) || undefined,
+            deslocamento: Number(url.searchParams.get("deslocamento")) || undefined,
+          });
           if (!extrato) return responder(res, 404, { erro: "Loja não encontrada no seu cadastro" });
           return responder(res, 200, extrato);
         }
@@ -3875,12 +4009,13 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
         }
         const id = usuario.motoboyId;
         const enxuto = req.headers["x-rotacerta-estado"] === "2";
-        const meu = await naLoja(async (b, tx) => {
-          for (const p of dom.verificarPrazosDevolucao(b)) {
-            await db.auditar(tx, lojaId, usuario.id, "pedido.nao_devolvido_automatico", {
-              codigo: p.codigo, motoboyId: p.motoboyId,
-            });
-          }
+        await fecharDevolucoesVencidas(lojaId);
+        const [b, totaisMeu] = await Promise.all([
+          db.lerLoja(pool, lojaId, enxuto
+            ? { janela: { pedidosDias: 7, recenteDias: 30 } } : {}),
+          enxuto ? db.totaisLoja(pool, lojaId) : Promise.resolve(null),
+        ]);
+        const meu = (() => {
           const eu = b.motoboys.find((m) => m.id === id);
           if (!eu) throw new ErroHttp(404, "Motoboy não encontrado");
           const meusLancamentos = b.lancamentos.filter((l) => l.motoboyId === id);
@@ -3901,10 +4036,15 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
             // v2: extrato/chat recentes + total de entregas agregado
             // (saldo já era agregado). Sem o header, histórico completo.
             lancamentos: enxuto ? meusLancamentos.slice(-100) : meusLancamentos,
-            entregasTotal: meusLancamentos.filter((l) => l.tipo === "taxa_entrega").length,
-            saldo: dom.saldoMotoboy(b, id),
-            saldoBruto: dom.saldoBrutoMotoboy(b, id),
-            totalADevolver: dom.totalADevolverMotoboy(b, id),
+            entregasTotal: totaisMeu
+              ? (totaisMeu.get(id)?.rotas ?? 0)
+              : meusLancamentos.filter((l) => l.tipo === "taxa_entrega").length,
+            saldo: totaisMeu ? (totaisMeu.get(id)?.saldo ?? 0) : dom.saldoMotoboy(b, id),
+            saldoBruto: totaisMeu
+              ? (totaisMeu.get(id)?.saldoBruto ?? 0) : dom.saldoBrutoMotoboy(b, id),
+            totalADevolver: totaisMeu
+              ? (totaisMeu.get(id)?.totalADevolver ?? 0)
+              : dom.totalADevolverMotoboy(b, id),
             saldosADevolver: (b.saldosADevolver ?? []).filter((x) => x.motoboyId === id),
             solicitacoes: b.solicitacoes.filter(
               (s) => s.motoboyId === id && (!enxuto || solicitacaoRecente(s)),
@@ -3917,7 +4057,7 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
               (m) => m.motoboyId === id && m.de === "loja" && !m.lidaPeloMotoboyEm,
             ).length,
           };
-        });
+        })();
         const leituraMeu = await lerAssinaturaFalhaFechada(
           pool, lojaId, "ler assinatura da loja (motoboy)");
         const assinaturaMeu = leituraMeu.assinatura;
@@ -3977,25 +4117,35 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
         // anti-burla (só sinal, nunca bloqueia): plausibilidade
         // de velocidade/salto + frequência mínima entre pontos.
         let suspeito = false;
-        await naLoja(async (b, tx) => {
-          const m = b.motoboys.find((x) => x.id === usuario.motoboyId);
-          if (!m) return;
-          const anterior = m.localizacao;
-          if (anterior && Date.now() - Date.parse(anterior.em) < 1500) return; // frequência
-          const avaliacao = dom.avaliarPlausibilidadeLocalizacao(anterior, { lat, lng });
-          suspeito = avaliacao.suspeito;
-          m.localizacao = {
-            lat, lng, em: agora(),
-            ...(suspeito ? { suspeito: true, velocidadeKmh: avaliacao.velocidadeKmh } : {}),
-          };
-          if (suspeito) {
-            await db.auditar(tx, lojaId, usuario.id, "antiburla.localizacao_suspeita", {
-              velocidadeKmh: avaliacao.velocidadeKmh ?? null,
-              distanciaM: avaliacao.distanciaM ?? null,
-              sinal: true,
-            });
+        // SQL direto, sem carregar/travar a loja (Fase 3): GPS é a
+        // escrita mais frequente e não pode enfileirar atrás do estado.
+        const linhaGps = (await pool.query(
+          "SELECT localizacao FROM motoboys WHERE id = $1 AND loja_id = $2",
+          [usuario.motoboyId, lojaId],
+        )).rows[0];
+        if (linhaGps) {
+          const anterior = (typeof linhaGps.localizacao === "string"
+            ? JSON.parse(linhaGps.localizacao) : linhaGps.localizacao) ?? undefined;
+          if (!(anterior && Date.now() - Date.parse(anterior.em) < 1500)) {
+            const avaliacao = dom.avaliarPlausibilidadeLocalizacao(anterior, { lat, lng });
+            suspeito = avaliacao.suspeito;
+            const novaLoc = {
+              lat, lng, em: agora(),
+              ...(suspeito ? { suspeito: true, velocidadeKmh: avaliacao.velocidadeKmh } : {}),
+            };
+            await pool.query(
+              "UPDATE motoboys SET localizacao = $3 WHERE id = $1 AND loja_id = $2",
+              [usuario.motoboyId, lojaId, JSON.stringify(novaLoc)],
+            );
+            if (suspeito) {
+              await db.auditar(pool, lojaId, usuario.id, "antiburla.localizacao_suspeita", {
+                velocidadeKmh: avaliacao.velocidadeKmh ?? null,
+                distanciaM: avaliacao.distanciaM ?? null,
+                sinal: true,
+              });
+            }
           }
-        });
+        }
         return responder(res, 200, { ok: true, suspeito });
       }
 
@@ -4021,12 +4171,31 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
         }
         return { lojaChat: lojaId, vinculoChat: usuario.motoboyId };
       };
-      const pendenciaNoEstado = (b: Banco, vinculoId: string): boolean =>
-        dom.saldoMotoboy(b, vinculoId) !== 0 ||
-        dom.totalADevolverMotoboy(b, vinculoId) > 0 ||
-        b.solicitacoes.some((x) => x.motoboyId === vinculoId && x.status === "pendente") ||
-        b.pedidos.some((x) => x.motoboyId === vinculoId &&
-          x.pagamentoRotaCancelada?.status === "pendente");
+      // Pendência financeira por SQL direto (SUM/COUNT), sem carregar
+      // o estado da loja para mandar uma mensagem de chat (Fase 3).
+      const pendenciaFinanceiraSql = async (
+        idLoja: string, vinculoId: string,
+      ): Promise<boolean> => {
+        const [lanc, dev, solic, decisoes] = await Promise.all([
+          pool.query(
+            "SELECT COALESCE(SUM(valor),0) AS total FROM lancamentos WHERE loja_id = $1 AND motoboy_id = $2",
+            [idLoja, vinculoId]),
+          pool.query(
+            "SELECT COALESCE(SUM(valor),0) AS total FROM saldos_a_devolver WHERE loja_id = $1 AND motoboy_id = $2 AND status = 'pendente'",
+            [idLoja, vinculoId]),
+          pool.query(
+            "SELECT id FROM solicitacoes WHERE loja_id = $1 AND motoboy_id = $2 AND status = 'pendente' LIMIT 1",
+            [idLoja, vinculoId]),
+          pool.query(
+            `SELECT id FROM pedidos WHERE loja_id = $1 AND motoboy_id = $2
+              AND pagamento_rota_cancelada->>'status' = 'pendente' LIMIT 1`,
+            [idLoja, vinculoId]),
+        ]);
+        const bruto = Number(lanc.rows[0]?.total) || 0;
+        const devolver = Number(dev.rows[0]?.total) || 0;
+        return Math.round((bruto - devolver) * 100) !== 0 || devolver > 0 ||
+          solic.rows.length > 0 || decisoes.rows.length > 0;
+      };
       if (metodo === "POST" && rota === "/api/chat") {
         const texto = textoValido(corpo.texto, "mensagem", { max: 500 });
         const { lojaChat, vinculoChat: motoboyId } = await contextoChat();
@@ -4038,38 +4207,51 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
         // rota em andamento/acerto continuam conversando (abaixo).
         const chatPausadoOuIndisponivel =
           !ehLoja && (leituraChat.erro || assChat?.pausada === true);
-        const mensagem = await db.comLoja(pool, lojaChat, (b) => {
-          const vinculo = b.motoboys.find((m) => m.id === motoboyId);
-          if (chatPausadoOuIndisponivel) {
-            const emAndamento = b.pedidos.some((x) => x.motoboyId === motoboyId &&
-              ["despachado", "devolucao_pendente"].includes(x.status));
-            if (!emAndamento && !pendenciaNoEstado(b, motoboyId))
-              throw new dom.ErroDominio(
-                leituraChat.erro
-                  ? "Não foi possível confirmar o estado do serviço agora. Tente em instantes; seu extrato continua em Minhas lojas."
-                  : "O serviço desta loja está pausado. O chat volta quando ela for reativada; seu extrato continua em Minhas lojas.",
-              );
-          }
-          if (!vinculo) throw new dom.ErroDominio("Motoboy não encontrado");
-          if ((vinculo.statusVinculo === "pendente" || vinculo.statusVinculo === "recusado") &&
-              !pendenciaNoEstado(b, motoboyId)) {
-            throw new dom.ErroDominio("Convite ainda não aceito: chat abre após o aceite");
-          }
-          if (vinculo.statusVinculo !== "ativo" && !pendenciaNoEstado(b, motoboyId)) {
-            throw new dom.ErroDominio("Chat encerrado: vínculo desligado e sem pendência de acerto");
-          }
-          vinculo.ultimaAtividadeEm = agora();
-          const msg: Banco["mensagens"][number] = {
-            id: novoId(),
-            motoboyId,
-            de: ehLoja ? "loja" : "motoboy",
-            autorNome: usuario.nome,
-            texto,
-            criadoEm: agora(),
-          };
-          b.mensagens.push(msg);
-          return msg;
-        });
+        // SQL direto sem travar a loja: vínculo + pendência + insert.
+        const vinculoRow = (await pool.query(
+          "SELECT id, status_vinculo FROM motoboys WHERE id = $1 AND loja_id = $2",
+          [motoboyId, lojaChat],
+        )).rows[0];
+        if (!vinculoRow) throw new dom.ErroDominio("Motoboy não encontrado");
+        const temPendencia = await pendenciaFinanceiraSql(lojaChat, motoboyId);
+        if (chatPausadoOuIndisponivel) {
+          const emRota = (await pool.query(
+            `SELECT id FROM pedidos WHERE loja_id = $1 AND motoboy_id = $2
+              AND status IN ('despachado','devolucao_pendente') LIMIT 1`,
+            [lojaChat, motoboyId],
+          )).rows.length > 0;
+          if (!emRota && !temPendencia)
+            throw new dom.ErroDominio(
+              leituraChat.erro
+                ? "Não foi possível confirmar o estado do serviço agora. Tente em instantes; seu extrato continua em Minhas lojas."
+                : "O serviço desta loja está pausado. O chat volta quando ela for reativada; seu extrato continua em Minhas lojas.",
+            );
+        }
+        if ((vinculoRow.status_vinculo === "pendente" ||
+             vinculoRow.status_vinculo === "recusado") && !temPendencia) {
+          throw new dom.ErroDominio("Convite ainda não aceito: chat abre após o aceite");
+        }
+        if (vinculoRow.status_vinculo !== "ativo" && !temPendencia) {
+          throw new dom.ErroDominio("Chat encerrado: vínculo desligado e sem pendência de acerto");
+        }
+        const mensagem: Banco["mensagens"][number] = {
+          id: novoId(),
+          motoboyId,
+          de: ehLoja ? "loja" : "motoboy",
+          autorNome: usuario.nome,
+          texto,
+          criadoEm: agora(),
+        };
+        await pool.query(
+          `INSERT INTO mensagens (id, loja_id, motoboy_id, de, autor_nome, texto, criado_em)
+           VALUES ($1,$2,$3,$4,$5,$6,$7)`,
+          [mensagem.id, lojaChat, motoboyId, mensagem.de, mensagem.autorNome,
+           mensagem.texto, mensagem.criadoEm],
+        );
+        await pool.query(
+          "UPDATE motoboys SET ultima_atividade_em = $3 WHERE id = $1 AND loja_id = $2",
+          [motoboyId, lojaChat, agora()],
+        );
         publicarEvento({
           tipo: "chat", lojaId: lojaChat,
           destino: ehLoja ? "motoboy" : "loja", motoboyId,
@@ -4082,19 +4264,19 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
       // Abrir a conversa marca como lida (bolinha vermelha some).
       if (metodo === "POST" && rota === "/api/chat/marcar-lido") {
         const { lojaChat, vinculoChat: motoboyId } = await contextoChat();
-        const marcadas = await db.comLoja(pool, lojaChat, (b) => {
-          let n = 0;
-          for (const m of b.mensagens) {
-            if (m.motoboyId !== motoboyId) continue;
-            if (ehLoja && m.de === "motoboy" && !m.lidaPelaLojaEm) {
-              m.lidaPelaLojaEm = agora(); n++;
-            }
-            if (!ehLoja && m.de === "loja" && !m.lidaPeloMotoboyEm) {
-              m.lidaPeloMotoboyEm = agora(); n++;
-            }
-          }
-          return n;
-        });
+        const marcadas = ehLoja
+          ? (await pool.query(
+              `UPDATE mensagens SET lida_loja_em = $3
+                WHERE loja_id = $1 AND motoboy_id = $2 AND de = 'motoboy'
+                  AND lida_loja_em IS NULL RETURNING id`,
+              [lojaChat, motoboyId, agora()],
+            )).rows.length
+          : (await pool.query(
+              `UPDATE mensagens SET lida_motoboy_em = $3
+                WHERE loja_id = $1 AND motoboy_id = $2 AND de = 'loja'
+                  AND lida_motoboy_em IS NULL RETURNING id`,
+              [lojaChat, motoboyId, agora()],
+            )).rows.length;
         return responder(res, 200, { ok: true, marcadas });
       }
 
@@ -4115,7 +4297,8 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
         const inicio = dataValida(url.searchParams.get("inicio"), inicioPadrao);
         if (inicio > fim) throw new ErroValidacao("Período inválido: início depois do fim");
         const motoboyFiltro = url.searchParams.get("motoboyId") || "";
-        const { linhas, lojaNome, motoboyNome } = await naLoja((b) => {
+        const bExtrato = await db.lerLoja(pool, lojaId);
+        const { linhas, lojaNome, motoboyNome } = (() => { const b = bExtrato;
           const nomePorId = new Map(b.motoboys.map((m) => [m.id, m]));
           const linhas: LinhaExtratoGeral[] = b.pedidos
             .filter((ped) => ped.entregueEm && ped.motoboyId &&
@@ -4143,7 +4326,7 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
             linhas, lojaNome: b.loja.nome,
             motoboyNome: motoboyFiltro ? nomePorId.get(motoboyFiltro)?.nome : undefined,
           };
-        }, false);
+        })();
         if (rota.endsWith(".pdf")) {
           await db.auditar(pool, lojaId, usuario.id, "loja.extrato_geral_pdf", {
             inicio, fim, motoboyId: motoboyFiltro || null, entregas: linhas.length,
@@ -4222,8 +4405,8 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
       if (metodo === "POST" && rota === "/api/admin/exportar") {
         if (!ehAdmin) return responder(res, 403, { erro: "Só administrador" });
         await confirmarSenhaAdmin();
-        const dados = await naLoja(
-          (b) => ({
+        const bExport = await db.lerLoja(pool, lojaId);
+        const dados = ((b) => ({
             exportadoEm: agora(),
             loja: b.loja,
             motoboys: b.motoboys.map(motoboyPublico),
@@ -4236,9 +4419,7 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
             tabelas: b.tabelas,
             lancamentos: b.lancamentos,
             solicitacoes: b.solicitacoes,
-          }),
-          false,
-        );
+          }))(bExport);
         await db.auditar(pool, lojaId, usuario.id, "lgpd.exportacao", {
           pedidos: dados.pedidos.length,
           motoboys: dados.motoboys.length,
@@ -4308,19 +4489,21 @@ async function principal(): Promise<void> {
   const verificarPrazos = async () => {
     await mb.processarDesvinculosAutomaticos(pool).catch((e) =>
       logErroSanitizado("job de prazos: desvinculos automáticos", e));
-    const lojas = await db.listarLojasPlataforma(pool).catch((e) => {
-      logErroSanitizado("job de prazos: listar lojas", e);
-      return [];
+    // Só lojas com devolução pendente vencida entram em comLoja;
+    // loja sem pendência não carrega histórico (Fase 3 P1-3c).
+    const lojasVencidas = await db.lojasComDevolucaoVencida(pool).catch((e) => {
+      logErroSanitizado("job de prazos: buscar devoluções vencidas", e);
+      return [] as string[];
     });
-    for (const loja of lojas) {
-      await db.comLoja(pool, loja.id, async (b, tx) => {
+    for (const lojaIdVencida of lojasVencidas) {
+      await db.comLoja(pool, lojaIdVencida, async (b, tx) => {
         for (const p of dom.verificarPrazosDevolucao(b)) {
-          await db.auditar(tx, loja.id, "sistema", "pedido.nao_devolvido_automatico", {
+          await db.auditar(tx, lojaIdVencida, "sistema", "pedido.nao_devolvido_automatico", {
             codigo: p.codigo, motoboyId: p.motoboyId,
           });
         }
       }).catch((e) =>
-        logErroSanitizado(`job de prazos: devoluções da loja ${loja.id}`, e));
+        logErroSanitizado(`job de prazos: devoluções da loja ${lojaIdVencida}`, e));
     }
   };
   setInterval(() => void verificarPrazos(), 5 * 60_000).unref();

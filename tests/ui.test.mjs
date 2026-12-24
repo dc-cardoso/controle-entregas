@@ -122,9 +122,9 @@ for (const [rotulo, caminho] of [
   ok(html.includes("viewport-fit=cover") && html.includes("safe-area-inset-top") && html.includes("safe-area-inset-bottom"),
      "safe-area (topo/rodapé) + viewport-fit=cover");
   if (rotulo === "web") {
-    ok(html.includes("unpkg.com/leaflet@1.9.4/dist/leaflet.css") &&
-       html.includes("unpkg.com/leaflet@1.9.4/dist/leaflet.js"),
-       "Leaflet via CDN unpkg (CSS+JS) no painel web");
+    ok(html.includes('href="vendor/leaflet.css"') &&
+       html.includes('src="vendor/leaflet.js"') && !html.includes("unpkg.com"),
+       "Leaflet local (vendor, sem CDN) no painel web");
     ok(html.includes("tile.openstreetmap.org") && html.includes("openstreetmap.org/copyright"),
        "tiles OpenStreetMap com atribuição");
     ok(html.includes('id="mapaCadastroLoja"') && html.includes('id="mapaEditarLoja"') &&
@@ -135,8 +135,8 @@ for (const [rotulo, caminho] of [
     // APKs Loja/Motoboy conversam com a API hospedada: o painel do APK é a
     // mesma tela do web, com mapa real (Leaflet/CDN); sem internet, a tela
     // degrada para a lista de raios/valores.
-    ok(html.includes("unpkg.com/leaflet@1.9.4/dist/leaflet.js") && html.includes('src="api-hospedada.js"'),
-       "APK: mesma tela do web (mapa real) + interceptador da API");
+    ok(html.includes('src="vendor/leaflet.js"') && html.includes('src="api-hospedada.js"'),
+       "APK: mesma tela do web (mapa real, Leaflet local) + interceptador da API");
   }
   ok(html.includes('id="manterConectado" checked') && html.includes("30 dias sem usar"),
      "login com 'manter conectado' marcado por padrão (30 dias sem uso)");
@@ -831,7 +831,7 @@ ok(!mainTs.includes("barraPapel") && !mainTs.includes("reiniciarDemo"),
   ok(htmlPlat.includes("/api/plataforma/login") && htmlPlat.includes("/api/plataforma/estado")
      && htmlPlat.includes("/api/plataforma/lojas") && htmlPlat.includes("desativarLoja")
      && htmlPlat.includes("senha temporária") && htmlPlat.includes('id="mapaNovaLoja"')
-     && htmlPlat.includes("unpkg.com/leaflet@1.9.4") && htmlPlat.includes("tile.openstreetmap.org"),
+     && htmlPlat.includes('src="vendor/leaflet.js"') && htmlPlat.includes("tile.openstreetmap.org"),
      "lista de lojas, desativar, senha temporária e mapa na nova loja");
   ok(!htmlPlat.includes("/api/estado'") && !htmlPlat.includes('"/api/estado"'),
      "plataforma não usa endpoint de operação da loja");
@@ -1616,6 +1616,63 @@ for (const [rotulo, caminho] of [
      && dManual.getElementById("npLng").value === "",
      "v1.24 manual: marcando salva a coordenada marcada e limpa p/ o próximo");
   wManual.close();
+}
+
+// ===== v1.26 Fase 5: abas curtas 390px, cabeçalho compacto, contraste =====
+{
+  console.log("v1.26 (Fase 5 layout):");
+  const painel126 = readFileSync(join(raiz, "web", "painel.html"), "utf8");
+  const abas126 = [...painel126.matchAll(/data-aba-btn="[^"]+"/g)];
+  ok(abas126.length === 7, "v1.26 painel: 7 abas");
+  ok(painel126.includes("Ajustes</button>") && painel126.includes("Em rota")
+     && painel126.includes("Valores") && painel126.includes("Extrato"),
+     "v1.26 painel: rótulos curtos nas abas (Ajustes/Em rota/Valores/Extrato)");
+  ok(painel126.includes("nav.abas button{flex:1 1 0;min-width:0"),
+     "v1.26 painel: 7 abas dividem 390px sem cortar (flex 1 1 0)");
+  const topo126 = painel126.slice(painel126.indexOf('<header class="topo"'),
+    painel126.indexOf("</header>"));
+  ok(!topo126.includes("sair()") && painel126.includes("<h3>Sessão</h3>"),
+     "v1.26 painel: Sair fora do topo, em Ajustes");
+  ok(painel126.includes("#lojaInfo,#euInfo{white-space:nowrap"),
+     "v1.26 painel: status do topo em 1 linha");
+  ok(painel126.includes(".barra-despacho{padding-right:92px"),
+     "v1.26 painel: chat flutuante não cobre Despachar para");
+  // Contraste numérico (WCAG) texto/papel nos temas claro e escuro,
+  // a partir das variáveis reais do CSS.
+  const luminancia = (hex) => {
+    const c = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255)
+      .map((v) => v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+    return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+  };
+  const contraste = (a, b) => {
+    const [l1, l2] = [luminancia(a), luminancia(b)].sort((x, y) => y - x);
+    return (l1 + 0.05) / (l2 + 0.05);
+  };
+  for (const [arq, rotulo] of [["painel.html", "painel"], ["motoboy.html", "motoboy"],
+                               ["plataforma.html", "plataforma"]]) {
+    const html126 = readFileSync(join(raiz, "web", arq), "utf8");
+    const claro = html126.match(/html\[data-tema="claro"\]\{--papel:(#[0-9a-f]{6});--cartao:(#[0-9a-f]{6});--linha:#[0-9a-f]{6};--texto:(#[0-9a-f]{6})/i);
+    const escuro = html126.match(/html\[data-tema="escuro"\]\{--papel:(#[0-9a-f]{6});--cartao:(#[0-9a-f]{6});--linha:#[0-9a-f]{6};--texto:(#[0-9a-f]{6})/i);
+    ok(Boolean(claro && escuro), `v1.26 ${rotulo}: variáveis claro/escuro presentes`);
+    if (claro && escuro) {
+      const cClaro = contraste(claro[3], claro[2]);
+      const cEscuro = contraste(escuro[3], escuro[2]);
+      ok(cClaro >= 4.5 && cEscuro >= 4.5,
+         `v1.26 ${rotulo}: contraste texto/cartão claro ${cClaro.toFixed(2)}:1 escuro ${cEscuro.toFixed(2)}:1 (>= 4.5)`);
+    }
+    ok(html126.includes("button.mini{min-height:44px")
+       && !html126.includes("min-height:38px"),
+       `v1.26 ${rotulo}: botões mini >= 44px`);
+  }
+  const plat126 = readFileSync(join(raiz, "web", "plataforma.html"), "utf8");
+  ok(plat126.indexOf("<h2>Aparência</h2>") > plat126.indexOf("<h2>Motoboys"),
+     "v1.26 plataforma: Aparência no fim");
+  ok(plat126.includes('placeholder="Buscar…"')
+     && !plat126.includes('placeholder="Buscar por nome'),
+     "v1.26 plataforma: placeholder de busca curto");
+  const moto126 = readFileSync(join(raiz, "web", "motoboy.html"), "utf8");
+  ok(moto126.includes("Ajustes</button>") && moto126.includes("limite=50"),
+     "v1.26 motoboy: aba Ajustes + extrato paginado");
 }
 
 console.log(`\nUI: ${passou} passaram, ${falhou} falharam`);

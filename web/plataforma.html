@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>RotaCerta — Administração da plataforma</title>
-<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<link rel="stylesheet" href="vendor/leaflet.css">
 <script>/* tema sem flash: aplica antes do CSS pintar */
 try{var __t=localStorage.getItem('rotacerta-tema')||'automatico';
 document.documentElement.dataset.tema=__t;}catch(e){}</script>
@@ -359,7 +359,7 @@ document.documentElement.dataset.tema=__t;}catch(e){}</script>
     box-shadow:0 8px 20px -10px rgba(11,122,92,.75)}
   button.btn:disabled,button.primario:disabled,button.sec:disabled{
     opacity:.55;cursor:not-allowed;box-shadow:none;transform:none}
-  button.mini{min-height:38px}
+  button.mini{min-height:44px}
   /* campos: toque confortável e foco visível nos dois temas */
   input,select,textarea{min-height:var(--toque);border-radius:12px}
   input:focus,select:focus,textarea:focus{box-shadow:var(--anel)}
@@ -412,7 +412,28 @@ document.documentElement.dataset.tema=__t;}catch(e){}</script>
   .kpi .num{font-size:34px;font-weight:900}
   button.primario,button.btn{min-height:var(--acao);border-radius:16px}
   .status{border-radius:999px;padding:5px 12px}
+  /* ===== v1.26 Fase 5: cabeçalho compacto, alvos >=44px, rótulos ===== */
+  header.topo{flex-wrap:nowrap;padding-top:calc(10px + env(safe-area-inset-top,0px));padding-bottom:10px;gap:10px}
+  header.topo .marca{min-width:0}
+  #lojaInfo,#euInfo{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:46vw}
+  #quem{white-space:normal;line-height:1.3}
+  button.mini{min-height:44px;min-width:44px}
+  .campo-senha .mostrar-senha{min-height:44px;min-width:44px}
+  .tema-opcoes button{min-height:44px}
+  #chatPainel .cab-chat button,.cab-chat button{min-height:44px;min-width:44px}
+  .btn-topo{min-height:44px}
+  nav.abas button{min-height:50px}
+  .rotulo-campo{display:block;font-weight:750;font-size:13.5px;margin:10px 0 5px;text-align:left}
+  #login .rotulo-campo{margin-top:12px}
+  @media(max-width:760px){
+    header.topo .marca .sub{display:none}
+    header.topo .marca .nome{font-size:18px}
+    #lojaInfo,#euInfo{max-width:38vw;font-size:12px;padding:5px 9px}
+    nav.abas button{flex:1 1 0;min-width:0;padding:8px 2px;font-size:11px;gap:2px}
+    nav.abas button svg{width:18px;height:18px}
+  }
 </style>
+
 </head>
 <body>
 <header class="topo" id="topo" style="display:none">
@@ -429,8 +450,6 @@ document.documentElement.dataset.tema=__t;}catch(e){}</script>
   <span id="euInfo"></span>
   <div class="espaco"></div>
   <button class="btn-topo" onclick="alternarMinhaSenha()">Minha senha</button>
-  <button class="btn-topo" onclick="sair()">Sair</button>
-  <button class="btn-topo" onclick="sairTodos()">Sair de todos</button>
 </header>
 
 <div id="carregandoSessao" role="status" aria-live="polite"><div class="girando"></div>Carregando…</div>
@@ -448,8 +467,8 @@ document.documentElement.dataset.tema=__t;}catch(e){}</script>
   </div>
   <h2>Entrar na plataforma</h2>
   <p class="muted">Acesso do dono do RotaCerta: todas as lojas, ativar/desativar e administradores. Lojas entram pelo painel delas.</p>
-  <input id="loginUsuario" placeholder="usuário da plataforma" autocomplete="username" maxlength="160" aria-label="Usuário da plataforma">
-  <input id="loginSenha" type="password" placeholder="senha" autocomplete="current-password" maxlength="128"
+  <label class="rotulo-campo" for="loginUsuario">Usuário da plataforma</label><input id="loginUsuario" placeholder="usuário da plataforma" autocomplete="username" maxlength="160" aria-label="Usuário da plataforma">
+  <label class="rotulo-campo" for="loginSenha">Senha</label><input id="loginSenha" type="password" placeholder="senha" autocomplete="current-password" maxlength="128"
     onkeydown="if(event.key==='Enter')entrar()" aria-label="Senha">
   <label class="manter-conectado"><input type="checkbox" id="manterConectado" checked>
     <span><b>Manter conectado neste aparelho</b>
@@ -459,22 +478,13 @@ document.documentElement.dataset.tema=__t;}catch(e){}</script>
 </div>
 
 <main id="app">
-  <section class="bloco">
-    <h2>Aparência</h2>
-    <p class="desc">Tema do aplicativo neste aparelho.</p>
-    <div class="tema-opcoes" role="group" aria-label="Tema: claro, escuro ou automático">
-      <button type="button" data-tema-opcao="claro" onclick="definirTema('claro')">Claro</button>
-      <button type="button" data-tema-opcao="escuro" onclick="definirTema('escuro')">Escuro</button>
-      <button type="button" data-tema-opcao="automatico" onclick="definirTema('automatico')">Automático</button>
-    </div>
-  </section>
 
   <section class="bloco" id="blocoMinhaSenha" style="display:none">
     <h2>Minha senha</h2>
     <p class="desc">Trocar a senha derruba suas sessões nos outros aparelhos na hora.</p>
     <div class="linha-form">
-      <input id="senhaAtual" type="password" placeholder="senha atual" autocomplete="current-password" maxlength="128" style="flex:1;min-width:180px" aria-label="Senha atual">
-      <input id="senhaNova" type="password" placeholder="nova senha (10+ caracteres, letras e números)" autocomplete="new-password" maxlength="128" style="flex:1;min-width:220px" aria-label="Nova senha (10+ caracteres, letras e números)">
+      <label class="rotulo-campo" for="senhaAtual">Senha atual</label><input id="senhaAtual" type="password" placeholder="senha atual" autocomplete="current-password" maxlength="128" style="flex:1;min-width:180px" aria-label="Senha atual">
+      <label class="rotulo-campo" for="senhaNova">Nova senha</label><input id="senhaNova" type="password" placeholder="nova senha (10+ caracteres, letras e números)" autocomplete="new-password" maxlength="128" style="flex:1;min-width:220px" aria-label="Nova senha (10+ caracteres, letras e números)">
       <button class="btn" onclick="trocarMinhaSenha()">Trocar senha</button>
     </div>
     <p id="minhaSenhaErro" style="color:var(--alerta);font-weight:600;min-height:1.2em"></p>
@@ -484,16 +494,16 @@ document.documentElement.dataset.tema=__t;}catch(e){}</script>
     <h2>Lojas <span class="muted" id="resumoLojas"></span></h2>
     <p class="desc" id="descCadastro"></p>
     <div class="linha-form">
-      <input id="buscaLoja" placeholder="Buscar loja ou administrador…" maxlength="160" style="flex:1;min-width:200px" oninput="renderLojas()" aria-label="Buscar loja ou administrador…">
+      <input id="buscaLoja" placeholder="Buscar…" maxlength="160" style="flex:1;min-width:200px" oninput="renderLojas()" aria-label="Buscar loja ou administrador…">
       <button class="btn" onclick="alternarNovaLoja()">+ Nova loja</button>
     </div>
     <div id="novaLoja" style="display:none;margin-top:16px">
       <h3 style="margin-top:0">Provisionar loja nova</h3>
       <p class="desc">Cria a loja e o administrador inicial com <b>senha temporária</b> (aparece uma única vez para você repassar; a loja troca no primeiro login).</p>
       <div class="linha-form">
-        <input id="nlNomeLoja" placeholder="nome da loja" maxlength="120" style="flex:1;min-width:180px" aria-label="Nome da loja">
-        <input id="nlNomeAdmin" placeholder="nome do administrador" maxlength="120" style="flex:1;min-width:180px" aria-label="Nome do administrador">
-        <input id="nlEmailAdmin" placeholder="e-mail do administrador (login)" autocomplete="email" maxlength="160" style="flex:1;min-width:200px" aria-label="E-mail do administrador (login)">
+        <label class="rotulo-campo" for="nlNomeLoja">Nome da loja</label><input id="nlNomeLoja" placeholder="nome da loja" maxlength="120" style="flex:1;min-width:180px" aria-label="Nome da loja">
+        <label class="rotulo-campo" for="nlNomeAdmin">Nome do administrador</label><input id="nlNomeAdmin" placeholder="nome do administrador" maxlength="120" style="flex:1;min-width:180px" aria-label="Nome do administrador">
+        <label class="rotulo-campo" for="nlEmailAdmin">E-mail do administrador (login)</label><input id="nlEmailAdmin" placeholder="e-mail do administrador (login)" autocomplete="email" maxlength="160" style="flex:1;min-width:200px" aria-label="E-mail do administrador (login)">
         <input id="nlMerchantId" placeholder="ID da loja no iFood (merchantId, opcional)" maxlength="80" style="flex:1;min-width:220px" aria-label="ID da loja no iFood (merchantId, opcional)">
       </div>
       <span class="rotulo-local">Onde fica a loja?</span>
@@ -545,7 +555,7 @@ document.documentElement.dataset.tema=__t;}catch(e){}</script>
           <option value="30" selected>Últimos 30 dias</option>
           <option value="90">Últimos 90 dias</option>
         </select></label>
-      <input id="rotasBusca" placeholder="Buscar loja…" maxlength="120" style="flex:1;min-width:180px"
+      <input id="rotasBusca" placeholder="Buscar…" maxlength="120" style="flex:1;min-width:180px"
         oninput="carregarRotasPorLoja()" aria-label="Buscar loja">
       <label>Ordenar
         <select id="rotasOrdenar" aria-label="Ordenar" onchange="carregarRotasPorLoja()">
@@ -567,7 +577,7 @@ document.documentElement.dataset.tema=__t;}catch(e){}</script>
     <h2>Motoboys <span class="muted" id="resumoMotoboys"></span></h2>
     <p class="desc">Base única de motoboys. Busque por nome, telefone ou CPF completo. Dados sensíveis aparecem mascarados; a identificação completa exige motivo e sua senha, e a visualização fica registrada.</p>
     <div class="linha-form">
-      <input id="buscaMotoboy" placeholder="Buscar por nome, telefone ou CPF…" maxlength="160" style="flex:1;min-width:220px"
+      <input id="buscaMotoboy" placeholder="Buscar…" maxlength="160" style="flex:1;min-width:220px"
         onkeydown="if(event.key==='Enter')buscarMotoboys()" aria-label="Buscar motoboy por nome, telefone ou CPF">
       <button class="btn" onclick="buscarMotoboys()">Buscar</button>
       <button class="sec" onclick="$('buscaMotoboy').value='';buscarMotoboys()">Ver todos</button>
@@ -583,10 +593,26 @@ document.documentElement.dataset.tema=__t;}catch(e){}</script>
     <div id="listaMotoboys" style="margin-top:14px"></div>
     <div id="fichaMotoboy" style="margin-top:14px"></div>
   </section>
+  <section class="bloco">
+    <h2>Aparência</h2>
+    <p class="desc">Tema do aplicativo neste aparelho.</p>
+    <div class="tema-opcoes" role="group" aria-label="Tema: claro, escuro ou automático">
+      <button type="button" data-tema-opcao="claro" onclick="definirTema('claro')">Claro</button>
+      <button type="button" data-tema-opcao="escuro" onclick="definirTema('escuro')">Escuro</button>
+      <button type="button" data-tema-opcao="automatico" onclick="definirTema('automatico')">Automático</button>
+    </div>
+  </section>
+  <section class="bloco">
+    <h2>Sessão</h2>
+    <div class="linha-form">
+      <button class="sec" onclick="sair()">Sair</button>
+      <button class="sec" onclick="sairTodos()">Sair de todos</button>
+    </div>
+  </section>
 </main>
 <div id="toast" role="status"></div>
 
-<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="vendor/leaflet.js"></script>
 <script>
 // Painel da plataforma: sessão em cookie httpOnly próprio
 // (rotacerta_plataforma), separado das lojas. "Manter conectado" = 30 dias

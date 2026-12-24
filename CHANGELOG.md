@@ -3,9 +3,49 @@
 O README descreve só o estado atual; o histórico mora aqui. A versão
 vigente é a do `package.json` (fonte única — `/api/saude` lê dela).
 
+## v1.26 (24/12/2026) — Fases 3+4+5 das auditorias: performance, segurança média e layout
+
+- **Fase 3 (P1-3a/b/c)**: leituras sem `FOR UPDATE` (`/api/estado`,
+  `/api/meu`, extrato geral, exportação, usuários); estado enxuto só
+  com pedidos ativos + janela recente e totais por `SUM` no banco
+  (equivalência provada com histórico de 2.000 lançamentos);
+  extrato do motoboy paginado por período sem perder histórico
+  (sem parâmetros, completo como antes); GPS e chat/marcar-lido com
+  SQL direto sem travar a loja; `verificarPrazos` só nas lojas com
+  devolução pendente vencida. Índices aditivos (migração 22).
+- **Fase 4**: atraso progressivo por conta no login (P1-2, contador
+  persistido `login_atraso_conta`, sem lockout permanente); limite
+  por sessão/usuário, login por (IP+login) e cota própria do webhook
+  iFood fora do limite geral (P2-5); cadastro duplicado com resposta
+  genérica indistinguível e caminho de login/recuperação (P2-4);
+  scrypt N=16384 → **32768** medido (~121ms/32MB; 65536 seria
+  ~249ms/64MB e arriscaria os 512MB com o threadpool), `maxmem`
+  explícito, hash antigo entra e é regravado no login (P2-2);
+  subchaves **HKDF v2** cifrar ≠ indexar com leitura dual v1 e
+  migração dos índices HMAC na subida, sem chave e sem
+  `NODE_ENV=development/test` explícito falha fechado (P2-3);
+  Leaflet 1.9.4 **local** em `web/vendor/` e CSP sem domínio externo
+  de script/style (P2-1 curto). **Dívida declarada**: P2-1 longo
+  (JS externo + remover `unsafe-inline`) adiado — 177 `onclick=` e
+  scripts inline das 3 telas; migrar sem testar os fluxos principais
+  no aparelho arriscaria quebrar tela em uso.
+- **Fase 5**: cabeçalhos compactos (Sair em Ajustes/Sessão, status em
+  1 linha; motoboy nome/loja/status em duas linhas), abas curtas
+  (Ajustes, Em rota, Valores, Extrato) com as 7 abas cabendo em
+  390px, chat flutuante sem cobrir "Despachar para", Aparência no
+  fim da plataforma, placeholder de busca "Buscar…", todos os
+  botões ≥44px e rótulos visíveis nos formulários principais.
+- Migração 22 (aditiva): índices de leitura/extrato +
+  `login_atraso_conta`. `DATA_ENCRYPTION_KEY` não muda; rotas,
+  payloads e aliases do APK instalado intactos; extrato/saldo nunca
+  somem em nenhum estado.
+- **CI continua pendente de permissão** (403 `workflows` no GitHub):
+  nenhum `.github/workflows/ci.yml` foi publicado nesta versão; a
+  auditoria completa rodou localmente.
+
 ## v1.25 (24/12/2026) — Fases 2+6 das auditorias: qualidade e documentação
 
-- **CI no GitHub** (`.github/workflows/ci.yml`): Node 24, `npm ci`,
+- **CI no GitHub (planejado, não publicado)**: Node 24, `npm ci`,
   trava anti-esquecimento de teste, typecheck, suíte backend com
   reprovação se houver teste cancelado, testes de interface (jsdom
   agora é devDependency declarada), build de produção e scanners

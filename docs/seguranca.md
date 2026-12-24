@@ -20,17 +20,32 @@ operação (contas Render/Neon, segredos, backups).
 
 ## Contas e senhas
 
-- Senhas guardadas com **scrypt** e salt aleatório por senha (custo
-  atual abaixo do recomendado pelo OWASP — dívida declarada, com
-  teto de parâmetros validado; subir o custo exige a ordem teto →
-  medição de memória → custo novo → regravamento no login). Nem o
+- Senhas guardadas com **scrypt N=32768, r=8, p=1** e salt aleatório
+  por senha (v1.26; medido ~121ms e 32MB por verificação — N=65536
+  seria ~249ms/64MB e, com o threadpool de 4 nos 512MB do Render,
+  arriscaria o processo; por isso 32768 é o teto seguro aqui, nunca
+  2^17 literal). Teto de parâmetros validado antes de derivar
+  (registro adulterado não vira DoS) e `maxmem` explícito (o padrão
+  do Node rejeita N=32768). Hash antigo (N=16384) continua entrando
+  e é **regravado** no custo novo no login com senha certa. Nem o
   administrador consegue ver a senha de ninguém — nem no banco.
 - Política de senha: mínimo de 10 caracteres, letras e números.
 - **Bloqueio de login**: 5 falhas bloqueiam aquele login+IP por 15 minutos
   (contador por chave normalizada: variar o formato do telefone ou a
-  caixa do e-mail soma no mesmo contador);
-  rate limiting adicional por IP. A resposta não revela se o login existe e
+  caixa do e-mail soma no mesmo contador). Além disso, **atraso
+  progressivo por conta** (v1.26): falhas de qualquer IP somam na
+  conta (contador persistido no banco, deploy não zera) e a próxima
+  tentativa espera um atraso crescente com teto de 30s — sem lockout
+  permanente: o dono com a senha certa entra após o atraso. Limites:
+  20 tentativas/15min por (IP+login) — motoboys no mesmo IP/NAT não
+  dividem cota — mais teto largo por IP; requisição autenticada conta
+  por sessão/usuário, não por IP; webhook iFood tem cota própria,
+  fora do limite geral. A resposta não revela se o login existe e
   o tempo de verificação é constante.
+- **Cadastro duplicado genérico** (v1.26): e-mail/telefone/CPF/
+  merchantId já cadastrado devolve a mesma mensagem indistinguível
+  ("não foi possível concluir… se você já tem conta, faça login ou
+  use a recuperação"), sem confirmar qual dado existe.
 - Troca de senha exige a senha atual e **derruba as outras sessões**.
 - **Senha temporária digitada por quem cadastra**: ao cadastrar motoboy ou
   administrador da loja, quem cadastra digita a senha
@@ -163,19 +178,30 @@ faturamento ou conversas das lojas.
 - Migrations versionadas; índices por loja/status/motoboy.
 - Conexão com TLS e verificação de certificado (Neon/Render).
 - **Criptografia em repouso** (AES-256-GCM) de CPF, localizador do iFood,
-  código do cliente e código de devolução. A chave fica em variável de
-  ambiente, fora do banco: vazar só o banco não revela esses campos.
+  código do cliente e código de devolução. Desde a v1.26, **subchaves
+  HKDF v2** derivadas da mesma `DATA_ENCRYPTION_KEY` (que não muda):
+  uma para cifrar, outra para o índice HMAC de busca (CPF/código) —
+  escrita nova é `v2`, leitura aceita o `v1` antigo (chave-mestra
+  direta) e os índices HMAC antigos são migrados para `v2:` na
+  subida, com busca dual no caminho. Sem `DATA_ENCRYPTION_KEY` e sem
+  `NODE_ENV=development/test` explícito, cifrar **falha fechado**
+  (banco real com ambiente errado não cifra com chave derivada). A
+  chave fica em variável de ambiente, fora do banco: vazar só o
+  banco não revela esses campos.
 - CPF exibido sempre mascarado; localizador e código do cliente **nunca**
   vão para painel nem para o app do motoboy.
 
 ## Rede e navegador
 
 - HTTPS no hospedado (Render) + HSTS; headers de segurança (CSP,
-  anti-clickjacking, nosniff, referrer e permissions policy). A CSP libera
-  apenas o `unpkg.com` em `script-src`/`style-src` para o Leaflet do seletor
-  de localização da loja (painel web); os tiles do OpenStreetMap entram por
-  `img-src https:`, que já existia. Sem internet/CDN, o cadastro e a edição
-  da localização continuam pelos campos de latitude/longitude. Alterar a
+  anti-clickjacking, nosniff, referrer e permissions policy). O
+  Leaflet é **local** (`web/vendor/`, v1.26): a CSP não libera nenhum
+  domínio externo em `script-src`/`style-src`; tiles do OpenStreetMap
+  são só imagem, no domínio exato. `unsafe-inline` continua (JS
+  inline das telas) — dívida declarada P2-1 longo, adiada para não
+  quebrar as telas sem teste no aparelho. Sem internet, o cadastro e
+  a edição da localização continuam pelos campos de
+  latitude/longitude. Alterar a
   localização da loja é só do administrador e fica na auditoria
   (`loja.localizacao_alterada`).
 - **CORS por lista de origens** (APK e painel) — nada de `*`.
@@ -189,7 +215,7 @@ faturamento ou conversas das lojas.
   ambiente); o token OAuth é obtido e guardado só no servidor. Painel e APK
   nunca veem credencial do iFood.
 - Cada loja guarda apenas o seu `merchantId` (editável só pelo
-  administrador em **Configurações → Integração iFood**, único por loja —
+  administrador em **Ajustes → Integração iFood**, único por loja —
   é ele que roteia eventos/pedidos para a loja certa). A página mostra só
   status e presença das credenciais, nunca valores; o botão **Testar
   conexão** (modo centralizado) autentica no servidor sem expor segredo.
@@ -212,7 +238,7 @@ faturamento ou conversas das lojas.
   do iFood **sanitizados na captura** — só campos conhecidos de erro são
   lidos do corpo, e qualquer token/segredo/código/e-mail/CPF/telefone que
   a API ecoe é removido antes de gravar. Visível só ao administrador da
-  loja (Configurações → Diagnóstico, com copiar para o suporte) e como
+  loja (Ajustes → Diagnóstico, com copiar para o suporte) e como
   indicador resumido no painel da plataforma
   técnico.
 - O localizador (`phone.localizer`, referência/0800) é cifrado no banco
@@ -255,10 +281,11 @@ faturamento ou conversas das lojas.
 - Runtime: `pg` (driver oficial do PostgreSQL); build: `esbuild`.
   Todo o resto é Node puro — superfície de ataque e de supply-chain
   mínima. Desenvolvimento: TypeScript, tsx, pg-mem, jsdom.
-- Lockfile versionado; **Node 24** (LTS suportada) em produção, CI e
+- Lockfile versionado; **Node 24** (LTS suportada) em produção e
   `engines`.
-- CI (`.github/workflows/ci.yml`) roda OSV-Scanner sobre o lockfile e
-  Gitleaks sobre o fonte a cada push, além de typecheck e testes. **Pendente de publicação:** a integração do GitHub recusou criar o workflow (403, falta permissão `workflows`); o arquivo está pronto e os mesmos comandos rodam localmente antes de publicar. Assim que a permissão for concedida (ou o arquivo criado pela interface do GitHub), ele entra sem mudança.
+- **CI pendente de permissão**: o workflow do GitHub ainda não está
+  publicado (403 `workflows`); OSV-Scanner, Gitleaks, Semgrep,
+  typecheck e testes rodam localmente antes de publicar.
 
 ## O que depende da operação (Daniel)
 

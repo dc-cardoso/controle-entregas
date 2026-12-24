@@ -16,7 +16,7 @@ logística**, do despacho em diante, e não solicita cancelamento.
 - Matriz requisito → módulo → teste: [`docs/rastreabilidade.md`](docs/rastreabilidade.md)
 - Histórico de versões: [`CHANGELOG.md`](CHANGELOG.md)
 
-## Estado atual (v1.25 — 24/12/2026)
+## Estado atual (v1.26 — 24/12/2026)
 
 Versão vigente é a do `package.json` (fonte única; `GET /api/saude`
 lê dela). Histórico em [`CHANGELOG.md`](CHANGELOG.md).
@@ -24,7 +24,7 @@ lê dela). Histórico em [`CHANGELOG.md`](CHANGELOG.md).
 - **Banco PostgreSQL real** com migrations versionadas (só aditivas),
   transações e isolamento **multi-loja** (cada loja só vê os próprios
   dados; teste forçando IDs de outra loja + suíte contra PostgreSQL
-  real em container no CI).
+  real em container, quando houver banco de teste).
 - **Segurança reforçada**: senhas scrypt + política + bloqueio de
   login por chave normalizada, sessões longas com renovação
   silenciosa (ver abaixo), autorização por perfil em todas as rotas,
@@ -32,16 +32,37 @@ lê dela). Histórico em [`CHANGELOG.md`](CHANGELOG.md).
   entrada, rate limiting, CSRF, campos sensíveis cifrados
   (AES-256-GCM), auditoria sanitizada no ponto de escrita e
   retenção/exclusão LGPD. Detalhes em `docs/seguranca.md`.
-- **Barreira de qualidade (CI)**: `.github/workflows/ci.yml` roda em
-  Node 24 `npm ci`, trava anti-esquecimento de teste, typecheck,
-  suíte backend (reprova se houver teste cancelado), testes de
-  interface, build de produção, scanners OSV/Gitleaks e a suíte
-  contra PostgreSQL real. O build do Render continua enxuto
-  (esbuild, sem tsc — memória do plano free); tipos são validados no
-  CI e localmente antes de publicar. **Pendente de publicação:** a integração do GitHub recusou criar o workflow (403, falta permissão `workflows`); o arquivo está pronto e os mesmos comandos rodam localmente antes de publicar. Assim que a permissão for concedida (ou o arquivo criado pela interface do GitHub), ele entra sem mudança.
+- **Barreira de qualidade**: **CI pendente de permissão**: o workflow do GitHub ainda NÃO está publicado (a integração recusou criar `.github/workflows/ci.yml` com 403, falta permissão `workflows`); até lá, os mesmos comandos (typecheck, testes com trava de cancelados, interface, build, OSV/Gitleaks/Semgrep e PostgreSQL real quando houver banco de teste) rodam localmente antes de publicar, e nenhuma publicação depende de um CI que não existe. O build do Render
+  continua enxuto (esbuild, sem tsc — memória do plano free); tipos
+  são validados localmente antes de publicar.
+- **Performance (Fase 3)**: leitura sem trava (`/api/estado`,
+  `/api/meu`, extrato geral) — refresh não enfileira atrás de
+  despacho; estado enxuto carrega pedidos ativos + janela recente
+  (7/30 dias) com totais por `SUM` no banco (saldo idêntico ao do
+  histórico inteiro); extrato do motoboy paginado por período
+  (`inicio`/`fim`/`limite`/`deslocamento`, sem parâmetros continua
+  completo p/ APK antigo); GPS e chat com SQL direto; job de prazos
+  só entra nas lojas com devolução vencida. Escrita continua com
+  trava + estado inteiro. Bench antes/depois no relatório da v1.26.
+- **Segurança média (Fase 4)**: atraso progressivo por conta no
+  login (sem lockout permanente; contador persistido no banco),
+  limite por sessão/usuário (motoboys no mesmo IP não dividem cota)
+  e cota própria do webhook iFood, cadastro duplicado com resposta
+  genérica que não confirma existência, scrypt N=32768 medido p/
+  512MB (hash antigo entra e é regravado), subchaves HKDF v2
+  (cifrar ≠ indexar, leitura dual v1, índices HMAC migrados na
+  subida) e Leaflet **local** (`web/vendor/`, CSP sem domínio
+  externo de script/style; `unsafe-inline` continua — dívida
+  declarada P2-1 longo).
+- **Layout (Fase 5)**: cabeçalhos compactos (Sair em
+  Ajustes/Configurações, status em 1 linha; motoboy nome/loja/status
+  legível), abas curtas (Ajustes, Em rota, Valores, Extrato) cabendo
+  em 390px, chat flutuante sem cobrir "Despachar para", Aparência no
+  fim da plataforma, busca com placeholder curto, botões ≥44px e
+  rótulos visíveis nos formulários principais.
 - **Motoboy separado da loja**: conta única do motoboy (só CPF
   identifica, **sem CNH**; endereço começa pelo CEP; código
-  identificador só em **Configurações**), vínculo por convite +
+  identificador só em **Ajustes (Configurações)**), vínculo por convite +
   aceite, ativo em uma loja por vez. Extrato, saldo e valores a
   devolver **nunca somem** — desligado, convite pendente/recusado,
   loja pausada ou conta bloqueada — até o acerto zerar. **Sem
@@ -114,13 +135,13 @@ Sem Docker, os testes rodam com PostgreSQL em memória (pg-mem), sem nuvem:
 ```bash
 npm run verificar-testes  # trava: nenhum teste fora da lista do script
 npm test          # domínio + segurança/multi-loja (pg-mem, HTTP real)
-npm run test:ci   # idem, reprovando se houver teste cancelado (CI)
+npm run test:ci   # idem, reprovando se houver teste cancelado
 npm run test:ui   # interface (jsdom)
 npm run test:postgres  # PostgreSQL real (DATABASE_URL_TESTE local)
 npm run bench     # benchmark local de performance (fictício, sem rede)
 npm run typecheck
 npm run build     # emite dist/server.js via esbuild (start: npm start)
-                  # build não checa tipos: CI/local rodam typecheck antes
+                  # build não checa tipos: rode typecheck antes de publicar
 ```
 
 ## Hospedar para teste (Render + Neon) — passo a passo
@@ -184,7 +205,7 @@ temporária** (10+ caracteres, letras e números) e repassa — no
 primeiro login a pessoa troca pela própria senha. **Motoboy não é
 cadastrado pela loja**: ele cria a conta única dele no aplicativo
 (identificação completa, só CPF), informa o **código identificador**
-(que fica em Configurações no app dele) e você convida pelo painel;
+(que fica em Ajustes no app dele) e você convida pelo painel;
 ele aceita no app. Ajuste a tabela de valores com a loja fechada e
 abra a loja. Nos APKs não há o que configurar: eles já nascem
 apontando para a API hospedada, com login digitado.
@@ -221,7 +242,7 @@ entrando pelo painel delas (`/painel`); você não usa o login de loja nenhuma.
 
 ### 6. Sandbox do iFood
 
-Na aba **Configurações** do painel ficam os dados da loja, o mapa de
+Na aba **Ajustes** (Configurações) do painel ficam os dados da loja, o mapa de
 localização e a **Integração iFood**. O modelo de produção é o aplicativo
 **Distribuído**: cada loja toca em **Conectar loja ao iFood**, autoriza o
 RotaCerta no **Portal do Parceiro** com o código de vínculo mostrado na
@@ -239,7 +260,7 @@ fica no app nem vai por chat. Com a loja conectada, a ingestão de pedidos
 fica ligada: polling de eventos a cada 30s (e webhook pelo mesmo caminho
 idempotente, sem duplicar) faz o pedido aparecer no painel como
 **Aguardando confirmação**; a loja confirma como já faz e ele libera para
-despacho. As Configurações mostram a última verificação, o último pedido
+despacho. Os Ajustes mostram a última verificação, o último pedido
 recebido e o erro recente da sincronização. Para testar: Portal do
 Desenvolvedor → **Testes → Gerar pedido de teste** → selecionar a loja →
 pedido no painel em até ~30s → despacho avisa o iFood → motoboy confirma
@@ -249,7 +270,7 @@ incertezas em `docs/ifood-sandbox.md`.
 ## Regras da operação (resumo)
 
 - **Cancelamento**: só no painel do iFood. Cancelado sem despacho some
-  das telas; já despachado permanece na aba Despachados e na tela do
+  das telas; já despachado permanece na aba Em rota e na tela do
   motoboy como "cancelado — retornar à loja": ele volta com o pedido,
   solicita o código de devolução à loja (pode pedir pelo
   chat) e a devolução só conclui com o código. A loja decide o pagamento
@@ -285,7 +306,7 @@ incertezas em `docs/ifood-sandbox.md`.
 - **Valores recebidos**: dinheiro/notinha da maquininha recebidos na
   entrega viram **saldo a devolver** do motoboy (pedido, valor, forma e
   horário), descontando do saldo a receber dele até a loja confirmar o
-  recebimento na aba **Valores a receber**
+  recebimento na aba **Valores**
   (seleciona o motoboy e toca no valor); depois, o motoboy vê quem
   confirmou (nome) e o horário no histórico.
 - **Pedido não devolvido**: cancelado já despachado tem **24h do

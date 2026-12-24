@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>RotaCerta — Painel da loja</title>
-<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<link rel="stylesheet" href="vendor/leaflet.css">
 <script>/* tema sem flash: aplica antes do CSS pintar */
 try{var __t=localStorage.getItem('rotacerta-tema')||'automatico';
 document.documentElement.dataset.tema=__t;}catch(e){}</script>
@@ -262,7 +262,7 @@ document.documentElement.dataset.tema=__t;}catch(e){}</script>
   .faixa.bebida{background:var(--bebida);color:#fff}
 
   /* ---- barra de despacho fixa ---- */
-  .barra-despacho{position:sticky;bottom:calc(12px + env(safe-area-inset-bottom,0px));z-index:20;background:var(--tinta);color:#eef6f2;
+  .barra-despacho{padding-right:92px;position:sticky;bottom:calc(12px + env(safe-area-inset-bottom,0px));z-index:20;background:var(--tinta);color:#eef6f2;
     border-radius:16px;padding:14px 16px;margin-top:16px;display:flex;gap:10px;
     align-items:center;flex-wrap:wrap;box-shadow:0 14px 34px -12px rgba(14,27,24,.6)}
   .barra-despacho label{font-weight:700;font-size:14px}
@@ -623,7 +623,7 @@ document.documentElement.dataset.tema=__t;}catch(e){}</script>
     box-shadow:0 8px 20px -10px rgba(11,122,92,.75)}
   button.btn:disabled,button.primario:disabled,button.sec:disabled{
     opacity:.55;cursor:not-allowed;box-shadow:none;transform:none}
-  button.mini{min-height:38px}
+  button.mini{min-height:44px}
   /* campos: toque confortável e foco visível nos dois temas */
   input,select,textarea{min-height:var(--toque);border-radius:12px}
   input:focus,select:focus,textarea:focus{box-shadow:var(--anel)}
@@ -676,7 +676,28 @@ document.documentElement.dataset.tema=__t;}catch(e){}</script>
   .kpi .num{font-size:34px;font-weight:900}
   button.primario,button.btn{min-height:var(--acao);border-radius:16px}
   .status{border-radius:999px;padding:5px 12px}
+  /* ===== v1.26 Fase 5: cabeçalho compacto, alvos >=44px, rótulos ===== */
+  header.topo{flex-wrap:nowrap;padding-top:calc(10px + env(safe-area-inset-top,0px));padding-bottom:10px;gap:10px}
+  header.topo .marca{min-width:0}
+  #lojaInfo,#euInfo{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:46vw}
+  #quem{white-space:normal;line-height:1.3}
+  button.mini{min-height:44px;min-width:44px}
+  .campo-senha .mostrar-senha{min-height:44px;min-width:44px}
+  .tema-opcoes button{min-height:44px}
+  #chatPainel .cab-chat button,.cab-chat button{min-height:44px;min-width:44px}
+  .btn-topo{min-height:44px}
+  nav.abas button{min-height:50px}
+  .rotulo-campo{display:block;font-weight:750;font-size:13.5px;margin:10px 0 5px;text-align:left}
+  #login .rotulo-campo{margin-top:12px}
+  @media(max-width:760px){
+    header.topo .marca .sub{display:none}
+    header.topo .marca .nome{font-size:18px}
+    #lojaInfo,#euInfo{max-width:38vw;font-size:12px;padding:5px 9px}
+    nav.abas button{flex:1 1 0;min-width:0;padding:8px 2px;font-size:11px;gap:2px}
+    nav.abas button svg{width:18px;height:18px}
+  }
 </style>
+
 </head>
 <body>
 <header class="topo" id="topo" style="display:none">
@@ -696,8 +717,6 @@ document.documentElement.dataset.tema=__t;}catch(e){}</script>
   <span id="lojaInfo">carregando…</span>
   <span class="espaco"></span>
   <button class="btn-topo" onclick="alternarLoja()" id="btnLoja">…</button>
-  <button class="btn-topo" onclick="sairTodos()" title="Encerra suas sessões em todos os aparelhos">Sair de todos</button>
-  <button class="btn-topo" onclick="sair()">Sair</button>
 </header>
 
 <div id="carregandoSessao" role="status" aria-live="polite"><div class="girando"></div>Carregando…</div>
@@ -715,8 +734,8 @@ document.documentElement.dataset.tema=__t;}catch(e){}</script>
     <div class="sub" style="color:var(--suave)">ENTREGAS PRÓPRIAS SOB CONTROLE</div></div>
   </div>
   <h2>Entrar no painel</h2>
-  <input id="loginUsuario" placeholder="login" autocomplete="username" maxlength="160" aria-label="Login">
-  <input id="loginSenha" type="password" placeholder="senha" autocomplete="current-password" maxlength="128"
+  <label class="rotulo-campo" for="loginUsuario">Login</label><input id="loginUsuario" placeholder="login" autocomplete="username" maxlength="160" aria-label="Login">
+  <label class="rotulo-campo" for="loginSenha">Senha</label><input id="loginSenha" type="password" placeholder="senha" autocomplete="current-password" maxlength="128"
     onkeydown="if(event.key==='Enter')entrar()" aria-label="Senha">
   <label class="manter-conectado"><input type="checkbox" id="manterConectado" checked>
     <span><b>Manter conectado neste aparelho</b>
@@ -727,10 +746,10 @@ document.documentElement.dataset.tema=__t;}catch(e){}</script>
   <div id="cadastroLoja" style="display:none;margin-top:14px">
     <h2>Criar loja</h2>
     <p class="muted">Cria a loja e o administrador. Senha com 10+ caracteres, letras e números.</p>
-    <input id="cadNomeLoja" placeholder="nome da loja" maxlength="120" aria-label="Nome da loja">
-    <input id="cadNomeAdmin" placeholder="seu nome (administrador)" maxlength="120" aria-label="Seu nome (administrador)">
-    <input id="cadEmail" placeholder="seu e-mail (login)" autocomplete="email" maxlength="160" aria-label="Seu e-mail (login)">
-    <input id="cadSenha" type="password" placeholder="senha forte" autocomplete="new-password" maxlength="128" aria-label="Senha forte">
+    <label class="rotulo-campo" for="cadNomeLoja">Nome da loja</label><input id="cadNomeLoja" placeholder="nome da loja" maxlength="120" aria-label="Nome da loja">
+    <label class="rotulo-campo" for="cadNomeAdmin">Seu nome (administrador)</label><input id="cadNomeAdmin" placeholder="seu nome (administrador)" maxlength="120" aria-label="Seu nome (administrador)">
+    <label class="rotulo-campo" for="cadEmail">Seu e-mail (login)</label><input id="cadEmail" placeholder="seu e-mail (login)" autocomplete="email" maxlength="160" aria-label="Seu e-mail (login)">
+    <label class="rotulo-campo" for="cadSenha">Senha forte</label><input id="cadSenha" type="password" placeholder="senha forte" autocomplete="new-password" maxlength="128" aria-label="Senha forte">
     <span class="rotulo-local">Onde fica a loja?</span>
     <p class="muted dica-local">Arraste o mapa até o pin ficar exatamente sobre a loja.
       Você também pode tocar no ponto certo ou arrastar o próprio pin.
@@ -767,22 +786,22 @@ document.documentElement.dataset.tema=__t;}catch(e){}</script>
       Pedidos <span class="badge" id="badgePedidos" hidden>0</span></button>
     <button role="tab" data-aba-btn="despachados" onclick="trocarAba('despachados')">
       <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="5.5" cy="17.5" r="3.5"/><circle cx="18.5" cy="17.5" r="3.5"/><path d="M5.5 17.5 9 9h4l2.5 5M13 9l1.5-3H17"/></svg>
-      Despachados <span class="badge" id="badgeDespachados" hidden>0</span></button>
+      Em rota <span class="badge" id="badgeDespachados" hidden>0</span></button>
     <button role="tab" data-aba-btn="motoboys" onclick="trocarAba('motoboys')">
       <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="5.5" cy="17.5" r="3.5"/><circle cx="18.5" cy="17.5" r="3.5"/><path d="M5.5 17.5 9 9h4l2.5 5M13 9l1.5-3H17"/></svg>
       Motoboys</button>
     <button role="tab" data-aba-btn="mapa" data-admin-only="1" onclick="trocarAba('mapa')">
       <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21s7-6.1 7-11a7 7 0 1 0-14 0c0 4.9 7 11 7 11Z"/><circle cx="12" cy="10" r="2.8"/></svg>
-      Mapa e valores</button>
+      Mapa</button>
     <button role="tab" data-aba-btn="config" data-admin-only="1" onclick="trocarAba('config')">
       <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06A1.7 1.7 0 0 0 15 19.4a1.7 1.7 0 0 0-1 1.55V21a2 2 0 1 1-4 0v-.09A1.7 1.7 0 0 0 9 19.4a1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.7 1.7 0 0 0 4.6 15a1.7 1.7 0 0 0-1.55-1H3a2 2 0 1 1 0-4h.09A1.7 1.7 0 0 0 4.6 9a1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.7 1.7 0 0 0 9 4.6a1.7 1.7 0 0 0 1-1.55V3a2 2 0 1 1 4 0v.09c.24.72.86 1.25 1.51 1.51.58.22 1.25.1 1.87-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.7 1.7 0 0 0 19.4 9c.24.65.8 1.13 1.51 1H21a2 2 0 1 1 0 4h-.09c-.72.24-1.25.86-1.51 1Z"/></svg>
-      Configurações</button>
+      Ajustes</button>
     <button role="tab" data-aba-btn="valores" onclick="trocarAba('valores')">
       <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><rect x="2.5" y="6" width="19" height="12" rx="2.5"/><circle cx="12" cy="12" r="2.6"/></svg>
-      Valores a receber <span class="badge" id="badgeValores" hidden>0</span></button>
+      Valores <span class="badge" id="badgeValores" hidden>0</span></button>
     <button role="tab" data-aba-btn="faturamento" data-admin-only="1" onclick="trocarAba('faturamento')">
       <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><rect x="3" y="6" width="18" height="13" rx="2.5"/><path d="M3 10h18"/></svg>
-      Faturamento</button>
+      Extrato</button>
   </nav>
 
   <section class="bloco ativa" data-aba="pedidos">
@@ -797,14 +816,15 @@ document.documentElement.dataset.tema=__t;}catch(e){}</script>
     </div>
     <div id="novoPedido" style="display:none;margin-bottom:14px">
       <div class="linha-form">
+        <label class="rotulo-campo" for="npCodigo">Código</label>
         <input id="npCodigo" placeholder="código" size="8" maxlength="32" aria-label="Código do pedido">
-        <input id="npCliente" placeholder="cliente" style="flex:1" maxlength="120" aria-label="Cliente">
+        <label class="rotulo-campo" for="npCliente">Cliente</label><input id="npCliente" placeholder="cliente" style="flex:1" maxlength="120" aria-label="Cliente">
       </div>
       <div class="linha-form" style="margin-top:8px">
         <input id="npItens" placeholder="itens resumidos" style="flex:1" maxlength="500" aria-label="Itens resumidos">
       </div>
       <div class="linha-form" style="margin-top:8px">
-        <input id="npEndereco" placeholder="endereço" style="flex:1" maxlength="300" aria-label="Endereço">
+        <label class="rotulo-campo" for="npEndereco">Endereço</label><input id="npEndereco" placeholder="endereço" style="flex:1" maxlength="300" aria-label="Endereço">
         <input id="npBairro" placeholder="bairro" size="14" maxlength="80" aria-label="Bairro">
       </div>
       <div class="linha-form" style="margin-top:8px">
@@ -843,7 +863,7 @@ document.documentElement.dataset.tema=__t;}catch(e){}</script>
     <h3>Adicionar motoboy pelo código</h3>
     <p class="desc">O motoboy cria a conta única dele no aplicativo (com identificação completa) e informa o código identificador (ex.: RC-ABCD-EFGH). Você convida por aqui e ele aceita no app — a loja não cadastra nem define a senha dele.</p>
     <div class="linha-form">
-      <input id="mbCodigo" placeholder="código do motoboy (RC-XXXX-XXXX)" style="flex:1" maxlength="20" autocomplete="off" aria-label="Código identificador do motoboy">
+      <label class="rotulo-campo" for="mbCodigo">Código do motoboy</label><input id="mbCodigo" placeholder="código do motoboy (RC-XXXX-XXXX)" style="flex:1" maxlength="20" autocomplete="off" aria-label="Código identificador do motoboy">
       <input id="mbDiaria" placeholder="diária proposta R$" size="10" value="80" inputmode="decimal" aria-label="Diária proposta em reais">
       <button class="btn" onclick="convidarMotoboy()">Convidar</button>
     </div>
@@ -889,6 +909,11 @@ document.documentElement.dataset.tema=__t;}catch(e){}</script>
   <section class="bloco" data-aba="config">
     <h2>Configurações da loja</h2>
     <p class="desc">Dados da loja, turnos e ligação com o iFood. Só o administrador acessa.</p>
+    <h3>Sessão</h3>
+    <div class="linha-form">
+      <button class="sec" onclick="sair()">Sair</button>
+      <button class="sec" onclick="sairTodos()" title="Encerra suas sessões em todos os aparelhos">Sair de todos</button>
+    </div>
     <h3>Aparência</h3>
     <p class="desc">Tema do aplicativo neste aparelho.</p>
     <div class="tema-opcoes" role="group" aria-label="Tema: claro, escuro ou automático">
@@ -1137,7 +1162,7 @@ document.documentElement.dataset.tema=__t;}catch(e){}</script>
 </div>
 <div id="toast" role="status"></div>
 
-<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="vendor/leaflet.js"></script>
 <script>
 // Sessão em cookie httpOnly (o JS não vê o token — proteção contra XSS).
 let token = ''; // só marca 'logado' nesta aba

@@ -13,6 +13,7 @@ import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import pg from "pg";
 import * as db from "../src/db.js";
+import * as dom from "../src/dominio.js";
 import { bancoSeed } from "../tests/seed.js";
 import { agora, novoId } from "../src/util.js";
 
@@ -154,4 +155,29 @@ test("postgres real: idempotência do pagamento por índice único", async () =>
     [chave],
   );
   assert.equal(rows[0].n, 1);
+});
+
+test("postgres real: corrida despacho x despacho x CHEGUEI não duplica", async () => {
+  const antes = await db.carregarLoja(pool, LOJA_A);
+  const pedido = antes!.pedidos.find((p) => p.status === "pronto")!;
+  const motoboyId = antes!.motoboys[0].id;
+  // Dois despachos simultâneos do mesmo pedido: a trava da loja
+  // (FOR UPDATE) serializa — um vence, o outro recusa no domínio.
+  const resultados = await Promise.allSettled([1, 2].map(() =>
+    db.comLoja(pool, LOJA_A, (b) => dom.despachar(b, [pedido.id], motoboyId))));
+  assert.equal(resultados.filter((r) => r.status === "fulfilled").length, 1,
+    "só um despacho vence a corrida");
+  assert.equal(resultados.filter((r) => r.status === "rejected").length, 1);
+  // CHEGUEI simultâneo repetido: idempotente, sem duplicar efeito.
+  await Promise.all([1, 2, 3].map(() =>
+    db.comLoja(pool, LOJA_A, (b) => dom.registrarChegada(b, pedido.id, motoboyId))));
+  const depois = await db.carregarLoja(pool, LOJA_A);
+  const p = depois!.pedidos.find((x) => x.id === pedido.id)!;
+  assert.equal(p.status, "despachado");
+  assert.equal(p.motoboyId, motoboyId);
+  assert.ok(p.logistica?.chegouEm, "chegada registrada uma vez");
+  assert.equal(
+    depois!.lancamentos.filter(
+      (l) => l.pedidoId === pedido.id && l.tipo === "taxa_entrega").length,
+    0, "nenhuma taxa duplicada antes da entrega");
 });

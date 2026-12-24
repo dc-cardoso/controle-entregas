@@ -3,7 +3,8 @@
 Versão vigente: a do `package.json` / `GET /api/saude`. Esta matriz é
 leve de propósito: aponta onde cada garantia mora e qual teste a
 protege. Teste rápido = `npm test` (pg-mem); interface =
-`npm run test:ui`; banco real = `npm run test:postgres` (CI).
+`npm run test:ui`; banco real = `npm run test:postgres` (com banco de teste local;
+CI no GitHub está **pendente de permissão** `workflows`).
 
 | Requisito / garantia | Módulo principal | Teste |
 |---|---|---|
@@ -12,7 +13,7 @@ protege. Teste rápido = `npm test` (pg-mem); interface =
 | Bloqueio de motoboy: sem operação/despacho novo, extrato/saldo/histórico preservados, mensagem ao suporte | `src/server.ts`, `src/db.ts` | `tests/v123-bloqueio-sessao.test.ts` |
 | Extrato/saldo/valores a devolver nunca somem (desligado, convite pendente/recusado, pausado, bloqueado) | `src/db.ts`, `src/dominio.ts`, telas | `tests/acerto-desligado.test.ts`, `tests/v114-reconvite.test.ts`, `tests/v120-pausa-relatorios.test.ts` |
 | Sem cooldown de reconvite; reconvite reusa vínculo/saldo/histórico; aceite nos formatos do APK | `src/motoboys.ts`, `src/server.ts` | `tests/v114-reconvite.test.ts` |
-| Cadastro do motoboy só com CPF (sem CNH), CEP primeiro, código identificador só em Configurações | `src/motoboys.ts`, `web/motoboy.html` | `tests/motoboy-separado.test.ts`, `tests/ui.test.mjs` |
+| Cadastro do motoboy só com CPF (sem CNH), CEP primeiro, código identificador só em Ajustes (Configurações) | `src/motoboys.ts`, `web/motoboy.html` | `tests/motoboy-separado.test.ts`, `tests/ui.test.mjs` |
 | Isolamento multi-loja (ID de outra loja não vaza) | `src/db.ts` (`comLoja`/`carregarLoja`) | `tests/seguranca.test.ts`, `tests-integracao/postgres-real.test.ts` |
 | Loja pausada não opera nem burla (API direta, alias, token antigo, login novo); pausa falha fechado; rota pré-pausa conclui/acerta | `src/assinatura.ts`, `src/server.ts` | `tests/v119-assinatura-exportacao.test.ts`, `tests/v120-pausa-relatorios.test.ts`, `tests/v124-fase1.test.ts` |
 | Assinatura pré-paga: confirmar renova +1 mês empilhando, idempotente no clique duplo | `src/assinatura.ts`, índice único | `tests/v119-assinatura-exportacao.test.ts`, `tests-integracao/postgres-real.test.ts` |
@@ -31,8 +32,17 @@ protege. Teste rápido = `npm test` (pg-mem); interface =
 | Eventos em tempo real isolados por loja/motoboy; long-poll sem acordar alheio | `src/eventos.ts` | `tests/v113.test.ts`, `tests/v115-backend.test.ts`, `tests/v125-fases2-6.test.ts` |
 | Retenção LGPD (anonimização 90d, chat 180d, sessões) e exportação sem segredos | `src/db.ts`, `src/server.ts` | `tests/auditoria.test.ts`, `tests/seguranca.test.ts` |
 | Anti-burla só-sinal (GPS impossível/distância no CHEGUEI sinalizam, nunca bloqueiam código) | `src/server.ts`, `src/dominio.ts` | `tests/v121-antiburla.test.ts` |
-| Migrations do zero, constraints e concorrência no PostgreSQL real | `src/db.ts` (`MIGRACOES`) | `tests-integracao/postgres-real.test.ts` (CI) |
-| Nenhum teste fora da lista; nenhum teste cancelado passa no CI | `scripts/verificar-lista-testes.mjs`, `scripts/testes-ci.mjs` | `tests/v125-fases2-6.test.ts`, CI |
+| Migrations do zero, constraints e concorrência no PostgreSQL real | `src/db.ts` (`MIGRACOES`) | `tests-integracao/postgres-real.test.ts` |
+| Nenhum teste fora da lista; nenhum teste cancelado passa | `scripts/verificar-lista-testes.mjs`, `scripts/testes-ci.mjs` | `tests/v125-fases2-6.test.ts` |
+| Leitura sem trava; estado enxuto ativos+janela com totais SUM idênticos; extrato paginado por período sem perder histórico | `src/db.ts` (`lerLoja`/`totaisLoja`), `src/motoboys.ts` (`extratoVinculo`), `src/server.ts` | `tests/v126-fases3-5.test.ts`, `tests/performance.test.ts` |
+| GPS/chat/marcar-lido com SQL direto; job de prazos só lojas com devolução vencida | `src/server.ts`, `src/db.ts` (`lojasComDevolucaoVencida`) | `tests/v126-fases3-5.test.ts` |
+| Corrida despacho×CHEGUEI sem duplicar (trava da loja) | `src/db.ts` (`comLoja`), `src/dominio.ts` | `tests-integracao/postgres-real.test.ts`, `tests/v126-fases3-5.test.ts` |
+| Atraso progressivo por conta sem lockout permanente; limite por sessão/login; webhook com cota própria | `src/db.ts` (`login_atraso_conta`), `src/server.ts` | `tests/v126-fases3-5.test.ts` |
+| Cadastro duplicado genérico indistinguível | `src/server.ts` | `tests/v126-fases3-5.test.ts` |
+| scrypt N=32768 medido, hash antigo entra e regrava, teto anti-DoS | `src/seguranca.ts`, `src/server.ts` | `tests/v126-fases3-5.test.ts`, `tests/performance.test.ts` |
+| HKDF v2 cifrar≠indexar, leitura dual v1, migração de índices HMAC, falha fechado sem NODE_ENV explícito | `src/seguranca.ts`, `src/db.ts` (`migrarIndicesHmacV2`) | `tests/v126-fases3-5.test.ts` |
+| Leaflet local e CSP sem domínio externo de script/style (`unsafe-inline` = dívida P2-1 longo) | `web/vendor/`, `src/server.ts` | `tests/v126-fases3-5.test.ts`, `tests/ui.test.mjs` |
+| Layout Fase 5: cabeçalho compacto, abas curtas em 390px, chat sem cobrir despacho, ≥44px, rótulos, contraste | `web/*.html` | `tests/ui.test.mjs`, `tests/v126-fases3-5.test.ts` |
 | Versão única (package.json = /api/saude) | `src/server.ts` | `tests/v125-fases2-6.test.ts` |
 
 ## Compatibilidade e limites documentados

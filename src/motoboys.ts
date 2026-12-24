@@ -21,6 +21,7 @@ import {
   decifrar,
   gerarCodigoMotoboy,
   hashSensivel,
+  hashesSensivel,
   normalizarCodigoMotoboy,
   textoValido,
 } from "./seguranca.js";
@@ -161,9 +162,10 @@ export async function buscarContaPorCodigo(
 ): Promise<LinhaConta | null> {
   const codigo = normalizarCodigoMotoboy(codigoBruto);
   if (!codigo) return null;
+  const [codV2, codV1] = hashesSensivel(codigo, "codigo");
   const { rows } = await pool.query(
-    "SELECT * FROM contas_motoboy WHERE codigo_hash = $1",
-    [hashSensivel(codigo, "codigo")],
+    "SELECT * FROM contas_motoboy WHERE codigo_hash IN ($1, $2)",
+    [codV2, codV1],
   );
   return rows[0] ?? null;
 }
@@ -283,14 +285,20 @@ export async function vinculosDaConta(
   if (!rows.length) return [];
   const ids = rows.map((r) => r.vinculo_id);
   const marcadores = ids.map((_, i) => `$${i + 1}`).join(",");
+  // Totais por SUM/COUNT no banco (Fase 3): histórico grande não
+  // desce linha a linha só para somar saldo/rotas no servidor.
   const [lanc, saldos, solic, pedidos] = await Promise.all([
     pool.query(
-      `SELECT motoboy_id, tipo, valor FROM lancamentos WHERE motoboy_id IN (${marcadores})`,
+      `SELECT motoboy_id, COALESCE(SUM(valor),0) AS bruto, COUNT(*) AS n,
+              SUM(CASE WHEN tipo = 'taxa_entrega' THEN 1 ELSE 0 END) AS rotas
+         FROM lancamentos WHERE motoboy_id IN (${marcadores})
+        GROUP BY motoboy_id`,
       ids,
     ),
     pool.query(
-      `SELECT motoboy_id, valor FROM saldos_a_devolver
-        WHERE motoboy_id IN (${marcadores}) AND status = 'pendente'`,
+      `SELECT motoboy_id, COALESCE(SUM(valor),0) AS valor FROM saldos_a_devolver
+        WHERE motoboy_id IN (${marcadores}) AND status = 'pendente'
+        GROUP BY motoboy_id`,
       ids,
     ),
     pool.query(
@@ -319,10 +327,10 @@ export async function vinculosDaConta(
     }
     return mapa;
   };
-  const brutoPor = somaPor(lanc.rows);
-  const lancPor = contaPor(lanc.rows);
+  const brutoPor = new Map(lanc.rows.map((x) => [x.motoboy_id, Number(x.bruto) || 0]));
+  const lancPor = new Map(lanc.rows.map((x) => [x.motoboy_id, Number(x.n) || 0]));
   const devolverPor = somaPor(saldos.rows);
-  const rotasPor = contaPor(lanc.rows, (x) => x.tipo === "taxa_entrega");
+  const rotasPor = new Map(lanc.rows.map((x) => [x.motoboy_id, Number(x.rotas) || 0]));
   const solicPor = contaPor(solic.rows);
   const decisoesPor = contaPor(pedidos.rows, (x) => {
     const prc = typeof x.pagamento_rota_cancelada === "string"
@@ -404,8 +412,15 @@ export const classificarSaldoFinal = (saldo: number): string =>
   saldo > 0 ? "a_receber" : saldo < 0 ? "devido" : "zerado";
 
 // Extrato de um vínculo (dado do próprio motoboy, mesmo desligado).
+export interface OpcoesExtrato {
+  inicio?: string; // AAAA-MM-DD (inclusive)
+  fim?: string; // AAAA-MM-DD (inclusive)
+  limite?: number;
+  deslocamento?: number;
+}
 export async function extratoVinculo(
   pool: db.Consultavel, contaId: string, vinculoId: string,
+  opcoes: OpcoesExtrato = {},
 ) {
   const vinculos = await vinculosDaConta(pool, contaId);
   const vinculo = vinculos.find(
@@ -414,13 +429,35 @@ export async function extratoVinculo(
   if (!vinculo) return null;
   const ids = vinculo.historicoIds.length ? vinculo.historicoIds : [vinculoId];
   const marcadores = ids.map((_, i) => `$${i + 2}`).join(",");
-  const [lanc, saldos, solic, mensagens] = await Promise.all([
+  // Paginação por período (Fase 3): sem parâmetros, extrato completo
+  // de sempre (APK antigo). Com inicio/fim/limite, só a página pedida
+  // desce — e os totais do período + do histórico inteiro vão junto,
+  // para saldo nunca "sumir" por causa da página.
+  const paginado = Boolean(opcoes.inicio || opcoes.fim || opcoes.limite);
+  const limite = Math.max(1, Math.min(500, opcoes.limite ?? 100));
+  const deslocamento = Math.max(0, opcoes.deslocamento ?? 0);
+  const paramsLanc: unknown[] = [vinculo.lojaId, ...ids];
+  let filtroPeriodo = "";
+  if (opcoes.inicio) {
+    paramsLanc.push(`${opcoes.inicio}T00:00:00.000Z`);
+    filtroPeriodo += ` AND criado_em >= $${paramsLanc.length}`;
+  }
+  if (opcoes.fim) {
+    paramsLanc.push(`${opcoes.fim}T23:59:59.999Z`);
+    filtroPeriodo += ` AND criado_em <= $${paramsLanc.length}`;
+  }
+  const [lanc, totalPeriodo, saldos, solic, mensagens] = await Promise.all([
     pool.query(
       `SELECT id, tipo, valor, descricao, pedido_codigo, criado_em, autor,
               turno_id, turno_data
-         FROM lancamentos WHERE loja_id = $1 AND motoboy_id IN (${marcadores})
-        ORDER BY criado_em`,
-      [vinculo.lojaId, ...ids],
+         FROM lancamentos WHERE loja_id = $1 AND motoboy_id IN (${marcadores})${filtroPeriodo}
+        ORDER BY criado_em${paginado ? ` DESC LIMIT ${limite} OFFSET ${deslocamento}` : ""}`,
+      paramsLanc,
+    ),
+    pool.query(
+      `SELECT COUNT(*) AS n, COALESCE(SUM(valor),0) AS total
+         FROM lancamentos WHERE loja_id = $1 AND motoboy_id IN (${marcadores})${filtroPeriodo}`,
+      paramsLanc,
     ),
     pool.query(
       `SELECT id, pedido_codigo, valor, forma, status, criado_em,
@@ -444,7 +481,17 @@ export async function extratoVinculo(
   ]);
   return {
     vinculo: { ...vinculo, saldoFinal: classificarSaldoFinal(vinculo.saldo) },
-    lancamentos: lanc.rows.map((l) => ({
+    paginacao: paginado
+      ? {
+          inicio: opcoes.inicio ?? null, fim: opcoes.fim ?? null,
+          limite, deslocamento,
+          totalLancamentosPeriodo: Number(totalPeriodo.rows[0]?.n) || 0,
+          totalPeriodo: arredonda(Number(totalPeriodo.rows[0]?.total) || 0),
+          temMais: deslocamento + lanc.rows.length <
+            (Number(totalPeriodo.rows[0]?.n) || 0),
+        }
+      : null,
+    lancamentos: (paginado ? [...lanc.rows].reverse() : lanc.rows).map((l) => ({
       id: l.id, tipo: l.tipo, valor: Number(l.valor), descricao: l.descricao,
       pedidoCodigo: l.pedido_codigo ?? undefined, criadoEm: l.criado_em,
       autor: l.autor, turnoId: l.turno_id ?? undefined, turnoData: l.turno_data ?? undefined,
@@ -596,8 +643,8 @@ export async function listarMotoboysPlataforma(
   const params: unknown[] = [];
   if (termo) {
     if (digitos.length === 11 && cpfValido(digitos)) {
-      condicao = "WHERE c.cpf_hash = $1";
-      params.push(hashSensivel(digitos, "cpf"));
+      condicao = "WHERE c.cpf_hash IN ($1, $2)";
+      params.push(...hashesSensivel(digitos, "cpf"));
     } else if (digitos.length >= 4 && /^[\d\s()+-]+$/.test(termo)) {
       condicao = "WHERE c.telefone LIKE $1";
       params.push(`%${digitos}%`);

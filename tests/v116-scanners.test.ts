@@ -13,7 +13,7 @@ process.env.DATA_ENCRYPTION_KEY = Buffer.alloc(32, 23).toString("base64");
 test("v1.16 GCM: ida e volta com tag de 16 bytes", () => {
   const guardado = cifrar("12345678901");
   const [versao, , tagB64] = guardado.split(".");
-  assert.equal(versao, "v1");
+  assert.equal(versao, "v2"); // v1.26 HKDF: escrita v2, leitura v1 dual
   assert.equal(Buffer.from(tagB64, "base64").length, 16);
   assert.equal(decifrar(guardado), "12345678901");
 });
