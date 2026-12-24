@@ -56,3 +56,19 @@ services:
         sync: false
       - key: IFOOD_WEBHOOK_SECRET
         sync: false
+      # Documentos legais (LGPD/Termos, v1.28): identificação do
+      # controlador e do encarregado exibida em /termos e /privacidade.
+      # Preencher SÓ no painel do Render; sem valor, o texto mostra
+      # marcador honesto de "a preencher pelo responsável".
+      - key: ROTACERTA_CONTROLADOR_NOME
+        sync: false
+      - key: ROTACERTA_CONTROLADOR_DOCUMENTO
+        sync: false
+      - key: ROTACERTA_CONTROLADOR_ENDERECO
+        sync: false
+      - key: ROTACERTA_ENCARREGADO_NOME
+        sync: false
+      - key: ROTACERTA_ENCARREGADO_EMAIL
+        sync: false
+      - key: ROTACERTA_CONTATO_EMAIL
+        sync: false

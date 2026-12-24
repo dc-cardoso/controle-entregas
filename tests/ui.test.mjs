@@ -929,7 +929,12 @@ if (apkDisponivel) {
      "busca filtra as lojas");
   dP.getElementById("buscaLoja").value = "";
   wP.eval("renderLojas()");
-  await wP.eval("redefinirSenhaAdmin('l1','a1','ana@sushi.com')");
+  // v1.28: senha no modal próprio (não mais prompt) — digita e confirma.
+  const promessaRedefinir = wP.eval("redefinirSenhaAdmin('l1','a1','ana@sushi.com')");
+  await dormirP(10);
+  dP.getElementById("modalCampo").value = "senha-da-plataforma";
+  dP.getElementById("modalConfirmar").click();
+  await promessaRedefinir;
   await dormirP(30);
   ok(dP.getElementById("senhaTemporariaBox").textContent.includes("Wxyz-9876-Abcd-5432"),
      "senha temporária redefinida aparece uma vez para repassar");
@@ -949,7 +954,11 @@ if (apkDisponivel) {
   dP.getElementById("nlLat").value = "-15.830000";
   dP.getElementById("nlLng").value = "-48.120000";
   dP.getElementById("nlLat").dispatchEvent(new wP.Event("input"));
-  await wP.eval("criarLojaPlataforma()");
+  const promessaCriarLoja = wP.eval("criarLojaPlataforma()");
+  await dormirP(10);
+  dP.getElementById("modalCampo").value = "senha-da-plataforma";
+  dP.getElementById("modalConfirmar").click();
+  await promessaCriarLoja;
   await dormirP(30);
   const criacao = chamadasPlat.find(c => c.caminho === "/api/plataforma/lojas");
   ok(criacao && criacao.corpo.nomeLoja === "Nova Loja"
@@ -1684,6 +1693,193 @@ for (const [rotulo, caminho] of comApk([
   const moto126 = readFileSync(join(raiz, "web", "motoboy.html"), "utf8");
   ok(moto126.includes("Ajustes</button>") && moto126.includes("limite=50"),
      "v1.26 motoboy: aba Ajustes + extrato paginado");
+}
+
+
+// ===== v1.28: modal próprio (UI-01), abas da plataforma (UI-02), trava de label (UI-04) =====
+{
+  console.log("v1.28 (modal <dialog>, abas plataforma, label/aria):");
+  const dormir128 = ms => new Promise(r => setTimeout(r, ms));
+  const plat128 = readFileSync(join(raiz, "web", "plataforma.html"), "utf8");
+  const moto128 = readFileSync(join(raiz, "web", "motoboy.html"), "utf8");
+  // UI-01 plataforma: os 14 prompts de senha viraram modal mascarado
+  ok((plat128.match(/await pedirSenhaModal\(/g) || []).length === 14
+     && !plat128.includes("const senha = prompt(")
+     && plat128.includes('<dialog id="modalDialogo"')
+     && plat128.includes('id="modalCampo" type="password" autocomplete="current-password"'),
+     "v1.28 plataforma: 14 senhas no modal <dialog> mascarado, nenhum prompt de senha");
+  // UI-01 motoboy: os 4 diálogos nativos migrados, zero nativo restante
+  ok((moto128.match(/await confirmarModal\(/g) || []).length === 3
+     && (moto128.match(/await pedirSenhaModal\(/g) || []).length === 1
+     && !/prompt\('|confirm\('|alert\(/.test(moto128),
+     "v1.28 motoboy: 4 diálogos no modal próprio, nenhum prompt/confirm/alert nativo");
+  // UI-02: 6 abas, 8 seções, selo de suporte, grade sem corte no celular
+  ok((plat128.match(/data-aba-btn="/g) || []).length === 6
+     && (plat128.match(/<section class="bloco[^"]*"[^>]*data-aba="/g) || []).length === 8
+     && plat128.includes('id="badgeSuporte"')
+     && plat128.includes("nav.abas.abas-plataforma{grid-template-columns:repeat(3,minmax(0,1fr))")
+     && plat128.includes("nav.abas.abas-plataforma button{min-width:0;min-height:50px"),
+     "v1.28 plataforma: 6 abas/8 seções, selo Suporte, grade 3 colunas >=50px sem aba cortada");
+  // UI-04 trava: todo controle estático (input/select/textarea/button)
+  // com label associado/envolvente, aria-label/labelledby ou texto (botão).
+  for (const arq of ["painel.html", "motoboy.html", "plataforma.html"]) {
+    const dom128 = new JSDOM(readFileSync(join(raiz, "web", arq), "utf8"));
+    const d128 = dom128.window.document;
+    const controles = [...d128.querySelectorAll("input,select,textarea,button")]
+      .filter(el => el.type !== "hidden");
+    const orfaos = controles.filter(el => !(
+      (el.id && d128.querySelector(`label[for="${el.id}"]`))
+      || el.closest("label") || el.getAttribute("aria-label")
+      || el.getAttribute("aria-labelledby")
+      || (el.tagName === "BUTTON" && el.textContent.trim())));
+    ok(orfaos.length === 0,
+       `v1.28 ${arq}: ${controles.length} controles estáticos, 0 sem label/aria`
+       + (orfaos.length ? " (órfãos: " + orfaos.map(e => e.tagName + "#" + e.id).join(",") + ")" : ""));
+    dom128.window.close();
+  }
+  // Funcional plataforma: senha mascarada, Enter confirma, campo limpa;
+  // Cancelar e Esc resolvem null sem efeito; abas trocam; selo atualiza.
+  const domPlat128 = new JSDOM(plat128, {
+    url: "http://localhost/plataforma", runScripts: "dangerously", pretendToBeVisual: true,
+    beforeParse(window) {
+      window.scrollTo = () => {};
+      window.fetch = async (caminho) => {
+        let corpo = { erro: "Faça login" }, status = 401;
+        if (String(caminho).includes("/api/plataforma/suporte/mensagens")) {
+          status = 200;
+          corpo = { naoLidas: 2, mensagens: [
+            { id: "s1", contaMotoboyId: "c1", nome: "Motoboy Teste", telefone: "61999990000",
+              texto: "revisem minha conta", criadaEm: "2026-12-24T12:00:00.000Z",
+              contaBloqueada: true, lidaEm: null },
+            { id: "s2", contaMotoboyId: "c1", nome: "Motoboy Teste", telefone: "61999990000",
+              texto: "segunda mensagem", criadaEm: "2026-12-24T12:05:00.000Z",
+              contaBloqueada: true, lidaEm: null },
+          ] };
+        }
+        return { ok: status === 200, status, headers: { get: () => null },
+                 json: async () => corpo };
+      };
+    },
+  });
+  const wP = domPlat128.window, dP = wP.document;
+  await dormir128(40);
+  const promessaSenha = wP.eval("pedirSenhaModal('Confirme sua senha da plataforma:')");
+  await dormir128(10);
+  const campoSenha = dP.getElementById("modalCampo");
+  ok(dP.getElementById("modalDialogo").hasAttribute("open")
+     && campoSenha.type === "password"
+     && campoSenha.autocomplete === "current-password"
+     && dP.activeElement === campoSenha,
+     "v1.28 modal plataforma: abre mascarado, autocomplete certo, foco no campo");
+  campoSenha.value = "segredo-de-teste";
+  campoSenha.dispatchEvent(new wP.KeyboardEvent("keydown",
+    { key: "Enter", bubbles: true, cancelable: true }));
+  ok((await promessaSenha) === "segredo-de-teste" && campoSenha.value === ""
+     && !dP.getElementById("modalDialogo").hasAttribute("open"),
+     "v1.28 modal plataforma: Enter confirma, campo apagado ao fechar");
+  const promessaCancelar = wP.eval("pedirSenhaModal('Confirme:')");
+  await dormir128(10);
+  dP.getElementById("modalCampo").value = "nao-vai";
+  dP.getElementById("modalCancelar").click();
+  ok((await promessaCancelar) === null && dP.getElementById("modalCampo").value === "",
+     "v1.28 modal plataforma: Cancelar resolve null e apaga a senha");
+  const promessaEsc = wP.eval("pedirSenhaModal('Confirme:')");
+  await dormir128(10);
+  dP.getElementById("modalDialogo").dispatchEvent(new wP.KeyboardEvent("keydown",
+    { key: "Escape", bubbles: true, cancelable: true }));
+  ok((await promessaEsc) === null, "v1.28 modal plataforma: Esc cancela sem efeito");
+  wP.eval("trocarAba('suporte')");
+  const secoesAtivas = [...dP.querySelectorAll("section.bloco[data-aba].ativa")];
+  ok(secoesAtivas.length === 1 && secoesAtivas[0].dataset.aba === "suporte"
+     && dP.querySelector('[data-aba-btn="suporte"]').getAttribute("aria-selected") === "true"
+     && dP.querySelector('[data-aba-btn="lojas"]').getAttribute("aria-selected") === "false",
+     "v1.28 abas plataforma: Suporte a um toque, só a seção ativa aparece");
+  wP.eval("trocarAba('ajustes')");
+  ok([...dP.querySelectorAll("section.bloco[data-aba].ativa")].length === 3,
+     "v1.28 abas plataforma: Ajustes reúne Minha senha + Aparência + Sessão");
+  await wP.eval("carregarMensagensSuporte()");
+  const selo128 = dP.getElementById("badgeSuporte");
+  ok(selo128.hidden === false && selo128.textContent === "2",
+     "v1.28 abas plataforma: selo de não lidas do Suporte = 2");
+  for (const tema of ["claro", "escuro", "automatico"]) {
+    dP.documentElement.dataset.tema = tema;
+    ok(plat128.includes(`html[data-tema="${tema}"]`) || tema === "automatico",
+       `v1.28 plataforma tema ${tema}: variáveis do tema presentes p/ modal/abas`);
+  }
+  wP.close();
+  // Funcional motoboy: destrutiva foca Cancelar; cancelar não sai da loja.
+  const domMoto128 = new JSDOM(moto128, {
+    url: "http://localhost/motoboy.html", runScripts: "dangerously", pretendToBeVisual: true,
+    beforeParse(window) {
+      window.scrollTo = () => {};
+      window.fetch = async () => ({ ok: false, status: 401,
+        headers: { get: () => null }, json: async () => ({ erro: "Faça login" }) });
+    },
+  });
+  const wM = domMoto128.window, dM = wM.document;
+  await dormir128(40);
+  const promessaMoto = wM.eval(
+    "confirmarModal('Sair da loja?', {perigo:true, focoCancelar:true, textoConfirmar:'Sair'})");
+  await dormir128(10);
+  ok(dM.activeElement === dM.getElementById("modalCancelar"),
+     "v1.28 modal motoboy: destrutiva com foco inicial em Cancelar");
+  dM.getElementById("modalCancelar").click();
+  ok((await promessaMoto) === false, "v1.28 modal motoboy: Cancelar resolve false");
+  wM.close();
+}
+
+
+// ===== v1.28 LGPD/Termos: banner de aceite painel+motoboy =====
+{
+  console.log("v1.28 LGPD (aceite Termos/Privacidade):");
+  const dormirL = ms => new Promise(r => setTimeout(r, ms));
+  const painelL = readFileSync(join(raiz, "web", "painel.html"), "utf8");
+  const motoL = readFileSync(join(raiz, "web", "motoboy.html"), "utf8");
+  for (const [nome, html] of [["painel", painelL], ["motoboy", motoL]]) {
+    ok(html.includes('id="aceiteDocumentos"')
+       && html.includes('id="aceiteDocsCheck"')
+       && !/id="aceiteDocsCheck"[^>]*\schecked[\s>]/.test(html)
+       && html.includes('id="btnAceitarDocs" disabled')
+       && html.includes('href="/termos"') && html.includes('href="/privacidade"')
+       && html.includes("renderAceiteDocumentos()")
+       && html.includes("'/api/aceite-documentos'"),
+       `v1.28 LGPD ${nome}: banner com links, checkbox não pré-marcado, botão travado até marcar`);
+  }
+  ok(painelL.includes('id="cadAceiteDocs"')
+     && painelL.includes("aceiteDocumentos:true, versaoDocumentos: await versaoDocumentosAtual()"),
+     "v1.28 LGPD painel: cadastro de loja exige aceite e envia a versão vigente");
+  ok((motoL.match(/versaoDocumentos: await versaoDocumentosAtual\(\)/g) || []).length === 2,
+     "v1.28 LGPD motoboy: cadastro e completar identificação enviam a versão vigente");
+  // Funcional motoboy: banner aparece sem aceite, marcar destrava, adiar esconde.
+  const domL = new JSDOM(motoL, {
+    url: "http://localhost/motoboy.html", runScripts: "dangerously", pretendToBeVisual: true,
+    beforeParse(window) {
+      window.scrollTo = () => {};
+      window.fetch = async () => ({ ok: false, status: 401,
+        headers: { get: () => null }, json: async () => ({ erro: "Faça login" }) });
+    },
+  });
+  const wL = domL.window, dL = wL.document;
+  await dormirL(40);
+  wL.eval("dados = { documentosLegais: { aceito: false, versao: '2026-12-24-v3' } }; renderAceiteDocumentos();");
+  ok(dL.getElementById("aceiteDocumentos").style.display === "block"
+     && dL.getElementById("aceiteVersao").textContent.includes("2026-12-24-v3")
+     && dL.getElementById("btnAceitarDocs").disabled === true,
+     "v1.28 LGPD motoboy: banner visível sem aceite, botão desabilitado");
+  const checkL = dL.getElementById("aceiteDocsCheck");
+  checkL.checked = true;
+  checkL.dispatchEvent(new wL.Event("change", { bubbles: true }));
+  ok(dL.getElementById("btnAceitarDocs").disabled === false,
+     "v1.28 LGPD motoboy: marcar o checkbox destrava o aceite");
+  wL.eval("adiarAceiteDocumentos()");
+  ok(dL.getElementById("aceiteDocumentos").style.display === "none",
+     "v1.28 LGPD motoboy: 'Agora não' esconde sem apagar extrato/saldo");
+  for (const tema of ["claro", "escuro", "automatico"]) {
+    dL.documentElement.dataset.tema = tema;
+    ok(motoL.includes(`html[data-tema="${tema}"]`) || tema === "automatico",
+       `v1.28 LGPD motoboy tema ${tema}: variáveis do tema p/ banner`);
+  }
+  wL.close();
 }
 
 console.log(`\nUI: ${passou} passaram, ${falhou} falharam` + (puladosApk ? `, ${puladosApk} seções do APK puladas (repo irmão ausente)` : ""));

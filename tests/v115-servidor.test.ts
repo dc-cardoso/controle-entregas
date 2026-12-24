@@ -48,7 +48,7 @@ let tokenLoja = "", tokenMoto = "", codigo = "";
 test("preparação: loja e motoboy vinculado", async () => {
   const loja = await chamar("/api/lojas/cadastro", {
     metodo: "POST",
-    corpo: { nomeLoja: "Loja V115", nomeAdmin: "Admin",
+    corpo: { aceiteDocumentos: true, versaoDocumentos: "2026-12-24-v3", nomeLoja: "Loja V115", nomeAdmin: "Admin",
       emailAdmin: "v115@loja.com", senhaAdmin: "senhaForte123",
       lat: -15.82, lng: -48.1 },
   });

@@ -75,3 +75,6 @@ criado pelo dono pela interface).
 | Guardas da suíte PostgreSQL real (confirmação explícita, destino sem credencial, regex estrita, sem fallback) | `tests-integracao/guarda-banco-teste.ts` | `tests/v127-enxuta.test.ts` |
 | Exportação de motoboys sem `SELECT *`, relatório idêntico, ilegível marcado | `src/exportacao-motoboys.ts` | `tests/v127-enxuta.test.ts`, `tests/v119-assinatura-exportacao.test.ts` |
 | CI no GitHub a cada push (qualidade + PostgreSQL real + scanners) | `.github/workflows/ci.yml` (dono, pela interface) | workflow no GitHub; mesmos comandos locais |
+| Senha da plataforma mascarada em modal próprio; abas da plataforma com selo de suporte; nenhum controle sem label/aria | `web/plataforma.html`, `web/motoboy.html` | `tests/ui.test.mjs`, `tests/v128-modal-abas.test.ts` |
+| Typecheck valida também a suíte PostgreSQL; build de produção sem testes | `tsconfig.json`, `tsconfig.build.json`, `scripts/build.mjs` | `tests/v128-modal-abas.test.ts`, CI |
+| Termos/Privacidade públicos versionados + aceite obrigatório antes de operar (extrato visível sem aceite, rota despachada conclui, APK antigo recusado com caminho) | `src/documentos-legais.ts`, `src/server.ts` (gate + `/termos` + `/privacidade`), `src/db.ts` (migração 23 `aceites_documentos`), `web/painel.html`, `web/motoboy.html` | `tests/v128-lgpd-termos.test.ts`, `tests/ui.test.mjs` |

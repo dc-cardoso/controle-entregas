@@ -432,6 +432,35 @@ document.documentElement.dataset.tema=__t;}catch(e){}</script>
     nav.abas button{flex:1 1 0;min-width:0;padding:8px 2px;font-size:11px;gap:2px}
     nav.abas button svg{width:18px;height:18px}
   }
+
+  /* ===== v1.28 UI-01: modal próprio (<dialog>) no lugar de prompt/confirm ===== */
+  .modal-dialogo{width:min(94vw,440px)}
+  .modal-dialogo h2{margin:0 0 8px;font-size:20px;letter-spacing:-.01em}
+  .modal-dialogo p{white-space:pre-line;color:var(--texto);margin:0 0 14px}
+  .modal-dialogo input{width:100%}
+  .modal-acoes{display:flex;gap:10px;margin-top:18px}
+  .modal-acoes button{flex:1;min-height:48px}
+
+  /* ===== v1.28 UI-02: abas da plataforma (padrão data-aba) =====
+     8 seções em 6 abas (Ajustes reúne Minha senha + Aparência + Sessão).
+     Grade que quebra em 3 colunas no celular: nenhuma aba cortada e
+     Suporte/Motoboys a um toque, sem rolagem longa. */
+  nav.abas.abas-plataforma{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));
+    gap:8px;margin:0 0 14px;position:static;padding:0;background:transparent;border:0}
+  nav.abas.abas-plataforma button{min-width:0;min-height:50px;border:1.5px solid var(--linha);
+    background:var(--cartao);color:var(--suave);border-radius:999px;padding:8px 6px;
+    font-weight:800;font-size:13.5px;display:inline-flex;align-items:center;gap:6px;
+    justify-content:center;white-space:normal;position:relative}
+  nav.abas.abas-plataforma button.ativa{background:var(--tinta);border-color:var(--tinta);color:#eef6f2}
+  nav.abas.abas-plataforma .badge{background:var(--sinal);color:#2b1d00;border-radius:999px;
+    min-width:22px;height:22px;display:inline-flex;align-items:center;justify-content:center;
+    font-size:12.5px;font-weight:850;padding:0 6px}
+  section.bloco[data-aba]{display:none}
+  section.bloco[data-aba].ativa{display:block}
+  @media(max-width:760px){
+    nav.abas.abas-plataforma{grid-template-columns:repeat(3,minmax(0,1fr));position:static}
+    main{padding-bottom:calc(28px + env(safe-area-inset-bottom,0px))}
+  }
 </style>
 
 </head>
@@ -475,11 +504,21 @@ document.documentElement.dataset.tema=__t;}catch(e){}</script>
     <small>Você não precisa relogar no uso normal: a sessão só expira após 30 dias sem usar. Desmarque em computador compartilhado.</small></span></label>
   <button class="primario" id="btnEntrar" onclick="entrar()">Entrar</button>
   <p id="loginErro"></p>
+  <p class="muted" style="margin-top:12px"><a href="/termos" target="_blank" rel="noopener">Termos de Uso</a> · <a href="/privacidade" target="_blank" rel="noopener">Aviso de Privacidade</a></p>
+
 </div>
 
 <main id="app">
+  <nav class="abas abas-plataforma" role="tablist" aria-label="Seções da plataforma">
+    <button role="tab" data-aba-btn="lojas" class="ativa" aria-selected="true" onclick="trocarAba('lojas')">Lojas</button>
+    <button role="tab" data-aba-btn="pagamentos" aria-selected="false" onclick="trocarAba('pagamentos')">Pagamentos</button>
+    <button role="tab" data-aba-btn="rotas" aria-selected="false" onclick="trocarAba('rotas')">Rotas</button>
+    <button role="tab" data-aba-btn="suporte" aria-selected="false" onclick="trocarAba('suporte')">Suporte <span class="badge" id="badgeSuporte" hidden>0</span></button>
+    <button role="tab" data-aba-btn="motoboys" aria-selected="false" onclick="trocarAba('motoboys')">Motoboys</button>
+    <button role="tab" data-aba-btn="ajustes" aria-selected="false" onclick="trocarAba('ajustes')">Ajustes</button>
+  </nav>
 
-  <section class="bloco" id="blocoMinhaSenha" style="display:none">
+  <section class="bloco" id="blocoMinhaSenha" data-aba="ajustes">
     <h2>Minha senha</h2>
     <p class="desc">Trocar a senha derruba suas sessões nos outros aparelhos na hora.</p>
     <div class="linha-form">
@@ -490,7 +529,7 @@ document.documentElement.dataset.tema=__t;}catch(e){}</script>
     <p id="minhaSenhaErro" style="color:var(--alerta);font-weight:600;min-height:1.2em"></p>
   </section>
 
-  <section class="bloco">
+  <section class="bloco ativa" data-aba="lojas">
     <h2>Lojas <span class="muted" id="resumoLojas"></span></h2>
     <p class="desc" id="descCadastro"></p>
     <div class="linha-form">
@@ -525,7 +564,7 @@ document.documentElement.dataset.tema=__t;}catch(e){}</script>
     <div id="listaLojas" style="margin-top:14px"></div>
   </section>
 
-  <section class="bloco" id="blocoExtratoPagamentos">
+  <section class="bloco" id="blocoExtratoPagamentos" data-aba="pagamentos">
     <h2>Extrato de pagamentos</h2>
     <p class="desc">Pagamentos de assinatura de todas as lojas: data, loja, valor, forma, período renovado e quem confirmou.</p>
     <div class="linha-form">
@@ -545,7 +584,7 @@ document.documentElement.dataset.tema=__t;}catch(e){}</script>
     <div id="listaPagamentos" style="overflow-x:auto"></div>
   </section>
 
-  <section class="bloco" id="blocoRotasPorLoja">
+  <section class="bloco" id="blocoRotasPorLoja" data-aba="rotas">
     <h2>Lojas e rotas realizadas</h2>
     <p class="desc" id="rotasDefinicao">Rota realizada = entrega concluída (pedido entregue) no período. Pedido cancelado, devolvido ou não devolvido não conta.</p>
     <div class="linha-form">
@@ -567,13 +606,13 @@ document.documentElement.dataset.tema=__t;}catch(e){}</script>
     <div id="listaRotasPorLoja" style="overflow-x:auto"></div>
   </section>
 
-  <section class="bloco">
+  <section class="bloco" data-aba="suporte">
     <h2>Mensagens ao suporte <span class="muted" id="resumoSuporte"></span></h2>
     <p class="desc">Mensagens de motoboys com a conta bloqueada, pedindo revisão. Abra a ficha do motoboy para desbloquear se for o caso.</p>
     <div id="listaSuporte"></div>
   </section>
 
-  <section class="bloco">
+  <section class="bloco" data-aba="motoboys">
     <h2>Motoboys <span class="muted" id="resumoMotoboys"></span></h2>
     <p class="desc">Base única de motoboys. Busque por nome, telefone ou CPF completo. Dados sensíveis aparecem mascarados; a identificação completa exige motivo e sua senha, e a visualização fica registrada.</p>
     <div class="linha-form">
@@ -593,7 +632,7 @@ document.documentElement.dataset.tema=__t;}catch(e){}</script>
     <div id="listaMotoboys" style="margin-top:14px"></div>
     <div id="fichaMotoboy" style="margin-top:14px"></div>
   </section>
-  <section class="bloco">
+  <section class="bloco" data-aba="ajustes">
     <h2>Aparência</h2>
     <p class="desc">Tema do aplicativo neste aparelho.</p>
     <div class="tema-opcoes" role="group" aria-label="Tema: claro, escuro ou automático">
@@ -602,7 +641,7 @@ document.documentElement.dataset.tema=__t;}catch(e){}</script>
       <button type="button" data-tema-opcao="automatico" onclick="definirTema('automatico')">Automático</button>
     </div>
   </section>
-  <section class="bloco">
+  <section class="bloco" data-aba="ajustes">
     <h2>Sessão</h2>
     <div class="linha-form">
       <button class="sec" onclick="sair()">Sair</button>
@@ -610,6 +649,19 @@ document.documentElement.dataset.tema=__t;}catch(e){}</script>
     </div>
   </section>
 </main>
+<dialog id="modalDialogo" class="modal-dialogo" aria-labelledby="modalTitulo" aria-describedby="modalTexto"
+  onkeydown="modalTecla(event)" oncancel="event.preventDefault();modalCancelarClique()" onclick="modalCliqueFundo(event)">
+  <h2 id="modalTitulo">Confirmar</h2>
+  <p id="modalTexto"></p>
+  <div id="modalCampoWrap" hidden>
+    <label class="rotulo-campo" id="modalCampoRotulo" for="modalCampo">Sua senha</label>
+    <input id="modalCampo" type="password" autocomplete="current-password" maxlength="128" aria-label="Sua senha">
+  </div>
+  <div class="modal-acoes">
+    <button type="button" class="sec" id="modalCancelar" onclick="modalCancelarClique()">Cancelar</button>
+    <button type="button" class="primario" id="modalConfirmar" onclick="modalConfirmarClique()">Confirmar</button>
+  </div>
+</dialog>
 <div id="toast" role="status"></div>
 
 <script src="vendor/leaflet.js"></script>
@@ -658,6 +710,76 @@ function toast(msg, erro){
   const t = $('toast'); t.textContent = msg;
   t.className = 'mostra' + (erro ? ' erro' : '');
   clearTimeout(toastTimer); toastTimer = setTimeout(()=>{ t.className=''; }, 4200);
+}
+
+// ---- v1.28 UI-01: modal próprio (<dialog>) ----
+// Substitui prompt()/confirm() nos fluxos migrados: senha mascarada
+// (type=password), foco no campo (ou em Cancelar nas destrutivas), Esc e
+// Cancelar sem efeito, Enter confirma. A senha vive só no campo e é
+// apagada ao fechar — nunca em log nem persistida.
+let modalResolver = null, modalComCampo = false, modalFocoAnterior = null;
+function fecharModal(valor){
+  if(!modalResolver) return;
+  const resolver = modalResolver; modalResolver = null;
+  const campo = $('modalCampo'); if(campo) campo.value = '';
+  const dlg = $('modalDialogo');
+  try{ if(dlg.open && dlg.close) dlg.close(); }catch(e){}
+  dlg.removeAttribute('open');
+  if(modalFocoAnterior && modalFocoAnterior.focus) modalFocoAnterior.focus();
+  modalFocoAnterior = null;
+  resolver(valor);
+}
+function abrirModal(opcoes){
+  return new Promise(resolve => {
+    if(modalResolver){ resolve(opcoes.campo ? null : false); return; }
+    modalResolver = resolve;
+    modalComCampo = !!opcoes.campo;
+    modalFocoAnterior = document.activeElement;
+    $('modalTitulo').textContent = opcoes.titulo || 'Confirmar';
+    $('modalTexto').textContent = opcoes.texto || '';
+    const campo = $('modalCampo');
+    $('modalCampoWrap').hidden = !modalComCampo;
+    campo.value = '';
+    campo.type = opcoes.tipoCampo || 'password';
+    campo.autocomplete = opcoes.autocomplete || 'current-password';
+    $('modalCampoRotulo').textContent = opcoes.rotuloCampo || 'Sua senha';
+    const confirmar = $('modalConfirmar');
+    confirmar.textContent = opcoes.textoConfirmar || 'Confirmar';
+    confirmar.className = opcoes.perigo ? 'perigo' : 'primario';
+    const dlg = $('modalDialogo');
+    try{
+      if(typeof dlg.showModal === 'function' && !dlg.open) dlg.showModal();
+      else dlg.setAttribute('open','');
+    }catch(e){ dlg.setAttribute('open',''); }
+    const alvo = modalComCampo ? campo
+      : (opcoes.focoCancelar ? $('modalCancelar') : confirmar);
+    setTimeout(()=>alvo.focus(), 0);
+  });
+}
+function confirmarModal(texto, opcoes){
+  const o = opcoes || {};
+  return abrirModal({titulo:o.titulo || 'Confirmar', texto,
+    textoConfirmar:o.textoConfirmar, perigo:o.perigo, focoCancelar:o.focoCancelar});
+}
+function pedirSenhaModal(texto){
+  return abrirModal({titulo:'Confirmar senha', texto, campo:true,
+    tipoCampo:'password', autocomplete:'current-password',
+    rotuloCampo:'Sua senha', textoConfirmar:'Confirmar'});
+}
+function modalConfirmarClique(){ fecharModal(modalComCampo ? $('modalCampo').value : true); }
+function modalCancelarClique(){ fecharModal(modalComCampo ? null : false); }
+function modalTecla(event){
+  if(event.key === 'Escape'){ event.preventDefault(); modalCancelarClique(); }
+  else if(event.key === 'Enter' && event.target === $('modalCampo')){
+    event.preventDefault(); modalConfirmarClique();
+  }
+}
+function modalCliqueFundo(event){
+  const dlg = $('modalDialogo');
+  if(event.target !== dlg) return;
+  const r = dlg.getBoundingClientRect();
+  if(event.clientX < r.left || event.clientX > r.right
+     || event.clientY < r.top || event.clientY > r.bottom) modalCancelarClique();
 }
 function aparelhoId(){
   let id = localStorage.getItem('rotacerta_aparelho_id');
@@ -830,7 +952,7 @@ async function confirmarPagamentoRenovar(lojaId){
 async function pausarServico(lojaId, nome){
   const motivo = prompt('Pausar o serviço da loja "' + nome + '" agora?\n\nA loja verá "serviço pausado, favor entrar em contato com o administrador" e não conseguirá operar. Dados, extrato e acertos dos motoboys ficam preservados.\n\nMotivo (opcional):');
   if(motivo === null) return;
-  const senha = prompt('Para confirmar, digite a SUA senha da plataforma:');
+  const senha = await pedirSenhaModal('Para confirmar, digite a SUA senha da plataforma:');
   if(!senha) return;
   try{
     await api('/api/plataforma/lojas/' + lojaId + '/assinatura/pausar','POST',
@@ -899,7 +1021,7 @@ async function baixarArquivo(blob, nome){
 async function exportarMotoboys(formato){
   const cpfCompleto = $('exportarCpfCompleto').checked;
   if(cpfCompleto && !confirm('Exportar com CPF COMPLETO de todos os motoboys?\n\nÉ dado sensível: guarde o arquivo com cuidado. A exportação fica registrada.')) return;
-  const senha = prompt('Confirme sua senha da plataforma para exportar a lista de motoboys:');
+  const senha = await pedirSenhaModal('Confirme sua senha da plataforma para exportar a lista de motoboys:');
   if(!senha) return;
   try{
     const r = await fetch('/api/plataforma/motoboys/exportar',{
@@ -949,7 +1071,7 @@ function limparFiltroPagamentos(){
   carregarExtratoPagamentos();
 }
 async function exportarExtratoPagamentos(formato){
-  const senha = prompt('Confirme sua senha da plataforma para exportar o extrato de pagamentos:');
+  const senha = await pedirSenhaModal('Confirme sua senha da plataforma para exportar o extrato de pagamentos:');
   if(!senha) return;
   try{
     const r = await fetch('/api/plataforma/pagamentos/exportar',{
@@ -997,6 +1119,7 @@ function prepararRelatoriosAdmin(){
 }
 
 function mostrarSenhaTemporaria(titulo, login, senha){
+  trocarAba('lojas');
   $('senhaTemporariaBox').innerHTML = `
     <div class="senha-temp" role="alert">
       <b>${esc(titulo)}</b><br>
@@ -1013,7 +1136,7 @@ function copiarSenhaTemporaria(){
 }
 async function desativarLoja(id, nome){
   if(!confirm('Desativar a loja "' + nome + '"?\n\nNinguém da loja conseguirá entrar, as sessões da loja caem na hora (motoboys mantêm a conta e podem trabalhar em outra loja) e nenhum pedido será despachado. Os dados ficam preservados e você pode reativar quando quiser.')) return;
-  const senha = prompt('Para confirmar, digite a SUA senha da plataforma:');
+  const senha = await pedirSenhaModal('Para confirmar, digite a SUA senha da plataforma:');
   if(!senha) return;
   try{
     const r = await api('/api/plataforma/lojas/' + id + '/desativar','POST',{confirmar:true, senhaConfirmacao:senha});
@@ -1034,7 +1157,7 @@ async function criarAdmin(lojaId){
     toast('E-mail (login) inválido.', true);
     $('novoAdminLogin-' + lojaId).focus(); return;
   }
-  const senha = prompt('Confirme sua senha da plataforma para criar o administrador:');
+  const senha = await pedirSenhaModal('Confirme sua senha da plataforma para criar o administrador:');
   if(senha===null) return;
   try{
     const r = await api('/api/plataforma/lojas/' + lojaId + '/administradores','POST',{
@@ -1046,7 +1169,7 @@ async function criarAdmin(lojaId){
 }
 async function redefinirSenhaAdmin(lojaId, adminId, login){
   if(!confirm('Redefinir a senha de ' + login + '? As sessões dele caem e ele entra com uma senha temporária nova.')) return;
-  const senha = prompt('Confirme sua senha da plataforma para redefinir a senha dele:');
+  const senha = await pedirSenhaModal('Confirme sua senha da plataforma para redefinir a senha dele:');
   if(senha===null) return;
   try{
     const r = await api('/api/plataforma/lojas/' + lojaId + '/administradores/' + adminId + '/redefinir-senha','POST',{senhaConfirmacao:senha});
@@ -1056,7 +1179,7 @@ async function redefinirSenhaAdmin(lojaId, adminId, login){
 }
 async function desativarAdmin(lojaId, adminId, nome){
   if(!confirm('Desativar o administrador ' + nome + '? Ele não entra mais e as sessões dele caem na hora.')) return;
-  const senha = prompt('Confirme sua senha da plataforma para desativar o administrador:');
+  const senha = await pedirSenhaModal('Confirme sua senha da plataforma para desativar o administrador:');
   if(senha===null) return;
   try{ await api('/api/plataforma/lojas/' + lojaId + '/administradores/' + adminId + '/desativar','POST',{senhaConfirmacao:senha}); toast('Administrador desativado.'); carregar(); }
   catch(e){ toast(e.message, true); }
@@ -1065,15 +1188,25 @@ async function reativarAdmin(lojaId, adminId){
   try{ await api('/api/plataforma/lojas/' + lojaId + '/administradores/' + adminId + '/reativar','POST',{}); toast('Administrador reativado.'); carregar(); }
   catch(e){ toast(e.message, true); }
 }
+// ---- v1.28 UI-02: abas da plataforma (mesmo padrão data-aba das outras telas) ----
+let abaAtualPlat = 'lojas';
+function trocarAba(nome){
+  abaAtualPlat = nome;
+  document.querySelectorAll('[data-aba]').forEach(el=>el.classList.toggle('ativa', el.dataset.aba===nome));
+  document.querySelectorAll('[data-aba-btn]').forEach(el=>{
+    el.classList.toggle('ativa', el.dataset.abaBtn===nome);
+    el.setAttribute('aria-selected', el.dataset.abaBtn===nome ? 'true' : 'false');
+  });
+  window.scrollTo({top:0});
+}
 function alternarMinhaSenha(){
-  const b = $('blocoMinhaSenha');
-  b.style.display = b.style.display === 'none' ? 'block' : 'none';
+  trocarAba('ajustes');
+  setTimeout(()=>$('senhaAtual').focus(), 0);
 }
 async function trocarMinhaSenha(){
   try{
     await api('/api/plataforma/minha-senha','POST',{senhaAtual:$('senhaAtual').value, novaSenha:$('senhaNova').value});
     $('senhaAtual').value=''; $('senhaNova').value=''; $('minhaSenhaErro').textContent='';
-    $('blocoMinhaSenha').style.display='none';
     toast('Senha alterada. Outras sessões foram encerradas.');
   }catch(e){ $('minhaSenhaErro').textContent = e.message; }
 }
@@ -1114,7 +1247,7 @@ async function criarLojaPlataforma(){
     : validarCoordenadas($('nlLat').value, $('nlLng').value); // D4: sem marcação, recusa
   if(!local.ok){ $('nlLocalErro').textContent = local.erro;
     $(local.campo==='lng' ? 'nlLng' : 'nlLat').focus(); return; }
-  const senha = prompt('Confirme sua senha da plataforma para criar a loja:');
+  const senha = await pedirSenhaModal('Confirme sua senha da plataforma para criar a loja:');
   if(senha===null) return;
   try{
     const r = await api('/api/plataforma/lojas','POST',{
@@ -1396,13 +1529,14 @@ async function abrirFichaMotoboy(id){
           : `<button class="perigo mini" onclick="alternarBloqueioMotoboy('${c.id}',${escJs(c.nome)},true)">Bloquear motoboy</button>`}
         <button class="perigo mini" onclick="anonimizarMotoboy('${c.id}',${escJs(c.nome)})">Anonimizar (LGPD)</button>
       </div></div>`;
+    trocarAba('motoboys');
     $('fichaMotoboy').scrollIntoView({behavior:'smooth'});
   }catch(e){ toast(e.message,true); }
 }
 async function verDadosSensiveis(id, nome){
   const motivo = prompt('Motivo para ver a identificação completa de ' + nome + ' (fica registrado):');
   if(!motivo) return;
-  const senha = prompt('Confirme sua senha da plataforma:');
+  const senha = await pedirSenhaModal('Confirme sua senha da plataforma:');
   if(senha===null) return;
   try{
     const d = await api('/api/plataforma/motoboys/' + id + '/dados-sensiveis','POST',
@@ -1418,7 +1552,7 @@ async function verDadosSensiveis(id, nome){
 }
 async function resetarSenhaMotoboy(id, nome){
   if(!confirm('Resetar a senha de ' + nome + '? As sessões dele caem e ele entra com a temporária, trocando no primeiro login.')) return;
-  const senha = prompt('Confirme sua senha da plataforma para resetar a senha dele:');
+  const senha = await pedirSenhaModal('Confirme sua senha da plataforma para resetar a senha dele:');
   if(senha===null) return;
   try{
     const d = await api('/api/plataforma/motoboys/' + id + '/redefinir-senha','POST',{senhaConfirmacao:senha});
@@ -1433,7 +1567,7 @@ async function trocarTelefoneMotoboy(id, nome){
   if(semPais.length < 10 || semPais.length > 11){
     toast('Telefone inválido: digite o telefone com DDD.', true); return;
   }
-  const senha = prompt('Confirme sua senha da plataforma para trocar o telefone dele:');
+  const senha = await pedirSenhaModal('Confirme sua senha da plataforma para trocar o telefone dele:');
   if(senha===null) return;
   try{
     const d = await api('/api/plataforma/motoboys/' + id + '/telefone','POST',{telefone, senhaConfirmacao:senha});
@@ -1445,7 +1579,7 @@ async function alternarContaMotoboy(id, reativar){
   let corpo = {};
   if(!reativar){
     if(!confirm('Desativar esta conta? O login é bloqueado e as sessões caem. Vínculos e histórico ficam.')) return;
-    const senha = prompt('Confirme sua senha da plataforma:');
+    const senha = await pedirSenhaModal('Confirme sua senha da plataforma:');
     if(senha===null) return;
     corpo = { senhaConfirmacao: senha };
   }
@@ -1462,6 +1596,11 @@ async function carregarMensagensSuporte(){
   const msgs = d.mensagens || [];
   $('resumoSuporte').textContent = d.naoLidas
     ? '(' + d.naoLidas + ' não lida(s))' : (msgs.length ? '(' + msgs.length + ')' : '');
+  const seloSuporte = $('badgeSuporte');
+  if(seloSuporte){
+    seloSuporte.textContent = String(d.naoLidas || 0);
+    seloSuporte.hidden = !(d.naoLidas > 0);
+  }
   $('listaSuporte').innerHTML = msgs.map(m=>`
     <div class="motoboy"><div class="cab">
       <span class="nome">${esc(m.nome)}</span>
@@ -1490,7 +1629,7 @@ async function alternarBloqueioMotoboy(id, nome, bloquear){
     if(motivo===null) return;
     corpo.motivo = motivo;
   }else if(!confirm('Desbloquear ' + nome + '? Ele volta a entrar com a mesma senha, histórico e saldo.')) return;
-  const senha = prompt('Confirme sua senha da plataforma para ' +
+  const senha = await pedirSenhaModal('Confirme sua senha da plataforma para ' +
     (bloquear ? 'bloquear' : 'desbloquear') + ' este motoboy:');
   if(senha===null) return;
   corpo.senhaConfirmacao = senha;
@@ -1503,7 +1642,7 @@ async function alternarBloqueioMotoboy(id, nome, bloquear){
 }
 async function anonimizarMotoboy(id, nome){
   if(!confirm('Anonimizar ' + nome + '? Nome, CPF, telefone e endereço são apagados para sempre. Lançamentos ficam sem identificação. Não dá para desfazer.')) return;
-  const senha = prompt('Confirme sua senha da plataforma:');
+  const senha = await pedirSenhaModal('Confirme sua senha da plataforma:');
   if(senha===null) return;
   try{
     const d = await api('/api/plataforma/motoboys/' + id + '/anonimizar','POST',

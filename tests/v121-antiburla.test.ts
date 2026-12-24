@@ -41,7 +41,7 @@ async function auditoria(acao: string) {
 }
 
 test("setup: loja, motoboy ativo, rota despachada", async () => {
-  const loja = await chamar("/api/lojas/cadastro", { metodo: "POST", corpo: {
+  const loja = await chamar("/api/lojas/cadastro", { metodo: "POST", corpo: { aceiteDocumentos: true, versaoDocumentos: "2026-12-24-v3",
     nomeLoja: "Loja AntiBurla", nomeAdmin: "Ana", emailAdmin: "ana@antiburla.com",
     senhaAdmin: "senhaForte123", lat: -15.82, lng: -48.1 } });
   assert.equal(loja.status, 201, JSON.stringify(loja.dados));
@@ -51,7 +51,7 @@ test("setup: loja, motoboy ativo, rota despachada", async () => {
     cpf: "529.982.247-25", dataNascimento: "1995-04-12",
     endereco: { logradouro: "QNM 05", numero: "12", bairro: "Ceilândia",
       cidade: "Brasília", uf: "DF", cep: "72215-000" },
-    placa: "ABC1D23", senha: "senhaForte123", aceiteTermos: true,
+    placa: "ABC1D23", senha: "senhaForte123", aceiteTermos: true, versaoDocumentos: "2026-12-24-v3",
     aparelhoId: "aparelho-1" } });
   assert.equal(moto.status, 201, JSON.stringify(moto.dados));
   tokenMoto = moto.dados.token;

@@ -186,11 +186,11 @@ test("P2-4 cadastro duplicado: resposta genérica indistinguível", async () => 
   };
   const dupEmail = await chamar("/api/lojas/cadastro", {
     metodo: "POST",
-    corpo: { ...corpoLoja, emailAdmin: "admin@loja.demo" },
+    corpo: { aceiteDocumentos: true, versaoDocumentos: "2026-12-24-v3", ...corpoLoja, emailAdmin: "admin@loja.demo" },
   });
   const dupMerchant = await chamar("/api/lojas/cadastro", {
     metodo: "POST",
-    corpo: {
+    corpo: { aceiteDocumentos: true, versaoDocumentos: "2026-12-24-v3",
       ...corpoLoja, emailAdmin: "novo-admin@teste.local",
       ifoodMerchantId: "merchant-duplicado-teste",
     },
@@ -207,7 +207,7 @@ test("P2-4 cadastro duplicado: resposta genérica indistinguível", async () => 
       logradouro: "Rua X", numero: "1", bairro: "Centro",
       cidade: "Brasília", uf: "DF", cep: "70000000",
     },
-    placa: "XYZ9K87", senha: "senhaForte123", aceiteTermos: true,
+    placa: "XYZ9K87", senha: "senhaForte123", aceiteTermos: true, versaoDocumentos: "2026-12-24-v3",
   };
   const dupTel = await chamar("/api/motoboy/cadastro", {
     metodo: "POST",

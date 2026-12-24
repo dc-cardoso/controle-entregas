@@ -22,7 +22,7 @@ before(async () => {
   base = `http://127.0.0.1:${(servidor.address() as { port: number }).port}`;
   const cadastro = await chamar("/api/lojas/cadastro", {
     metodo: "POST",
-    corpo: {
+    corpo: { aceiteDocumentos: true, versaoDocumentos: "2026-12-24-v3",
       nomeLoja: "Loja Senha Temp (teste)", nomeAdmin: "Admin Temp",
       emailAdmin: "admin@senha-temp.example", senhaAdmin: "senha-forte-123",
       lat: -15.82, lng: -48.11,

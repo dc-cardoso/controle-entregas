@@ -122,7 +122,7 @@ test("auditoria: cookie malformado responde 401, não 500", async () => {
 test("auditoria: cadastro público valida merchantId (formato e duplicidade)", async () => {
   const invalido = await chamar("/api/lojas/cadastro", {
     metodo: "POST",
-    corpo: {
+    corpo: { aceiteDocumentos: true, versaoDocumentos: "2026-12-24-v3",
       nomeLoja: "Loja Auditoria", nomeAdmin: "Admin", emailAdmin: "auditoria@loja.example",
       senhaAdmin: "senha-forte-123", lat: -15.8, lng: -48.1, ifoodMerchantId: "id com espaço!",
     },
@@ -130,7 +130,7 @@ test("auditoria: cadastro público valida merchantId (formato e duplicidade)", a
   assert.equal(invalido.status, 400);
   const ok = await chamar("/api/lojas/cadastro", {
     metodo: "POST",
-    corpo: {
+    corpo: { aceiteDocumentos: true, versaoDocumentos: "2026-12-24-v3",
       nomeLoja: "Loja Auditoria", nomeAdmin: "Admin", emailAdmin: "auditoria@loja.example",
       senhaAdmin: "senha-forte-123", lat: -15.8, lng: -48.1, ifoodMerchantId: "merchant-auditoria-1",
     },
@@ -138,7 +138,7 @@ test("auditoria: cadastro público valida merchantId (formato e duplicidade)", a
   assert.equal(ok.status, 201);
   const dup = await chamar("/api/lojas/cadastro", {
     metodo: "POST",
-    corpo: {
+    corpo: { aceiteDocumentos: true, versaoDocumentos: "2026-12-24-v3",
       nomeLoja: "Outra", nomeAdmin: "Admin", emailAdmin: "outra@loja.example",
       senhaAdmin: "senha-forte-123", lat: -15.8, lng: -48.1, ifoodMerchantId: "merchant-auditoria-1",
     },

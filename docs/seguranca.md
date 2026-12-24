@@ -370,3 +370,15 @@ e registro de auditoria sem os dados sensíveis no detalhe. CPF e telefone
 não são editáveis pelo motoboy (suporte da plataforma, auditado).
 Exportação dos próprios dados e anonimização preservando lançamentos
 pseudonimizados estão disponíveis.
+
+## Documentos legais e aceite (v1.28)
+
+Termos de Uso e Aviso de Privacidade públicos e versionados em
+`/termos` e `/privacidade` (fonte `src/documentos-legais.ts`, versão +
+hash SHA-256). Loja e motoboy só operam após aceitar a versão vigente;
+o aceite fica registrado em `aceites_documentos` (quem, quando,
+versão, hash dos textos, IP só como hash). Sem aceite, leitura
+(extrato/saldo), chat de acerto e conclusão de rota despachada
+continuam; operação nova é recusada no servidor. Papéis, inventário,
+retenção, marcadores de controlador/encarregado e dívida em
+`docs/privacidade-e-termos.md`.

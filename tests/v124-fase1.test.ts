@@ -138,7 +138,7 @@ test("P1-4/D2: produção sem superadmin e sem variável = fechado; sempre abre"
     assert.equal(cfg.dados.cadastroLojasAberto, false);
     const fechado = await chamar("/api/lojas/cadastro", {
       metodo: "POST",
-      corpo: { nomeLoja: "Loja Fase1", nomeAdmin: "Ana", emailAdmin: "ana@fase1.com",
+      corpo: { aceiteDocumentos: true, versaoDocumentos: "2026-12-24-v3", nomeLoja: "Loja Fase1", nomeAdmin: "Ana", emailAdmin: "ana@fase1.com",
         senhaAdmin: "senhaForte123", lat: -15.82, lng: -48.1 },
     });
     assert.equal(fechado.status, 403);
@@ -152,7 +152,7 @@ test("P1-4/D2: produção sem superadmin e sem variável = fechado; sempre abre"
     assert.equal((await chamar("/api/config-publica")).dados.cadastroLojasAberto, true);
     const aberta = await chamar("/api/lojas/cadastro", {
       metodo: "POST",
-      corpo: { nomeLoja: "Loja Fase1", nomeAdmin: "Ana", emailAdmin: "ana@fase1.com",
+      corpo: { aceiteDocumentos: true, versaoDocumentos: "2026-12-24-v3", nomeLoja: "Loja Fase1", nomeAdmin: "Ana", emailAdmin: "ana@fase1.com",
         senhaAdmin: "senhaForte123", lat: -15.82, lng: -48.1 },
     });
     assert.equal(aberta.status, 201, JSON.stringify(aberta.dados));

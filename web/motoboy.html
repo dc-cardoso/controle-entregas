@@ -594,6 +594,14 @@ document.documentElement.dataset.tema=__t;}catch(e){}</script>
     nav.abas button{flex:1 1 0;min-width:0;padding:8px 2px;font-size:11px;gap:2px}
     nav.abas button svg{width:18px;height:18px}
   }
+
+  /* ===== v1.28 UI-01: modal próprio (<dialog>) no lugar de prompt/confirm ===== */
+  .modal-dialogo{width:min(94vw,440px)}
+  .modal-dialogo h2{margin:0 0 8px;font-size:20px;letter-spacing:-.01em}
+  .modal-dialogo p{white-space:pre-line;color:var(--texto);margin:0 0 14px}
+  .modal-dialogo input{width:100%}
+  .modal-acoes{display:flex;gap:10px;margin-top:18px}
+  .modal-acoes button{flex:1;min-height:48px}
 </style>
 
 </head>
@@ -639,6 +647,7 @@ document.documentElement.dataset.tema=__t;}catch(e){}</script>
   <button class="primario" id="btnEntrar" onclick="entrar()">Entrar</button>
   <button class="sec" style="width:100%;margin-top:10px" onclick="alternarCadastro()">Ainda não tenho conta — criar minha conta</button>
   <p id="loginErro"></p>
+  <p class="muted" style="margin-top:12px"><a href="/termos" target="_blank" rel="noopener">Termos de Uso</a> · <a href="/privacidade" target="_blank" rel="noopener">Aviso de Privacidade</a></p>
   <div id="cadastro" style="display:none;text-align:left">
     <h2>Criar minha conta de motoboy</h2>
     <p class="muted">Conta única: você usa o mesmo login em todas as lojas que te convidarem pelo seu código identificador (ele fica em Configurações, depois do cadastro).</p>
@@ -696,7 +705,7 @@ document.documentElement.dataset.tema=__t;}catch(e){}</script>
     </div>
     <p class="muted" id="cadFinalidade">Seus dados de identificação (nome, CPF, nascimento, endereço, telefone e placa) são usados para criar sua conta, vincular você às lojas que convidarem, registrar entregas e valores e permitir que a loja vinculada identifique você em caso de problema, inclusive judicialmente. Nas entregas de pedidos do iFood, seu nome, telefone e tipo de veículo (moto) são enviados ao iFood para identificar você na entrega perante a loja e o cliente. CPF, nascimento e endereço ficam guardados cifrados, aparecem mascarados no dia a dia e a visualização completa pela loja vinculada ou pela plataforma exige motivo e fica registrada.</p>
     <label class="manter-conectado"><input type="checkbox" id="cadAceite">
-      <span><b>Li e aceito</b><small>Concordo com o uso dos meus dados para as finalidades acima.</small></span></label>
+      <span><b>Li e aceito os <a href="/termos" target="_blank" rel="noopener">Termos de Uso</a></b><small>Estou ciente do <a href="/privacidade" target="_blank" rel="noopener">Aviso de Privacidade</a> (LGPD) e concordo com o uso dos meus dados para as finalidades acima.</small></span></label>
     <button class="primario" style="width:100%" onclick="cadastrar()">Criar conta</button>
     <p id="cadErro" style="color:var(--alerta);font-weight:600"></p>
   </div>
@@ -714,6 +723,18 @@ document.documentElement.dataset.tema=__t;}catch(e){}</script>
 </div>
 
 <main id="app">
+  <div id="aceiteDocumentos" role="region" aria-label="Aceite dos Termos e do Aviso de Privacidade" style="display:none;margin-bottom:14px;padding:16px;border-radius:12px;border:2px solid var(--alerta,#b3261e);background:var(--cartao);color:var(--texto)">
+    <h2 style="margin:0 0 8px">Termos e Privacidade atualizados</h2>
+    <p style="margin:0 0 10px">Para operar (despachar, receber rota nova, convidar), leia e aceite os documentos vigentes <span id="aceiteVersao"></span>. Seu extrato, saldo e histórico continuam visíveis e rota já despachada pode ser concluída antes do aceite.</p>
+    <p style="margin:0 0 12px"><a href="/termos" target="_blank" rel="noopener">Ler os Termos de Uso</a> · <a href="/privacidade" target="_blank" rel="noopener">Ler o Aviso de Privacidade</a></p>
+    <label class="manter-conectado"><input type="checkbox" id="aceiteDocsCheck" onchange="document.getElementById('btnAceitarDocs').disabled=!this.checked">
+      <span><b>Li e aceito os Termos de Uso</b><small>e estou ciente do Aviso de Privacidade (LGPD).</small></span></label>
+    <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:10px">
+      <button type="button" class="primario" id="btnAceitarDocs" disabled style="min-height:48px" onclick="aceitarDocumentos()">Aceitar e continuar</button>
+      <button type="button" class="sec" style="min-height:48px" onclick="adiarAceiteDocumentos()">Agora não</button>
+    </div>
+    <p id="aceiteDocsErro" role="alert" style="color:var(--alerta);font-weight:600"></p>
+  </div>
   <div id="lojaAtivaBar" style="display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap;margin-bottom:12px"></div>
   <div id="alertas"></div>
 
@@ -814,6 +835,19 @@ document.documentElement.dataset.tema=__t;}catch(e){}</script>
     <button class="sec" style="width:100%" onclick="sair()">Sair</button>
   </div>
 </div>
+<dialog id="modalDialogo" class="modal-dialogo" aria-labelledby="modalTitulo" aria-describedby="modalTexto"
+  onkeydown="modalTecla(event)" oncancel="event.preventDefault();modalCancelarClique()" onclick="modalCliqueFundo(event)">
+  <h2 id="modalTitulo">Confirmar</h2>
+  <p id="modalTexto"></p>
+  <div id="modalCampoWrap" hidden>
+    <label class="rotulo-campo" id="modalCampoRotulo" for="modalCampo">Sua senha</label>
+    <input id="modalCampo" type="password" autocomplete="current-password" maxlength="128" aria-label="Sua senha">
+  </div>
+  <div class="modal-acoes">
+    <button type="button" class="sec" id="modalCancelar" onclick="modalCancelarClique()">Cancelar</button>
+    <button type="button" class="primario" id="modalConfirmar" onclick="modalConfirmarClique()">Confirmar</button>
+  </div>
+</dialog>
 <div id="toast" role="status"></div>
 
 <script>
@@ -1007,8 +1041,9 @@ async function baixarArquivo(blob, nome){
     let salvo;
     try{ salvo = await ponte.salvarArquivo(nome, base64, mime); }
     catch(e){ throw new Error('Não consegui salvar o arquivo no celular: ' + (e.message || e)); }
-    if(ponte.compartilhar && confirm('Arquivo salvo em ' + (salvo.destino || 'Downloads') +
-        ': ' + (salvo.nome || nome) + '\n\nCompartilhar agora?')){
+    if(ponte.compartilhar && await confirmarModal('Arquivo salvo em ' + (salvo.destino || 'Downloads') +
+        ': ' + (salvo.nome || nome) + '\n\nCompartilhar agora?',
+        {titulo:'Arquivo salvo', textoConfirmar:'Compartilhar'})){
       try{ await ponte.compartilhar(salvo.nome || nome, base64, mime); }
       catch(e){ toast('Salvo em ' + (salvo.destino || 'Downloads') +
         ', mas não consegui abrir o compartilhamento: ' + (e.message || e), true); }
@@ -1021,6 +1056,76 @@ async function baixarArquivo(blob, nome){
   document.body.appendChild(a); a.click(); a.remove();
   setTimeout(()=>URL.revokeObjectURL(a.href), 4000);
   return { destino: 'download do navegador', nome };
+}
+
+// ---- v1.28 UI-01: modal próprio (<dialog>) ----
+// Substitui prompt()/confirm() nos fluxos migrados: senha mascarada
+// (type=password), foco no campo (ou em Cancelar nas destrutivas), Esc e
+// Cancelar sem efeito, Enter confirma. A senha vive só no campo e é
+// apagada ao fechar — nunca em log nem persistida.
+let modalResolver = null, modalComCampo = false, modalFocoAnterior = null;
+function fecharModal(valor){
+  if(!modalResolver) return;
+  const resolver = modalResolver; modalResolver = null;
+  const campo = $('modalCampo'); if(campo) campo.value = '';
+  const dlg = $('modalDialogo');
+  try{ if(dlg.open && dlg.close) dlg.close(); }catch(e){}
+  dlg.removeAttribute('open');
+  if(modalFocoAnterior && modalFocoAnterior.focus) modalFocoAnterior.focus();
+  modalFocoAnterior = null;
+  resolver(valor);
+}
+function abrirModal(opcoes){
+  return new Promise(resolve => {
+    if(modalResolver){ resolve(opcoes.campo ? null : false); return; }
+    modalResolver = resolve;
+    modalComCampo = !!opcoes.campo;
+    modalFocoAnterior = document.activeElement;
+    $('modalTitulo').textContent = opcoes.titulo || 'Confirmar';
+    $('modalTexto').textContent = opcoes.texto || '';
+    const campo = $('modalCampo');
+    $('modalCampoWrap').hidden = !modalComCampo;
+    campo.value = '';
+    campo.type = opcoes.tipoCampo || 'password';
+    campo.autocomplete = opcoes.autocomplete || 'current-password';
+    $('modalCampoRotulo').textContent = opcoes.rotuloCampo || 'Sua senha';
+    const confirmar = $('modalConfirmar');
+    confirmar.textContent = opcoes.textoConfirmar || 'Confirmar';
+    confirmar.className = opcoes.perigo ? 'perigo' : 'primario';
+    const dlg = $('modalDialogo');
+    try{
+      if(typeof dlg.showModal === 'function' && !dlg.open) dlg.showModal();
+      else dlg.setAttribute('open','');
+    }catch(e){ dlg.setAttribute('open',''); }
+    const alvo = modalComCampo ? campo
+      : (opcoes.focoCancelar ? $('modalCancelar') : confirmar);
+    setTimeout(()=>alvo.focus(), 0);
+  });
+}
+function confirmarModal(texto, opcoes){
+  const o = opcoes || {};
+  return abrirModal({titulo:o.titulo || 'Confirmar', texto,
+    textoConfirmar:o.textoConfirmar, perigo:o.perigo, focoCancelar:o.focoCancelar});
+}
+function pedirSenhaModal(texto){
+  return abrirModal({titulo:'Confirmar senha', texto, campo:true,
+    tipoCampo:'password', autocomplete:'current-password',
+    rotuloCampo:'Sua senha', textoConfirmar:'Confirmar'});
+}
+function modalConfirmarClique(){ fecharModal(modalComCampo ? $('modalCampo').value : true); }
+function modalCancelarClique(){ fecharModal(modalComCampo ? null : false); }
+function modalTecla(event){
+  if(event.key === 'Escape'){ event.preventDefault(); modalCancelarClique(); }
+  else if(event.key === 'Enter' && event.target === $('modalCampo')){
+    event.preventDefault(); modalConfirmarClique();
+  }
+}
+function modalCliqueFundo(event){
+  const dlg = $('modalDialogo');
+  if(event.target !== dlg) return;
+  const r = dlg.getBoundingClientRect();
+  if(event.clientX < r.left || event.clientX > r.right
+     || event.clientY < r.top || event.clientY > r.bottom) modalCancelarClique();
 }
 function aparelhoId(){
   let id = localStorage.getItem('rotacerta_aparelho_id');
@@ -1116,9 +1221,33 @@ async function entrar(){
 }
 async function sair(){ try{ await api('/api/logout','POST',{}); }catch(e){} token=''; localStorage.removeItem('rotacerta_logado'); location.reload(); }
 async function sairTodos(){
-  if(!confirm('Sair de todos os aparelhos? Todas as suas sessões serão encerradas e será preciso entrar de novo.')) return;
+  if(!await confirmarModal('Sair de todos os aparelhos? Todas as suas sessões serão encerradas e será preciso entrar de novo.', {titulo:'Sair de todos', textoConfirmar:'Sair de todos', perigo:true, focoCancelar:true})) return;
   try{ await api('/api/logout/todos','POST',{}); }catch(e){}
   token=''; localStorage.removeItem('rotacerta_logado'); location.reload();
+}
+
+// ---- aceite dos documentos legais (v1.28) ----
+let aceiteDocumentosAdiado = false;
+function renderAceiteDocumentos(){
+  const box = $('aceiteDocumentos'); if(!box) return;
+  const info = dados && dados.documentosLegais;
+  const mostrar = !!(info && info.aceito === false && !aceiteDocumentosAdiado);
+  box.style.display = mostrar ? 'block' : 'none';
+  if(mostrar) $('aceiteVersao').textContent = '(versão ' + info.versao + ')';
+}
+function adiarAceiteDocumentos(){ aceiteDocumentosAdiado = true; renderAceiteDocumentos(); }
+async function aceitarDocumentos(){
+  const info = dados && dados.documentosLegais;
+  try{
+    await api('/api/aceite-documentos','POST',{aceite:true, versao: info && info.versao});
+    aceiteDocumentosAdiado = false;
+    toast('Aceite registrado. Você já pode operar normalmente.');
+    await carregar();
+  }catch(e){ $('aceiteDocsErro').textContent = e.message; }
+}
+async function versaoDocumentosAtual(){
+  try{ const d = await api('/api/documentos-legais'); return d.versao; }
+  catch(e){ return undefined; }
 }
 async function carregar(){
   try{ dados = await api('/api/meu'); token='cookie';
@@ -1149,6 +1278,7 @@ function render(){
   if(badge){ badge.hidden = dados.pedidos.length===0; badge.textContent = dados.pedidos.length; }
   $('quem').innerHTML = dados.loja ? `<b>${esc(dados.eu.nome)}</b><br>${esc(dados.loja.nome)} · ${esc(rotuloStatusMotoboy(dados.eu.status))}` : `<b>${esc(dados.conta?.nome||'')}</b><br>sem loja ativa`;
   renderLojas();
+  renderAceiteDocumentos();
   const entregas = dados.entregasTotal ?? dados.lancamentos.filter(l=>l.tipo==='taxa_entrega').length;
   $('saldoValor').textContent = brl(dados.saldo);
   $('saldoValor').className = 'valor' + (dados.saldo<0?' neg':'');
@@ -1625,6 +1755,7 @@ async function cadastrar(){
         cidade:v('cadCidade'), uf:v('cadUf'), cep:v('cadCep') },
       placa:v('cadPlaca'),
       senha, aceiteTermos:$('cadAceite').checked,
+      versaoDocumentos: await versaoDocumentosAtual(),
     });
     toast('Conta criada! Seu código identificador fica em Configurações.');
     await carregar();
@@ -1723,7 +1854,7 @@ function renderLojas(){
           <input id="compPlaca" placeholder="ABC1D23" maxlength="7" style="text-transform:uppercase"></div>
       </div>
       <label class="manter-conectado"><input type="checkbox" id="compAceite">
-        <span><b>Li e aceito</b><small>Concordo com o uso dos meus dados para identificação perante as lojas vinculadas, inclusive judicialmente, e com o envio do meu nome, telefone e tipo de veículo ao iFood nas entregas de pedidos do iFood, com guarda cifrada e visualização registrada.</small></span></label>
+        <span><b>Li e aceito os <a href="/termos" target="_blank" rel="noopener">Termos de Uso</a> e estou ciente do <a href="/privacidade" target="_blank" rel="noopener">Aviso de Privacidade</a></b><small>Concordo com o uso dos meus dados para identificação perante as lojas vinculadas, inclusive judicialmente, e com o envio do meu nome, telefone e tipo de veículo ao iFood nas entregas de pedidos do iFood, com guarda cifrada e visualização registrada.</small></span></label>
       <button class="primario" style="width:100%" onclick="completarIdentificacao()">Salvar identificação</button>
     </div>` : '') +
     `<div class="form-secao">
@@ -1782,7 +1913,7 @@ async function trabalharNaLoja(id){
   }catch(e){ toast(e.message,true); }
 }
 async function sairDaLoja(id, nome){
-  if(!confirm('Sair de ' + nome + '? Seu extrato, valores a devolver e saldo continuam em Lojas até o acerto zerar.')) return;
+  if(!await confirmarModal('Sair de ' + nome + '? Seu extrato, valores a devolver e saldo continuam em Lojas até o acerto zerar.', {titulo:'Sair da loja', textoConfirmar:'Sair da loja', perigo:true, focoCancelar:true})) return;
   try{
     const d = await api('/api/motoboy/vinculos/'+id+'/sair','POST',{});
     if(chatVinculoId===id){ chatVinculoId=''; fecharChatFlutuante(); }
@@ -1847,6 +1978,7 @@ async function completarIdentificacao(){
         cidade:v('compCidade'), uf:v('compUf'), cep:v('compCep') },
       placa:v('compPlaca'),
       aceiteTermos:$('compAceite').checked,
+      versaoDocumentos: await versaoDocumentosAtual(),
     });
     toast(d.aviso || 'Identificação completa.'); recarregar();
   }catch(e){ toast(e.message,true); }
@@ -1903,7 +2035,7 @@ async function exportarMeusDados(){
   }catch(e){ toast(e.message,true); }
 }
 async function regenerarCodigo(){
-  const senha = prompt('Confirme sua senha para gerar um novo código (o atual deixa de valer):');
+  const senha = await pedirSenhaModal('Confirme sua senha para gerar um novo código (o atual deixa de valer):');
   if(senha===null) return;
   try{
     const d = await api('/api/motoboy/codigo/regenerar','POST',{senhaAtual:senha});

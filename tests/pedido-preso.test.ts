@@ -5,6 +5,7 @@ import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { newDb } from "pg-mem";
 import * as db from "../src/db.js";
+import { DOCUMENTOS_VERSAO, hashDocumentos } from "../src/documentos-legais.js";
 import { criarServidor } from "../src/server.js";
 import { criarSincronizadorIfood } from "../src/ifood/ingestao.js";
 import { hashSenha } from "../src/seguranca.js";
@@ -91,6 +92,7 @@ test("setup: pedido despachado preso (detalhes sem status)", async () => {
   const cadastro = await chamar("/api/lojas/cadastro", "POST", undefined, {
     nomeLoja: "Loja Preso", nomeAdmin: "Admin", emailAdmin: "admin@preso.example",
     senhaAdmin: "senha-forte-123", lat: -15.82, lng: -48.11,
+    aceiteDocumentos: true, versaoDocumentos: "2026-12-24-v3",
     ifoodMerchantId: "merchant-preso",
   });
   assert.equal(cadastro.status, 201, JSON.stringify(cadastro.dados));
@@ -107,6 +109,12 @@ test("setup: pedido despachado preso (detalhes sem status)", async () => {
       ordemFila: 1, diaria: 80,
     });
   });
+  { const conta = await pool.query(
+      "SELECT conta_id FROM motoboys WHERE id = $1", ["moto-preso"]);
+    await db.registrarAceiteDocumentos(pool, {
+      perfil: "motoboy", contaMotoboyId: conta.rows[0].conta_id,
+      versao: DOCUMENTOS_VERSAO, hashDocumentos: hashDocumentos(),
+    }); }
   filaEventos = [{
     id: "ev-p1", code: "CFM", fullCode: "CONFIRMED", orderId: "order-preso-1",
     merchantId: "merchant-preso", createdAt: new Date().toISOString(),

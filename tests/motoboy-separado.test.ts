@@ -54,7 +54,7 @@ const identificacao = (extra: Record<string, unknown> = {}) => ({
   },
   placa: "ABC1D23",
   senha: "senhaForte123",
-  aceiteTermos: true,
+  aceiteTermos: true, versaoDocumentos: "2026-12-24-v3",
   ...extra,
 });
 
@@ -132,7 +132,7 @@ test("lojas A e B convidam pelo código; aceite cria os dois vínculos", async (
   for (const [nome, email] of [["Loja A", "a@loja.com"], ["Loja B", "b@loja.com"]] as const) {
     const r = await chamar("/api/lojas/cadastro", {
       metodo: "POST",
-      corpo: { nomeLoja: nome, nomeAdmin: "Admin", emailAdmin: email,
+      corpo: { aceiteDocumentos: true, versaoDocumentos: "2026-12-24-v3", nomeLoja: nome, nomeAdmin: "Admin", emailAdmin: email,
         senhaAdmin: "senhaForte123", lat: -15.82, lng: -48.1 },
     });
     assert.equal(r.status, 201, JSON.stringify(r.dados));

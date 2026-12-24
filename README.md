@@ -16,7 +16,7 @@ logística**, do despacho em diante, e não solicita cancelamento.
 - Matriz requisito → módulo → teste: [`docs/rastreabilidade.md`](docs/rastreabilidade.md)
 - Histórico de versões: [`CHANGELOG.md`](CHANGELOG.md)
 
-## Estado atual (v1.27 — 24/12/2026)
+## Estado atual (v1.28 — 24/12/2026)
 
 Versão vigente é a do `package.json` (fonte única; `GET /api/saude`
 lê dela). Histórico em [`CHANGELOG.md`](CHANGELOG.md).
@@ -38,13 +38,47 @@ lê dela). Histórico em [`CHANGELOG.md`](CHANGELOG.md).
   `workflows` e não toca nesse arquivo): a cada push na `main`,
   Node 24 + `npm ci`, trava anti-esquecimento de teste, typecheck,
   suíte backend com reprovação se houver teste cancelado, interface
-  (jsdom), build de produção, scanners OSV/Gitleaks e suíte contra
-  **PostgreSQL real** em container. A auditoria completa continua
+  (jsdom; no CI, sem o repo irmão do APK, as seções das telas do APK
+  são puladas e contadas — rodam na auditoria local), build de
+  produção, scanners OSV/Gitleaks e suíte contra
+  **PostgreSQL real** em container. Primeiro verde inteiro:
+  run #7, 24/12/2026. A auditoria completa continua
   rodando localmente antes de publicar; o deploy do Render ainda não
   depende do CI verde (proteção de branch/auto-deploy é passo do
   dono no painel). O build do Render
   continua enxuto (esbuild, sem tsc — memória do plano free); tipos
   são validados localmente antes de publicar.
+- **Modal próprio e abas da plataforma (v1.28)**: a senha do
+  superadmin não é mais digitada em `prompt()` visível — os 14 pedidos
+  de senha da plataforma e os 4 diálogos do motoboy usam modal
+  `<dialog>` próprio (senha mascarada `type=password`, foco no campo
+  ou em Cancelar nas destrutivas, Esc/Cancelar sem efeito, Enter
+  confirma, senha apagada ao fechar e nunca em log). A plataforma
+  ganhou abas (Lojas, Pagamentos, Rotas, Suporte com selo de não
+  lidas, Motoboys, Ajustes reunindo Minha senha/Aparência/Sessão):
+  as 8 seções a um toque, sem rolagem longa e sem aba cortada no
+  celular. Na mesma versão: `pathToFileURL` na entrada do servidor
+  (ARQ-04), `tests-integracao` dentro do typecheck do CI sem entrar
+  no build de produção (ARQ-07), `any` baratos tipados (restam 3
+  declarados) e trava de label/aria no teste de interface (UI-04).
+  Diálogos nativos restantes (painel e confirmações/motivos da
+  plataforma) e CSP/`unsafe-inline` seguem dívida declarada para a
+  versão própria do FE-01/FE-02.
+- **LGPD e Termos de Uso (v1.28)**: Termos e Aviso de Privacidade
+  públicos e versionados em `/termos` e `/privacidade` (sem login,
+  legíveis no celular, versão + hash dos textos). Loja e motoboy só
+  operam após aceitar a versão vigente (banner com links, checkbox não
+  pré-marcado, registro auditável com quem/quando/versão/hash na
+  tabela `aceites_documentos`, migração aditiva 23); sem aceite,
+  extrato/saldo/histórico continuam visíveis, rota já despachada
+  conclui e operação nova é recusada no servidor — APK antigo não fura
+  a regra nem fica em beco. Papéis controlador/operador, dados por
+  perfil, bases legais, compartilhamento (iFood/Render/Neon/OSM/
+  ViaCEP), retenção real (90/180/30 dias) e direitos do titular estão
+  nos textos e resumidos em `docs/privacidade-e-termos.md`.
+  Controlador/encarregado/e-mail são marcadores configuráveis por
+  variável de ambiente (preencher só no painel do Render); revisão por
+  advogado antes de loja pagante continua pendente.
 - **Campo cifrado ilegível (v1.27, DATA-01)**: se um campo cifrado
   guardado não abre (chave trocada/corrupção), ele **nunca é
   sobrescrito com vazio** — o texto cifrado original é preservado em

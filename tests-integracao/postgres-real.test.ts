@@ -123,7 +123,7 @@ test("postgres real: concorrência na mesma loja não perde lançamento", async 
     Array.from({ length: N }, (_, i) =>
       db.comLoja(pool, LOJA_A, (b) => {
         b.lancamentos.push({
-          id: novoId(), motoboyId, tipo: "ajuste", valor: 1,
+          id: novoId(), motoboyId, tipo: "taxa_entrega", valor: 1,
           descricao: `concorrência ${i}`, criadoEm: agora(), autor: "teste",
         });
       }),

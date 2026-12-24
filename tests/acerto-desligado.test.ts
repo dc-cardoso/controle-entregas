@@ -44,7 +44,7 @@ let tokenLoja = "", tokenMoto = "", vinculoId = "";
 test("cadastro sem CNH: só CPF identifica; endereço por CEP aceito", async () => {
   const loja = await chamar("/api/lojas/cadastro", {
     metodo: "POST",
-    corpo: { nomeLoja: "Loja Acerto", nomeAdmin: "Admin", emailAdmin: "acerto@loja.com",
+    corpo: { aceiteDocumentos: true, versaoDocumentos: "2026-12-24-v3", nomeLoja: "Loja Acerto", nomeAdmin: "Admin", emailAdmin: "acerto@loja.com",
       senhaAdmin: "senhaForte123", lat: -15.82, lng: -48.1 },
   });
   assert.equal(loja.status, 201, JSON.stringify(loja.dados));

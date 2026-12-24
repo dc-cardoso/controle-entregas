@@ -97,7 +97,7 @@ test("login emite cookie httpOnly e headers de segurança; sem login = 401", asy
 test("multi-loja: loja B não vê nem força IDs da loja A", async () => {
   const cadastro = await chamar("/api/lojas/cadastro", {
     metodo: "POST",
-    corpo: {
+    corpo: { aceiteDocumentos: true, versaoDocumentos: "2026-12-24-v3",
       nomeLoja: "Pizzaria B (teste)",
       nomeAdmin: "Admin B",
       emailAdmin: "admin@pizzaria-b.example",
@@ -233,7 +233,7 @@ test("login: bloqueio após 5 falhas e senha fraca recusada no cadastro", async 
   assert.equal(bloqueado.status, 429);
   const fraca = await chamar("/api/lojas/cadastro", {
     metodo: "POST",
-    corpo: {
+    corpo: { aceiteDocumentos: true, versaoDocumentos: "2026-12-24-v3",
       nomeLoja: "Loja Fraca",
       nomeAdmin: "Admin",
       emailAdmin: "fraca@example.com",
@@ -348,7 +348,7 @@ test("configurações: admin salva nome e merchantId; motoboy não acessa", asyn
   // Loja própria do teste (o admin demo fica bloqueado no teste de bloqueio).
   const cadastro = await chamar("/api/lojas/cadastro", {
     metodo: "POST",
-    corpo: {
+    corpo: { aceiteDocumentos: true, versaoDocumentos: "2026-12-24-v3",
       nomeLoja: "Loja Config (teste)", nomeAdmin: "Admin Config",
       emailAdmin: "admin@loja-config.example", senhaAdmin: "senha-forte-111",
       lat: -15.8, lng: -48.1,
@@ -396,7 +396,7 @@ test("configurações: admin salva nome e merchantId; motoboy não acessa", asyn
   // Mesmo merchantId em outra loja: recusado (roteamento não pode confundir).
   const cadastroD = await chamar("/api/lojas/cadastro", {
     metodo: "POST",
-    corpo: {
+    corpo: { aceiteDocumentos: true, versaoDocumentos: "2026-12-24-v3",
       nomeLoja: "Loja D (teste)", nomeAdmin: "Admin D",
       emailAdmin: "admin@loja-d.example", senhaAdmin: "senha-forte-222",
       lat: -15.8, lng: -48.1,

@@ -392,7 +392,7 @@ test("DATA-01 completar/editar identificação: ilegível não é apagado nem bl
     "UPDATE contas_motoboy SET identificacao_pendente = true, cnh_cifrada = $2 WHERE id = $1",
     [moto.contaId, cifrar("legado-nao-tocar")]);
   const corpoBase = {
-    aceiteTermos: true, nome: "Motoboy Ilegivel Teste",
+    aceiteTermos: true, versaoDocumentos: "2026-12-24-v3", nome: "Motoboy Ilegivel Teste",
     dataNascimento: "1995-04-12",
     endereco: { logradouro: "Rua de Teste", numero: "1", bairro: "Centro",
       cidade: "Brasília", uf: "DF", cep: "70000000" },

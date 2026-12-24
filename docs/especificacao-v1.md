@@ -1,13 +1,17 @@
 # Especificação — Aplicação de Controle de Entregas Próprias (iFood)
 ## Versão 1 — 11/12/2026 (com estado atual anotado)
 
-> Estado atual (v1.27): o sistema descrito aqui está construído e em
+> Estado atual (v1.28): o sistema descrito aqui está construído e em
 > teste hospedado, multi-loja, com motoboy separado da loja (conta
 > única, só CPF, sem CNH), assinatura mensal da loja, painel da
 > plataforma e eventos em tempo real. Onde esta especificação original
 > divergia do construído, o texto abaixo foi corrigido — em especial:
 > **offline é requisito futuro** (hoje tudo é online-only) e
 > **notificação imediata é o serviço Android por long-poll, sem FCM**.
+> Na v1.28, **Termos e Aviso de Privacidade públicos versionados**
+> (`/termos`, `/privacidade`) com **aceite obrigatório registrado**
+> antes de loja/motoboy operarem (extrato/saldo sempre visíveis sem
+> aceite; detalhe em `docs/privacidade-e-termos.md`).
 > Matriz requisito → módulo → teste: `docs/rastreabilidade.md`.
 
 Sistema para lojas que vendem pelo iFood com **motoboys próprios**: controle de despacho, rota, confirmação de entrega por localização e código, e faturamento dos motoboys.

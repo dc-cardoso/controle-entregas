@@ -322,14 +322,19 @@ export async function vinculosDaConta(
       ids,
     ),
   ]);
-  const somaPor = (linhas: any[], filtro: (x: any) => boolean = () => true) => {
+  type LinhaValorMotoboy = { motoboy_id: string; valor?: unknown };
+  const somaPor = <T extends LinhaValorMotoboy>(
+    linhas: T[], filtro: (x: T) => boolean = () => true,
+  ) => {
     const mapa = new Map<string, number>();
     for (const x of linhas) {
       if (filtro(x)) mapa.set(x.motoboy_id, (mapa.get(x.motoboy_id) ?? 0) + (Number(x.valor) || 0));
     }
     return mapa;
   };
-  const contaPor = (linhas: any[], filtro: (x: any) => boolean = () => true) => {
+  const contaPor = <T extends { motoboy_id: string }>(
+    linhas: T[], filtro: (x: T) => boolean = () => true,
+  ) => {
     const mapa = new Map<string, number>();
     for (const x of linhas) {
       if (filtro(x)) mapa.set(x.motoboy_id, (mapa.get(x.motoboy_id) ?? 0) + 1);

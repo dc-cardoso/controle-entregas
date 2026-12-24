@@ -73,7 +73,7 @@ test("status puro: carência de 5 dias corridos e pausa automática", () => {
 test("setup: loja, plataforma e motoboy vinculado", async () => {
   const loja = await chamar("/api/lojas/cadastro", {
     metodo: "POST",
-    corpo: {
+    corpo: { aceiteDocumentos: true, versaoDocumentos: "2026-12-24-v3",
       nomeLoja: "Loja Assinatura", nomeAdmin: "Ana",
       emailAdmin: "ana@assinatura.com", senhaAdmin: "senhaForte123",
       lat: -15.82, lng: -48.1,
@@ -101,7 +101,7 @@ test("setup: loja, plataforma e motoboy vinculado", async () => {
         logradouro: "QNM 05", numero: "12", bairro: "Ceilândia",
         cidade: "Brasília", uf: "DF", cep: "72215-000",
       },
-      placa: "ABC1D23", senha: "senhaForte123", aceiteTermos: true,
+      placa: "ABC1D23", senha: "senhaForte123", aceiteTermos: true, versaoDocumentos: "2026-12-24-v3",
     },
   });
   assert.equal(moto.status, 201, JSON.stringify(moto.dados));

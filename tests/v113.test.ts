@@ -43,7 +43,7 @@ let tokenLoja = "", tokenMoto = "", vinculoId = "", seqMoto = 0, seqLoja = 0;
 test("setup: loja + motoboy vinculado", async () => {
   const loja = await chamar("/api/lojas/cadastro", {
     metodo: "POST",
-    corpo: { nomeLoja: "Loja V113", nomeAdmin: "Admin", emailAdmin: "v113@loja.com",
+    corpo: { aceiteDocumentos: true, versaoDocumentos: "2026-12-24-v3", nomeLoja: "Loja V113", nomeAdmin: "Admin", emailAdmin: "v113@loja.com",
       senhaAdmin: "senhaForte123", lat: -15.82, lng: -48.1 },
   });
   assert.equal(loja.status, 201, JSON.stringify(loja.dados));
@@ -160,7 +160,7 @@ test("pagamento: loja registra, motoboy é avisado e confirma, saldo zera dos do
 test("eventos não vazam para outra loja/motoboy", async () => {
   const outra = await chamar("/api/lojas/cadastro", {
     metodo: "POST",
-    corpo: { nomeLoja: "Outra Loja", nomeAdmin: "Admin2", emailAdmin: "outra@loja.com",
+    corpo: { aceiteDocumentos: true, versaoDocumentos: "2026-12-24-v3", nomeLoja: "Outra Loja", nomeAdmin: "Admin2", emailAdmin: "outra@loja.com",
       senhaAdmin: "senhaForte123", lat: -15.9, lng: -48.2 },
   });
   assert.equal(outra.status, 201);

@@ -47,7 +47,7 @@ let saldoAntes = 0, lancamentosAntes = 0;
 test("preparação: entrega em dinheiro, saldo a devolver e desligamento", async () => {
   const loja = await chamar("/api/lojas/cadastro", {
     metodo: "POST",
-    corpo: { nomeLoja: "Loja Reconvite", nomeAdmin: "Admin",
+    corpo: { aceiteDocumentos: true, versaoDocumentos: "2026-12-24-v3", nomeLoja: "Loja Reconvite", nomeAdmin: "Admin",
       emailAdmin: "reconvite@loja.com", senhaAdmin: "senhaForte123",
       lat: -15.82, lng: -48.1 },
   });

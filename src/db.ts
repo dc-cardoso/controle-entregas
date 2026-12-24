@@ -694,6 +694,33 @@ CREATE TABLE IF NOT EXISTS login_atraso_conta (
 );
 `,
   },
+  {
+    // v1.28 LGPD/Termos (aditiva): registro auditável do aceite dos
+    // documentos públicos versionados (/termos, /privacidade) por
+    // administrador de loja e por conta de motoboy. Quem não aceitou
+    // a versão vigente não opera (despacho/rota nova), mas extrato,
+    // saldo, histórico e rota já despachada continuam — mesma
+    // filosofia da pausa/bloqueio. IP só como hash, nunca em claro.
+    versao: 23,
+    sql: `
+CREATE TABLE IF NOT EXISTS aceites_documentos (
+  id TEXT PRIMARY KEY,
+  perfil TEXT NOT NULL,
+  usuario_id TEXT,
+  loja_id TEXT REFERENCES lojas(id),
+  conta_motoboy_id TEXT REFERENCES contas_motoboy(id),
+  versao TEXT NOT NULL,
+  hash_documentos TEXT NOT NULL,
+  ip_hash TEXT,
+  aceito_em TEXT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_aceites_usuario_versao
+  ON aceites_documentos(usuario_id, versao) WHERE usuario_id IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_aceites_conta_versao
+  ON aceites_documentos(conta_motoboy_id, versao) WHERE conta_motoboy_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_aceites_loja ON aceites_documentos(loja_id);
+`,
+  },
 ];
 
 // Constraint de dono único da sessão, idempotente: só adiciona se ainda
@@ -928,6 +955,14 @@ export async function migrarMotoboysLegados(
          WHERE id = $1`,
         [p.usuario_id, agora()],
       );
+      // Aceite dos documentos registrado como usuário legado acompanha
+      // a pessoa para a conta global (v1.28): converter não faz o
+      // motoboy aceitar de novo nem perder o registro.
+      await pool.query(
+        `UPDATE aceites_documentos SET conta_motoboy_id = $2
+          WHERE usuario_id = $1 AND conta_motoboy_id IS NULL`,
+        [p.usuario_id, contaId],
+      );
     }
   }
   return { contasCriadas, despachantesDesativados: desp.rows.length };
@@ -962,11 +997,15 @@ const json = (v: unknown): unknown =>
 
 // json_agg devolve array de objetos no PostgreSQL; o pg-mem (testes)
 // aninha um nível a mais ([[...]]). Normaliza os dois formatos.
-const linhasAgregadas = (v: unknown): any[] => {
-  const bruto = typeof v === "string" ? JSON.parse(v) : v;
+// Linha crua do banco (colunas snake_case): valores desconhecidos até o
+// mapeamento de carregarLoja, que converte cada coleção para o tipo do
+// domínio na fronteira (cast único por coleção, runtime idêntico).
+type LinhaBanco = Record<string, unknown>;
+const linhasAgregadas = (v: unknown): LinhaBanco[] => {
+  const bruto: unknown = typeof v === "string" ? JSON.parse(v) : v;
   if (!Array.isArray(bruto)) return [];
-  if (bruto.length === 1 && Array.isArray(bruto[0])) return bruto[0];
-  return bruto;
+  if (bruto.length === 1 && Array.isArray(bruto[0])) return bruto[0] as LinhaBanco[];
+  return bruto as LinhaBanco[];
 };
 
 // Carrega o estado da loja em 2 consultas (loja + coleções agregadas numa
@@ -1097,7 +1136,7 @@ export async function carregarLoja(
       desativadoEm: u.desativado_em ?? undefined,
       desativadoPor: u.desativado_por ?? undefined,
       senhaTemporaria: u.senha_temporaria === true,
-    })),
+    })) as Banco["usuarios"],
     motoboys: motoboys.map((m) => ({
       id: m.id,
       // Identidade vem da conta global (fonte única); colunas antigas do
@@ -1105,8 +1144,8 @@ export async function carregarLoja(
       nome: m.conta_nome ?? m.nome,
       telefone: m.conta_telefone ?? m.telefone,
       placa: m.conta_placa ?? m.placa,
-      cpf: decifrar(m.conta_cpf_cifrado ?? m.cpf_cifrado),
-      cpfIlegivel: decifrarResultado(m.conta_cpf_cifrado ?? m.cpf_cifrado).ilegivel || undefined,
+      cpf: decifrar((m.conta_cpf_cifrado ?? m.cpf_cifrado) as string | null | undefined),
+      cpfIlegivel: decifrarResultado((m.conta_cpf_cifrado ?? m.cpf_cifrado) as string | null | undefined).ilegivel || undefined,
       ativoHoje: m.ativo_hoje,
       status: m.status,
       ordemFila: m.ordem_fila,
@@ -1134,12 +1173,12 @@ export async function carregarLoja(
       desligamentoMotivo: m.desligamento_motivo ?? undefined,
       bloqueadoPeloMotoboy: m.bloqueado_pelo_motoboy === true,
       aviso15DiasEm: m.aviso_15_dias_em ?? undefined,
-    })),
+    })) as Banco["motoboys"],
     pedidos: pedidos.map((p) => ({
       id: p.id,
       codigo: p.codigo,
-      localizador: decifrar(p.localizador_cifrado),
-      localizadorIlegivel: decifrarResultado(p.localizador_cifrado).ilegivel || undefined,
+      localizador: decifrar(p.localizador_cifrado as string | null | undefined),
+      localizadorIlegivel: decifrarResultado(p.localizador_cifrado as string | null | undefined).ilegivel || undefined,
       ifoodOrderId: p.ifood_order_id ?? undefined,
       cliente: p.cliente,
       itensResumo: p.itens_resumo,
@@ -1165,19 +1204,19 @@ export async function carregarLoja(
       despachadoEm: p.despachado_em ?? undefined,
       entregueEm: p.entregue_em ?? undefined,
       codigoClienteDigitado: p.codigo_cliente_cifrado
-        ? decifrar(p.codigo_cliente_cifrado)
+        ? decifrar(p.codigo_cliente_cifrado as string | null | undefined)
         : undefined,
       distanciaConfirmacaoM: p.distancia_confirmacao_m ?? undefined,
       distanciaChegadaM: p.distancia_chegada_m ?? undefined,
       codigoClienteEsperado: p.codigo_cliente_esperado_cifrado
-        ? decifrar(p.codigo_cliente_esperado_cifrado)
+        ? decifrar(p.codigo_cliente_esperado_cifrado as string | null | undefined)
         : undefined,
       tentativasCodigo: p.tentativas_codigo,
       codigoBloqueadoAte: p.codigo_bloqueado_ate ?? undefined,
       valorRecebido: p.valor_recebido ?? undefined,
       valorACobrar: p.valor_a_cobrar ?? undefined,
       codigoDevolucao: p.codigo_devolucao_cifrado
-        ? decifrar(p.codigo_devolucao_cifrado)
+        ? decifrar(p.codigo_devolucao_cifrado as string | null | undefined)
         : undefined,
       pagamentoRotaCancelada: json(p.pagamento_rota_cancelada) as Banco["pedidos"][number]["pagamentoRotaCancelada"],
       cancelamentoIfood: json(p.cancelamento_ifood) as Banco["pedidos"][number]["cancelamentoIfood"],
@@ -1189,13 +1228,13 @@ export async function carregarLoja(
       ultimoEventoIfood: json(p.ultimo_evento_ifood) as Banco["pedidos"][number]["ultimoEventoIfood"],
       logistica: json(p.logistica) as Banco["pedidos"][number]["logistica"],
       localizacaoErrada: json(p.localizacao_errada) as Banco["pedidos"][number]["localizacaoErrada"],
-    })),
+    })) as Banco["pedidos"],
     tabelas: tabelas.map((t) => ({
       versao: t.versao,
       criadaEm: t.criada_em,
       faixas: json(t.faixas) as Banco["tabelas"][number]["faixas"],
       regioes: json(t.regioes) as Banco["tabelas"][number]["regioes"],
-    })),
+    })) as Banco["tabelas"],
     lancamentos: lancamentos.map((l) => ({
       id: l.id,
       motoboyId: l.motoboy_id,
@@ -1208,7 +1247,7 @@ export async function carregarLoja(
       turnoId: l.turno_id ?? undefined,
       turnoData: l.turno_data ?? undefined,
       pedidoId: l.pedido_id ?? undefined,
-    })),
+    })) as Banco["lancamentos"],
     solicitacoes: solicitacoes.map((s) => ({
       id: s.id,
       motoboyId: s.motoboy_id,
@@ -1217,7 +1256,7 @@ export async function carregarLoja(
       status: s.status,
       criadoEm: s.criado_em,
       resolvidoEm: s.resolvido_em ?? undefined,
-    })),
+    })) as Banco["solicitacoes"],
     mensagens: mensagens.map((m) => ({
       id: m.id,
       motoboyId: m.motoboy_id,
@@ -1227,7 +1266,7 @@ export async function carregarLoja(
       criadoEm: m.criado_em,
       lidaPelaLojaEm: m.lida_loja_em ?? undefined,
       lidaPeloMotoboyEm: m.lida_motoboy_em ?? undefined,
-    })),
+    })) as Banco["mensagens"],
     saldosADevolver: saldos.map((x) => ({
       id: x.id,
       motoboyId: x.motoboy_id,
@@ -1239,7 +1278,7 @@ export async function carregarLoja(
       criadoEm: x.criado_em,
       confirmadoPor: x.confirmado_por ?? undefined,
       confirmadoEm: x.confirmado_em ?? undefined,
-    })),
+    })) as Banco["saldosADevolver"],
     diariasLancadas: diarias.map((d) => `${d.motoboy_id}:${d.dia}`), // dia = "turno:AAAA-MM-DD" ou data (regra antiga)
   };
 }
@@ -1594,7 +1633,12 @@ export async function salvarLoja(
   // na primeira escrita qualquer. Busca os cifrados atuais dos
   // alterados e preserva os ilegíveis.
   const pedidosAlterados = alterados(b.pedidos, antes?.pedidos, (p) => p.id);
-  const cifradosOriginaisPedido = new Map<string, any>();
+  const cifradosOriginaisPedido = new Map<string, {
+    localizador_cifrado?: string | null;
+    codigo_cliente_cifrado?: string | null;
+    codigo_devolucao_cifrado?: string | null;
+    codigo_cliente_esperado_cifrado?: string | null;
+  }>();
   if (pedidosAlterados.length) {
     const marcadores = pedidosAlterados.map((_, i) => `$${i + 2}`).join(",");
     const { rows } = await tx.query(
@@ -2375,24 +2419,24 @@ export interface ErroIntegracaoIfood {
 export const RETENCAO_ERROS_IFOOD_POR_LOJA = 200;
 const JANELA_COALESCENCIA_ERRO_MS = 10 * 60_000;
 
-function mapearErroIntegracao(r: any): ErroIntegracaoIfood {
+function mapearErroIntegracao(r: Record<string, unknown>): ErroIntegracaoIfood {
   let contexto: Record<string, string | number | boolean> = {};
   try {
     const bruto = typeof r.contexto === "string" ? JSON.parse(r.contexto) : r.contexto;
-    if (bruto && typeof bruto === "object" && !Array.isArray(bruto)) contexto = bruto;
+    if (bruto && typeof bruto === "object" && !Array.isArray(bruto)) contexto = bruto as Record<string, string | number | boolean>;
   } catch { /* contexto ilegível vira {} */ }
   return {
-    id: r.id,
-    lojaId: r.loja_id ?? null,
-    criadoEm: r.criado_em,
-    atualizadoEm: r.atualizado_em,
-    operacao: r.operacao,
-    endpoint: r.endpoint ?? null,
-    metodo: r.metodo ?? null,
+    id: r.id as string,
+    lojaId: (r.loja_id as string | null | undefined) ?? null,
+    criadoEm: r.criado_em as string,
+    atualizadoEm: r.atualizado_em as string,
+    operacao: r.operacao as string,
+    endpoint: (r.endpoint as string | null | undefined) ?? null,
+    metodo: (r.metodo as string | null | undefined) ?? null,
     statusHttp: r.status_http === null || r.status_http === undefined ? null : Number(r.status_http),
-    codigoErro: r.codigo_erro ?? null,
-    mensagemIfood: r.mensagem_ifood ?? null,
-    mensagemSimples: r.mensagem_simples,
+    codigoErro: (r.codigo_erro as string | null | undefined) ?? null,
+    mensagemIfood: (r.mensagem_ifood as string | null | undefined) ?? null,
+    mensagemSimples: r.mensagem_simples as string,
     contexto,
     tentativa: r.tentativa === null || r.tentativa === undefined ? null : Number(r.tentativa),
     repeticoes: Number(r.repeticoes ?? 1),
@@ -3193,6 +3237,55 @@ export async function auditar(
     "INSERT INTO auditoria (id, loja_id, usuario_id, acao, detalhe, criado_em) VALUES ($1,$2,$3,$4,$5,$6)",
     [novoId(), lojaId, usuarioId, acao, JSON.stringify(sanitizarDetalheAuditoria(detalhe)), agora()],
   );
+}
+
+// ------------------------------------------- aceite de documentos (LGPD)
+// Registro imutável por pessoa+versão: repetir o aceite da mesma
+// versão não duplica nem muda o horário original (ON CONFLICT DO
+// NOTHING nos índices únicos parciais da migração 23).
+export interface AceiteDocumentos {
+  perfil: "loja" | "motoboy";
+  usuarioId?: string | null;
+  lojaId?: string | null;
+  contaMotoboyId?: string | null;
+  versao: string;
+  hashDocumentos: string;
+  ipHash?: string | null;
+}
+export async function registrarAceiteDocumentos(
+  tx: Consultavel, aceite: AceiteDocumentos,
+): Promise<void> {
+  await tx.query(
+    `INSERT INTO aceites_documentos
+       (id, perfil, usuario_id, loja_id, conta_motoboy_id, versao,
+        hash_documentos, ip_hash, aceito_em)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
+     ON CONFLICT DO NOTHING`,
+    [novoId(), aceite.perfil, aceite.usuarioId ?? null,
+     aceite.lojaId ?? null, aceite.contaMotoboyId ?? null,
+     aceite.versao, aceite.hashDocumentos, aceite.ipHash ?? null, agora()],
+  );
+}
+export async function aceitouDocumentos(
+  pool: Consultavel,
+  quem: { usuarioId?: string | null; contaMotoboyId?: string | null },
+  versao: string,
+): Promise<boolean> {
+  if (quem.contaMotoboyId) {
+    const { rows } = await pool.query(
+      "SELECT 1 FROM aceites_documentos WHERE conta_motoboy_id = $1 AND versao = $2 LIMIT 1",
+      [quem.contaMotoboyId, versao],
+    );
+    if (rows.length) return true;
+  }
+  if (quem.usuarioId) {
+    const { rows } = await pool.query(
+      "SELECT 1 FROM aceites_documentos WHERE usuario_id = $1 AND versao = $2 LIMIT 1",
+      [quem.usuarioId, versao],
+    );
+    if (rows.length) return true;
+  }
+  return false;
 }
 
 // ------------------------------------------------- cadastro de loja nova

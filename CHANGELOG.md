@@ -3,6 +3,73 @@
 O README descreve só o estado atual; o histórico mora aqui. A versão
 vigente é a do `package.json` (fonte única — `/api/saude` lê dela).
 
+## v1.28 (24/12/2026) — modal próprio, abas da plataforma, pathToFileURL, tsconfig, any baratos, trava de label + LGPD/Termos com aceite obrigatório
+
+- **UI-01 (parcial, escopo recomendado)**: componente `<dialog>`
+  próprio (`confirmarModal`/`pedirSenhaModal`, duplicado nas telas
+  plataforma e motoboy — extração de assets é o FE-01 futuro).
+  Plataforma: os 14 `prompt()` de senha do superadmin migrados —
+  senha mascarada (`type=password`, `autocomplete=current-password`),
+  foco no campo, Esc/Cancelar sem efeito, Enter confirma, campo
+  apagado ao fechar, senha nunca em log nem persistida. Motoboy: os
+  4 diálogos nativos migrados (compartilhar arquivo, sair de todos,
+  sair da loja — destrutivas com foco em Cancelar — e senha do novo
+  código identificador); motoboy fica sem nenhum diálogo nativo.
+  Fluxos e ordem das ações idênticos; painel e demais diálogos da
+  plataforma (confirmações, motivo, telefone, alertas) ficam para a
+  migração por tela junto do FE-01/FE-02 — sem big-bang dos 66.
+- **UI-02**: abas na plataforma no padrão `data-aba` das outras
+  telas — Lojas, Pagamentos, Rotas, Suporte (selo de não lidas),
+  Motoboys e Ajustes (Minha senha + Aparência + Sessão), cobrindo
+  as 8 seções. Grade 6 colunas no desktop e 3×2 no celular (nenhuma
+  aba cortada), botões ≥50px, temas claro/escuro/automático,
+  ações primárias no topo de cada seção como já estavam. Botão
+  "Minha senha" do topo abre Ajustes com foco no campo; ficha aberta
+  a partir do Suporte troca para a aba Motoboys.
+- **ARQ-04**: entrada principal do servidor com `pathToFileURL`
+  (caminho com espaço/acento não quebra a detecção).
+- **ARQ-07 (metade)**: `tests-integracao` incluído no `tsconfig.json`
+  — o typecheck do CI agora valida a suíte PostgreSQL (revelou e foi
+  corrigido um `tipo: "ajuste"` inválido no teste de concorrência,
+  virou `"taxa_entrega"`). Build de produção intacto
+  (`tsconfig.build.json` só `src`, esbuild do Render idêntico,
+  provado em cópia limpa). Lista manual de testes mantida (trava
+  DOC-04; discovery automático continua fora).
+- **ARQ-06 (baratos)**: `somaPor`/`contaPor` genéricos tipados,
+  `linhasAgregadas` devolve linhas `Record<string, unknown>` com
+  cast único por coleção na fronteira, `cifradosOriginaisPedido` e
+  `mapearErroIntegracao` tipados. `any` em `src/`: 10 → 3
+  ocorrências (restam `Consultavel.query` e `loja`/`agg` de
+  `carregarLoja`, dívida declarada).
+- **UI-04**: trava no teste de interface — todo controle estático
+  (input/select/textarea/button) das 3 telas precisa de label
+  associado/envolvente, `aria-label`/`aria-labelledby` ou texto de
+  botão; hoje 0 órfãos.
+- **LGPD/Termos (ampliação do dono na mesma versão)**: textos
+  públicos versionados em `/termos` e `/privacidade`
+  (`src/documentos-legais.ts`, versão `2026-12-24-v3`, hash SHA-256
+  dos textos), escritos a partir do que o sistema realmente faz —
+  papéis controlador/operador, dados por perfil, bases legais
+  (contrato principal; consentimento só no opcional), compartilhamento
+  iFood/Render/Neon/OpenStreetMap/ViaCEP, retenção real 90/180/30
+  dias, direitos do titular pelo que já existe (exportação, correção,
+  anonimização; autoexclusão é pedido pelo canal + execução da
+  plataforma, declarado), regras de uso sem cláusula abusiva.
+  Controlador/encarregado/e-mail são marcadores por variável de
+  ambiente (sem CNPJ/e-mail inventado). **Aceite obrigatório**:
+  loja e motoboy só operam após aceitar a versão vigente (banner com
+  links, checkbox não pré-marcado); registro auditável
+  quem/quando/versão/hash em `aceites_documentos` (migração aditiva
+  23, IP só como hash). Sem aceite: extrato/saldo/histórico visíveis,
+  rota despachada conclui, acerto continua; operação nova recusada no
+  servidor (APK antigo não fura nem fica em beco). Nova versão exige
+  novo aceite. Cadastro novo com a versão vigente já nasce aceito.
+  Resumo operacional e dívida (advogado, preencher marcadores,
+  autoexclusão) em `docs/privacidade-e-termos.md`.
+- Migração só aditiva (23), APK antigo e sessões intactos. Nota do
+  README sobre o CI (run #7 verde, seções do APK puladas e contadas
+  no CI) publicada junto.
+
 ## v1.27 (24/12/2026) — enxuta: campo ilegível preservado, HMAC condicional, guardas do teste Postgres, exportação sem SELECT *, CI ativo
 
 - **DATA-01**: `decifrarResultado()` explícito (vazio ≠ ilegível);

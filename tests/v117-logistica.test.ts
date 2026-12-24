@@ -8,6 +8,7 @@ import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { newDb } from "pg-mem";
 import * as db from "../src/db.js";
+import { DOCUMENTOS_VERSAO, hashDocumentos } from "../src/documentos-legais.js";
 import * as dom from "../src/dominio.js";
 import { criarServidor } from "../src/server.js";
 import { hashSenha } from "../src/seguranca.js";
@@ -123,7 +124,7 @@ before(async () => {
   mockIfood();
   const cadastro = await chamar("/api/lojas/cadastro", {
     metodo: "POST",
-    corpo: {
+    corpo: { aceiteDocumentos: true, versaoDocumentos: "2026-12-24-v3",
       nomeLoja: "Loja Logistica", nomeAdmin: "Admin Logistica",
       emailAdmin: "admin@logistica.example", senhaAdmin: "senha-forte-123",
       lat: -15.82, lng: -48.11, ifoodMerchantId: "merchant-logistica",
@@ -134,7 +135,7 @@ before(async () => {
   tokenLoja = cadastro.dados.token;
   const outra = await chamar("/api/lojas/cadastro", {
     metodo: "POST",
-    corpo: {
+    corpo: { aceiteDocumentos: true, versaoDocumentos: "2026-12-24-v3",
       nomeLoja: "Outra Loja", nomeAdmin: "Admin Outra",
       emailAdmin: "admin@outra.example", senhaAdmin: "senha-forte-123",
       lat: -15.82, lng: -48.11, ifoodMerchantId: "merchant-outra",
@@ -154,6 +155,12 @@ before(async () => {
       motoboyId, ativo: true,
     });
   });
+  { const conta = await pool.query(
+      "SELECT conta_id FROM motoboys WHERE id = $1", [motoboyId]);
+    await db.registrarAceiteDocumentos(pool, {
+      perfil: "motoboy", contaMotoboyId: conta.rows[0].conta_id,
+      versao: DOCUMENTOS_VERSAO, hashDocumentos: hashDocumentos(),
+    }); }
   const login = await chamar("/api/login", {
     metodo: "POST", corpo: { login: "61977770001", senha: "senha-motoboy-123" },
   });

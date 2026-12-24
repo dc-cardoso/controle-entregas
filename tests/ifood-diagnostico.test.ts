@@ -132,7 +132,7 @@ test("sanitização remove token, segredo, código, e-mail e CPF do texto do err
 test("polling 403/429/500 gera log sanitizado com operação, endpoint, status e código", async () => {
   const cadastro = await chamar("/api/lojas/cadastro", {
     metodo: "POST",
-    corpo: {
+    corpo: { aceiteDocumentos: true, versaoDocumentos: "2026-12-24-v3",
       nomeLoja: "Loja Diag", nomeAdmin: "Admin Diag",
       emailAdmin: "admin@diag.example", senhaAdmin: "senha-forte-123",
       lat: -15.82, lng: -48.11,

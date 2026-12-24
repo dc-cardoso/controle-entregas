@@ -17,10 +17,13 @@ import { readFileSync, existsSync, statSync } from "node:fs";
 import { gzipSync } from "node:zlib";
 import { createHash } from "node:crypto";
 import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import * as dom from "./dominio.js";
 import * as db from "./db.js";
 import * as mb from "./motoboys.js";
+import {
+  DOCUMENTOS_VERSAO, htmlPrivacidade, htmlTermos, infoDocumentos,
+} from "./documentos-legais.js";
 import { gerarPdfExtratoGeral, totaisExtrato, type LinhaExtratoGeral } from "./extrato-pdf.js";
 import {
   ErroIfood,
@@ -597,6 +600,10 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
   // por IP e por token de suporte contra spam.
   const limiteSuporte = new Limitador(5, 60 * 60_000);
   let ultimoProcessoDesvinculo = 0;
+  // Cache de aceite dos documentos (v1.28): aceite é imutável por
+  // versão, então só o "sim" é cacheado (1 instância, decisão D7);
+  // "não" sempre reconsulta — aceitar em outro aparelho destrava já.
+  const aceitesConfirmados = new Set<string>();
   const processarDesvinculosSeDevido = async () => {
     if (Date.now() - ultimoProcessoDesvinculo < 5 * 60_000) return;
     ultimoProcessoDesvinculo = Date.now();
@@ -648,6 +655,20 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
       }
       if (metodo === "GET" && caminho === "/plataforma") {
         return servirHtml(req, res, "plataforma.html");
+      }
+      // Documentos legais públicos (v1.28): sem login, legíveis no
+      // celular. /termos e /privacidade são a versão vigente; o aceite
+      // registrado guarda versão + hash destes textos.
+      if (metodo === "GET" && (caminho === "/termos" || caminho === "/privacidade")) {
+        const html = caminho === "/termos" ? htmlTermos() : htmlPrivacidade();
+        res.writeHead(200, {
+          "Content-Type": "text/html; charset=utf-8",
+          "Cache-Control": "public, max-age=300",
+        });
+        return res.end(html);
+      }
+      if (metodo === "GET" && caminho === "/api/documentos-legais") {
+        return responder(res, 200, infoDocumentos());
       }
       if (metodo === "GET" && caminho === "/api/config-publica") {
         return responder(res, 200, {
@@ -773,12 +794,26 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
           aparelhoNome: "Painel da loja",
         });
         await db.auditar(pool, lojaId, admin.id, "loja.criada", {});
+        // Aceite dos documentos no cadastro só vale se a tela declarou
+        // a versão vigente; payload antigo cria a conta, mas opera só
+        // após aceitar em /termos + /privacidade (gate abaixo).
+        const aceitouNoCadastro =
+          corpo.aceiteDocumentos === true &&
+          corpo.versaoDocumentos === DOCUMENTOS_VERSAO;
+        if (aceitouNoCadastro) {
+          await db.registrarAceiteDocumentos(pool, {
+            perfil: "loja", usuarioId: admin.id, lojaId,
+            versao: DOCUMENTOS_VERSAO, hashDocumentos: infoDocumentos().hash,
+            ipHash: hashToken(ip),
+          });
+        }
         definirCookieSessao(req, res, token, true);
         return responder(res, 201, {
           lojaId,
           token,
           expiraEm: sessao.expiraEm,
           usuario: usuarioPublico(admin),
+          documentosLegais: { ...infoDocumentos(), aceito: aceitouNoCadastro },
         });
       }
 
@@ -810,6 +845,14 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
           return recusarCadastroGenerico(res, String(corpo.senha ?? ""));
         }
         const conta = await mb.criarConta(pool, dados, await hashSenhaAsync(String(corpo.senha)));
+        const aceitouNoCadastroMoto = corpo.versaoDocumentos === DOCUMENTOS_VERSAO;
+        if (aceitouNoCadastroMoto) {
+          await db.registrarAceiteDocumentos(pool, {
+            perfil: "motoboy", usuarioId: conta.id, contaMotoboyId: conta.id,
+            versao: DOCUMENTOS_VERSAO, hashDocumentos: infoDocumentos().hash,
+            ipHash: hashToken(ip),
+          });
+        }
         const token = novoTokenSessao();
         const sessao = await db.criarSessaoContaMotoboy(pool, token, conta.id, {
           manterConectado: corpo.manterConectado !== false,
@@ -828,6 +871,7 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
           },
           conta: mb.contaMascarada(conta),
           codigoIdentificador: decifrarOuIlegivel(conta.codigo_cifrado),
+          documentosLegais: { ...infoDocumentos(), aceito: aceitouNoCadastroMoto },
           aviso:
             "Conta criada. Informe seu código identificador à loja onde você " +
             "vai trabalhar: ela envia o convite e você aceita aqui no aplicativo.",
@@ -1821,6 +1865,81 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
         .replace(/^\/api\/motoboy\/financeiro\//, "/api/financeiro/");
       const lojaId = usuario.lojaId;
       const contaMotoboyId = sessao.contaMotoboyId;
+      // ---- aceite dos documentos legais (v1.28, LGPD/Termos) ----
+      // Loja e motoboy só OPERAM após aceitar a versão vigente de
+      // /termos + ciência de /privacidade. Sem aceite: leitura
+      // (extrato/saldo/histórico), chat de acerto, concluir rota já
+      // despachada e acertar valores continuam; operação nova
+      // (despachar, receber rota, convite novo, config) é recusada
+      // no servidor — APK antigo sem tela de aceite não fura a regra
+      // e recebe mensagem com o caminho (web/APK novo) para aceitar.
+      const chaveAceite = contaMotoboyId
+        ? `conta:${contaMotoboyId}:${DOCUMENTOS_VERSAO}`
+        : `usuario:${usuario.id}:${DOCUMENTOS_VERSAO}`;
+      let documentosAceitos = aceitesConfirmados.has(chaveAceite);
+      if (!documentosAceitos) {
+        documentosAceitos = await db.aceitouDocumentos(pool,
+          { usuarioId: usuario.id, contaMotoboyId }, DOCUMENTOS_VERSAO)
+          .catch(() => false);
+        if (documentosAceitos) aceitesConfirmados.add(chaveAceite);
+      }
+      const documentosLegais = { ...infoDocumentos(), aceito: documentosAceitos };
+      if (metodo === "POST" && rota === "/api/aceite-documentos") {
+        if (corpo.aceite !== true || corpo.versao !== DOCUMENTOS_VERSAO) {
+          return responder(res, 400, {
+            erro: "Para aceitar, leia os Termos de Uso e o Aviso de Privacidade vigentes e confirme o aceite da versão atual.",
+            documentosLegais,
+          });
+        }
+        await db.registrarAceiteDocumentos(pool, {
+          perfil: ehLoja ? "loja" : "motoboy",
+          usuarioId: usuario.id,
+          lojaId: ehLoja ? lojaId : null,
+          contaMotoboyId: contaMotoboyId ?? null,
+          versao: DOCUMENTOS_VERSAO,
+          hashDocumentos: documentosLegais.hash,
+          ipHash: hashToken(ip),
+        });
+        aceitesConfirmados.add(chaveAceite);
+        await db.auditar(pool, lojaId || null, usuario.id,
+          "documentos.aceitos", { versao: DOCUMENTOS_VERSAO });
+        return responder(res, 200, {
+          ok: true,
+          documentosLegais: { ...documentosLegais, aceito: true },
+          aviso: "Aceite registrado. Você já pode operar normalmente.",
+        });
+      }
+      if (!documentosAceitos && metodo === "POST") {
+        const acaoPedido = rota.match(/^\/api\/pedidos\/[^/]+\/([a-z-]+)$/)?.[1];
+        const concluirRotaDespachada = acaoPedido !== undefined &&
+          ["cheguei", "confirmar-entrega", "solicitar-codigo-devolucao",
+           "confirmar-devolucao", "localizacao-errada", "gerar-codigo-devolucao",
+           "nao-devolvido", "decidir-pagamento-cancelamento",
+           "encerrar-preso", "aprovar-localizacao"].includes(acaoPedido);
+        const conviteSemAceitar =
+          /^\/api\/motoboy\/convites\/[^/]+\/responder$/.test(rota) &&
+          corpo.aceitar !== true && corpo.resposta !== "aceitar";
+        const rotaLivreSemAceite =
+          ["/api/logout", "/api/logout/todos", "/api/minha-senha",
+           "/api/sessao/servico-eventos", "/api/chat", "/api/chat/marcar-lido",
+           "/api/meu/reordenar", "/api/meu/localizacao",
+           "/api/motoboy/conta/completar-identificacao",
+           "/api/motoboy/conta/editar", "/api/motoboy/codigo/regenerar",
+           "/api/admin/exportar", "/api/admin/expurgo",
+          ].includes(rota) ||
+          /^\/api\/financeiro\/[^/]+\/resolver$/.test(rota) ||
+          /^\/api\/saldos-a-devolver\/[^/]+\/confirmar$/.test(rota) ||
+          /^\/api\/motoboy\/vinculos\/[^/]+\/sair$/.test(rota) ||
+          (rota === "/api/financeiro/solicitar" && corpo.tipo === "pagamento") ||
+          conviteSemAceitar || concluirRotaDespachada;
+        if (!rotaLivreSemAceite) {
+          return responder(res, 403, {
+            erro: "Antes de operar, leia e aceite os Termos de Uso e o Aviso de Privacidade vigentes em /termos e /privacidade (no aplicativo atualizado ou no navegador). Seu extrato, saldo e histórico continuam visíveis e rota já despachada pode ser concluída.",
+            aceiteDocumentosPendente: true,
+            documentosLegais,
+          });
+        }
+      }
       // Assinatura: pausa automática devida é aplicada antes de
       // qualquer operação da loja; loja pausada só vê a mensagem de
       // serviço pausado (estado/logout/senha), sem operar. Motoboy não
@@ -2060,7 +2179,7 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
             motoboys: [], pedidos: [], tabela: null, lancamentos: [],
             solicitacoes: [], saldosADevolver: [], mensagens: [],
             chatNaoLidas: 0, chatNaoLidasPorMotoboy: {}, usuarios: [],
-            ifoodLigado: false,
+            ifoodLigado: false, documentosLegais,
           });
         }
         const enxuto = req.headers["x-rotacerta-estado"] === "2";
@@ -2157,6 +2276,7 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
             chatNaoLidasPorMotoboy,
             ...(resumo ? { resumo } : {}),
             usuarios: b.usuarios.map(usuarioPublico),
+            documentosLegais,
             ifoodLigado: ifoodLigado(),
             // Página de Configurações: status (sem valores de segredo),
             // merchantId desta loja e URL do webhook para o portal iFood.
@@ -3137,6 +3257,25 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
             contaBloqueada: true,
           });
         }
+        // Motoboy que ainda não aceitou os documentos vigentes não
+        // recebe rota nova (extrato/acerto dele seguem visíveis).
+        const contaDespacho = await pool.query(
+          `SELECT m.conta_id, u.id AS usuario_id FROM motoboys m
+             LEFT JOIN usuarios u ON u.motoboy_id = m.id AND u.loja_id = m.loja_id
+            WHERE m.id = $1 AND m.loja_id = $2`,
+          [motoboyId, lojaId],
+        );
+        const linhaDespacho = contaDespacho.rows[0];
+        if (linhaDespacho && !(await db.aceitouDocumentos(pool, {
+          usuarioId: linhaDespacho.usuario_id ?? null,
+          contaMotoboyId: linhaDespacho.conta_id ?? null,
+        }, DOCUMENTOS_VERSAO))) {
+          return responder(res, 403, {
+            erro: "Este motoboy ainda não aceitou os Termos de Uso e o Aviso de Privacidade vigentes e não pode receber rota nova. Peça para ele abrir o aplicativo atualizado e aceitar; o extrato e o acerto dele continuam visíveis.",
+            aceiteDocumentosPendente: true,
+            documentosLegais: infoDocumentos(),
+          });
+        }
         const { pedidos, orderIdsIfood, idsIfoodInternos } = await naLoja(async (b, tx) => {
           const despachados = dom.despachar(b, pedidoIds, motoboyId);
           await db.auditar(tx, lojaId, usuario.id, "pedidos.despachados", {
@@ -3684,6 +3823,7 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
           if (corpo.aceiteTermos !== true) {
             return responder(res, 400, { erro: "É preciso aceitar os termos para completar a identificação." });
           }
+          const aceitouDocsCompletar = corpo.versaoDocumentos === DOCUMENTOS_VERSAO;
           const cpfGuardadoResultado = decifrarResultado(conta.cpf_cifrado);
           const cpfEnviado = typeof corpo.cpf === "string" &&
             corpo.cpf.replace(/\D/g, "");
@@ -3727,6 +3867,14 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
               dados.placa, agora(), mb.TERMOS_VERSAO,
             ],
           );
+          if (aceitouDocsCompletar) {
+            await db.registrarAceiteDocumentos(pool, {
+              perfil: "motoboy", usuarioId: usuario.id,
+              contaMotoboyId, versao: DOCUMENTOS_VERSAO,
+              hashDocumentos: infoDocumentos().hash, ipHash: hashToken(ip),
+            });
+            aceitesConfirmados.add(chaveAceite);
+          }
           await db.auditar(pool, null, contaMotoboyId, "motoboy.identificacao_completada", {});
           return responder(res, 200, { ok: true, ...(await resumoConta()) });
         }
@@ -4048,6 +4196,7 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
             saldosADevolver: pendencias.saldosADevolver,
             solicitacoes: pendencias.solicitacoes,
             mensagens: [], chatNaoLidas: 0,
+            documentosLegais,
             saldo: saldoTodas,
             saldoBruto: Math.round((saldoTodas + pendencias.totalADevolver) * 100) / 100,
             totalADevolver: pendencias.totalADevolver, entregasTotal: 0,
@@ -4134,6 +4283,7 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
           lojasTrabalhadas: vinculosMeu
             .filter(lojaTrabalhada)
             .map((v) => ({ ...v, saldoFinal: mb.classificarSaldoFinal(v.saldo) })),
+          documentosLegais,
         });
       }
       if (metodo === "POST" && rota === "/api/meu/reordenar") {
@@ -4575,7 +4725,7 @@ async function principal(): Promise<void> {
 
 const ehEntradaPrincipal =
   process.argv[1] !== undefined &&
-  import.meta.url === new URL(`file://${process.argv[1]}`).href;
+  import.meta.url === pathToFileURL(process.argv[1]).href;
 if (process.env.SEM_SERVIDOR !== "1" && ehEntradaPrincipal) {
   principal().catch((e) => {
     console.error(e instanceof Error ? e.message : e);

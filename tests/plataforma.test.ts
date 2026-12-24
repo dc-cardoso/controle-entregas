@@ -68,7 +68,7 @@ test("antes do superadmin: cadastro público aberto e loja nasce pelo painel", a
   assert.equal(cfg.dados.cadastroLojasAberto, true);
   const r = await chamar("/api/lojas/cadastro", {
     metodo: "POST",
-    corpo: {
+    corpo: { aceiteDocumentos: true, versaoDocumentos: "2026-12-24-v3",
       nomeLoja: "Loja A", nomeAdmin: "Ana", emailAdmin: "ana@lojaa.com",
       senhaAdmin: "senhaForte123", lat: -15.82, lng: -48.1,
     },
@@ -97,7 +97,7 @@ test("com superadmin, cadastro público fecha (lojas só pela plataforma)", asyn
   assert.equal(cfg.dados.cadastroLojasAberto, false);
   const r = await chamar("/api/lojas/cadastro", {
     metodo: "POST",
-    corpo: {
+    corpo: { aceiteDocumentos: true, versaoDocumentos: "2026-12-24-v3",
       nomeLoja: "Loja Pirata", nomeAdmin: "Eve", emailAdmin: "eve@x.com",
       senhaAdmin: "senhaForte123", lat: -15.82, lng: -48.1,
     },

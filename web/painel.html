@@ -742,6 +742,8 @@ document.documentElement.dataset.tema=__t;}catch(e){}</script>
     <small>Você não precisa relogar no uso normal: a sessão só expira após 30 dias sem usar. Desmarque em computador compartilhado.</small></span></label>
   <button class="primario" id="btnEntrar" onclick="entrar()">Entrar</button>
   <p id="loginErro"></p>
+  <p class="muted" style="margin-top:12px"><a href="/termos" target="_blank" rel="noopener">Termos de Uso</a> · <a href="/privacidade" target="_blank" rel="noopener">Aviso de Privacidade</a></p>
+
   <button class="sec" id="btnAbrirCadastro" style="width:100%;margin-top:6px" onclick="alternarCadastro()">Primeira vez? Criar minha loja</button>
   <div id="cadastroLoja" style="display:none;margin-top:14px">
     <h2>Criar loja</h2>
@@ -766,12 +768,26 @@ document.documentElement.dataset.tema=__t;}catch(e){}</script>
         <input id="cadLng" placeholder="ex.: -48.113900" inputmode="decimal" aria-label="Longitude da loja"></label>
     </div>
     <p id="cadLocalErro" class="erro-local" role="alert"></p>
+    <label class="manter-conectado"><input type="checkbox" id="cadAceiteDocs">
+      <span><b>Li e aceito os <a href="/termos" target="_blank" rel="noopener">Termos de Uso</a></b><small>e estou ciente do <a href="/privacidade" target="_blank" rel="noopener">Aviso de Privacidade</a> (LGPD).</small></span></label>
     <button class="primario" onclick="criarLoja()">Criar loja e entrar</button>
     <p id="cadastroErro" style="color:var(--alerta);font-weight:600;min-height:1.2em"></p>
   </div>
 </div>
 
 <main id="app">
+  <div id="aceiteDocumentos" role="region" aria-label="Aceite dos Termos e do Aviso de Privacidade" style="display:none;margin-bottom:14px;padding:16px;border-radius:12px;border:2px solid var(--alerta,#b3261e);background:var(--cartao);color:var(--texto)">
+    <h2 style="margin:0 0 8px">Termos e Privacidade atualizados</h2>
+    <p style="margin:0 0 10px">Para operar (despachar, receber rota nova, convidar), leia e aceite os documentos vigentes <span id="aceiteVersao"></span>. Seu extrato, saldo e histórico continuam visíveis e rota já despachada pode ser concluída antes do aceite.</p>
+    <p style="margin:0 0 12px"><a href="/termos" target="_blank" rel="noopener">Ler os Termos de Uso</a> · <a href="/privacidade" target="_blank" rel="noopener">Ler o Aviso de Privacidade</a></p>
+    <label class="manter-conectado"><input type="checkbox" id="aceiteDocsCheck" onchange="document.getElementById('btnAceitarDocs').disabled=!this.checked">
+      <span><b>Li e aceito os Termos de Uso</b><small>e estou ciente do Aviso de Privacidade (LGPD).</small></span></label>
+    <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:10px">
+      <button type="button" class="primario" id="btnAceitarDocs" disabled style="min-height:48px" onclick="aceitarDocumentos()">Aceitar e continuar</button>
+      <button type="button" class="sec" style="min-height:48px" onclick="adiarAceiteDocumentos()">Agora não</button>
+    </div>
+    <p id="aceiteDocsErro" role="alert" style="color:var(--alerta);font-weight:600"></p>
+  </div>
   <div id="avisoAssinatura" role="alert" style="display:none;margin-bottom:14px;padding:16px;border-radius:12px;border:2px solid var(--alerta,#b3261e);background:var(--cartao);color:var(--texto)"></div>
   <div class="kpis">
     <div class="kpi"><div class="num" id="kpiFila">–</div><div class="rot">Pedidos na fila</div></div>
@@ -1660,11 +1676,16 @@ async function criarLoja(){
     $(local.campo==='lng' ? 'cadLng' : 'cadLat').focus();
     return;
   }
+  if(!$('cadAceiteDocs').checked){
+    $('cadastroErro').textContent = 'É preciso ler e aceitar os Termos de Uso e estar ciente do Aviso de Privacidade para criar a loja.';
+    $('cadAceiteDocs').focus(); return;
+  }
   try{
     await api('/api/lojas/cadastro','POST',{
       nomeLoja:$('cadNomeLoja').value, nomeAdmin:$('cadNomeAdmin').value,
       emailAdmin:$('cadEmail').value, senhaAdmin:$('cadSenha').value,
       lat:local.lat, lng:local.lng,
+      aceiteDocumentos:true, versaoDocumentos: await versaoDocumentosAtual(),
     });
     // O cadastro já cria a sessão (cookie "manter conectado"): entra direto,
     // e recarregar a página não pede login de novo.
@@ -1678,6 +1699,30 @@ async function sairTodos(){
   if(!confirm('Sair de todos os aparelhos? Todas as suas sessões serão encerradas e será preciso entrar de novo.')) return;
   try{ await api('/api/logout/todos','POST',{}); }catch(e){}
   token=''; localStorage.removeItem('rotacerta_logado'); location.reload();
+}
+
+// ---- aceite dos documentos legais (v1.28) ----
+let aceiteDocumentosAdiado = false;
+function renderAceiteDocumentos(){
+  const box = $('aceiteDocumentos'); if(!box) return;
+  const info = estado && estado.documentosLegais;
+  const mostrar = !!(info && info.aceito === false && !aceiteDocumentosAdiado);
+  box.style.display = mostrar ? 'block' : 'none';
+  if(mostrar) $('aceiteVersao').textContent = '(versão ' + info.versao + ')';
+}
+function adiarAceiteDocumentos(){ aceiteDocumentosAdiado = true; renderAceiteDocumentos(); }
+async function aceitarDocumentos(){
+  const info = estado && estado.documentosLegais;
+  try{
+    await api('/api/aceite-documentos','POST',{aceite:true, versao: info && info.versao});
+    aceiteDocumentosAdiado = false;
+    toast('Aceite registrado. Você já pode operar normalmente.');
+    await carregar();
+  }catch(e){ $('aceiteDocsErro').textContent = e.message; }
+}
+async function versaoDocumentosAtual(){
+  try{ const d = await api('/api/documentos-legais'); return d.versao; }
+  catch(e){ return undefined; }
 }
 async function carregar(){
   try{ estado = await api('/api/estado'); token='cookie';
@@ -1896,6 +1941,7 @@ function render(){
   $('subTopo').textContent = 'PAINEL DA LOJA';
   $('lojaInfo').innerHTML = `<b>${esc(estado.loja.nome)}</b> · ${estado.loja.aberta?'aberta':'fechada'} · iFood ${estado.ifoodLigado?'ligado':'desligado'}`;
   renderAvisoAssinatura();
+  renderAceiteDocumentos();
   $('btnLoja').textContent = estado.loja.aberta ? 'Fechar loja' : 'Abrir loja';
   $('btnLoja').style.display = ehAdmin ? '' : 'none';
   $('kpiSaldoCaixa').style.display = ehAdmin ? '' : 'none';

@@ -7,6 +7,7 @@ import type { Banco } from "../src/tipos.js";
 import { agora, novoId } from "../src/util.js";
 import { hashSenha } from "../src/seguranca.js";
 import * as db from "../src/db.js";
+import { DOCUMENTOS_VERSAO, hashDocumentos } from "../src/documentos-legais.js";
 
 export const LOJA_DEMO_ID = "loja-demo";
 
@@ -139,12 +140,14 @@ export async function vincularMotoboyTeste(
       placa: dados.placa ?? "ABC1D23",
           senha: dados.senha,
       aceiteTermos: true,
+      versaoDocumentos: DOCUMENTOS_VERSAO,
     },
   });
   if (cadastro.status !== 201) {
     throw new Error(`cadastro motoboy teste: ${JSON.stringify(cadastro.dados)}`);
   }
   const codigo = cadastro.dados.codigoIdentificador as string;
+  await aceitarDocumentosTeste(chamar, tokenLoja);
   const convite = await chamar("/api/loja/motoboys/convidar", {
     metodo: "POST", token: tokenLoja,
     corpo: { codigo, diaria: dados.diaria ?? 80 },
@@ -175,8 +178,43 @@ export async function vincularMotoboyTeste(
 export async function semearTeste(pool: db.PoolMinimo): Promise<boolean> {
   const { rows } = await pool.query("SELECT id FROM lojas WHERE id = $1", [LOJA_DEMO_ID]);
   if (rows.length > 0) return false;
+  const banco = bancoSeed();
   await db.emTransacao(pool, async (tx) => {
-    await db.salvarLoja(tx, bancoSeed());
+    await db.salvarLoja(tx, banco);
+    // Massa de teste representa usuários que já aceitaram os
+    // documentos vigentes (v1.28); o gate sem aceite tem teste próprio.
+    for (const u of banco.usuarios) {
+      await db.registrarAceiteDocumentos(tx, {
+        perfil: u.perfil === "administrador" ? "loja" : "motoboy",
+        usuarioId: u.id,
+        lojaId: u.perfil === "administrador" ? LOJA_DEMO_ID : null,
+        versao: DOCUMENTOS_VERSAO,
+        hashDocumentos: hashDocumentos(),
+      });
+    }
+    // Motoboy do seed vira conta global ao salvar: aceite também na conta.
+    const contas = await tx.query(
+      "SELECT conta_id FROM motoboys WHERE loja_id = $1 AND conta_id IS NOT NULL",
+      [LOJA_DEMO_ID]);
+    for (const r of contas.rows) {
+      await db.registrarAceiteDocumentos(tx, {
+        perfil: "motoboy", contaMotoboyId: r.conta_id,
+        versao: DOCUMENTOS_VERSAO, hashDocumentos: hashDocumentos(),
+      });
+    }
   });
   return true;
+}
+
+// Aceita os documentos vigentes com o token dado (fluxo real da tela).
+export async function aceitarDocumentosTeste(
+  chamar: Chamar, token: string,
+): Promise<void> {
+  const r = await chamar("/api/aceite-documentos", {
+    metodo: "POST", token,
+    corpo: { aceite: true, versao: DOCUMENTOS_VERSAO },
+  });
+  if (r.status !== 200) {
+    throw new Error(`aceite documentos teste: ${JSON.stringify(r.dados)}`);
+  }
 }

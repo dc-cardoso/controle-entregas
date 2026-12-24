@@ -183,7 +183,7 @@ async function chamar(
 async function criarLoja(nome: string, email: string, merchantId?: string) {
   const cadastro = await chamar("/api/lojas/cadastro", {
     metodo: "POST",
-    corpo: {
+    corpo: { aceiteDocumentos: true, versaoDocumentos: "2026-12-24-v3",
       nomeLoja: nome, nomeAdmin: "Admin " + nome, emailAdmin: email,
       senhaAdmin: "senha-forte-123", lat: -15.82, lng: -48.11,
       ...(merchantId ? { ifoodMerchantId: merchantId } : {}),

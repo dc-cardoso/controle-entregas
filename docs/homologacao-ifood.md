@@ -33,7 +33,7 @@ Eventos e Comerciante). Base: `docs/seguranca.md` e `docs/ifood-sandbox.md`.
       apagado após 180 dias; expurgo automático e sob demanda.
 - [x] Isolamento multi-loja testado (loja não acessa dados de outra nem
       forçando IDs); autorização por perfil em todas as rotas.
-- [ ] Política de privacidade pública e termos antes de lojas reais
+- [x] Política de privacidade pública e termos antes de lojas reais (v1.28: /termos e /privacidade versionados, aceite obrigatório registrado; preencher controlador/encarregado e revisão por advogado continuam pendentes — docs/privacidade-e-termos.md)
       (texto a aprovar com orientação jurídica).
 - [ ] Canal para pedidos do titular (acesso/exclusão) definido.
 
