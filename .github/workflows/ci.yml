@@ -17,6 +17,12 @@ on:
 permissions:
   contents: read
 
+# O repositório usa object format SHA-256 (commits de 64 hex):
+# sem isto, o actions/checkout inicializa repo SHA-1 e o fetch morre
+# com "couldn't find remote ref <sha>" (runs #1/#2, 24/12/2026).
+env:
+  GIT_DEFAULT_HASH: sha256
+
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
@@ -87,7 +93,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: OSV-Scanner (dependências do lockfile)
-        uses: google/osv-scanner-action/osv-scanner-action@v2
+        uses: google/osv-scanner-action/osv-scanner-action@v2.3.8
         with:
           scan-args: |-
             --lockfile=package-lock.json
