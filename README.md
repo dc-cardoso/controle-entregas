@@ -16,10 +16,19 @@ logística**, do despacho em diante, e não solicita cancelamento.
 - Matriz requisito → módulo → teste: [`docs/rastreabilidade.md`](docs/rastreabilidade.md)
 - Histórico de versões: [`CHANGELOG.md`](CHANGELOG.md)
 
-## Estado atual (v1.30 — 25/12/2026)
+## Estado atual (v1.31 — 25/12/2026)
 
 Versão vigente é a do `package.json` (fonte única; `GET /api/saude`
 lê dela). Histórico em [`CHANGELOG.md`](CHANGELOG.md).
+
+- **Refatoração em andamento (etapa 0 de 12)**: plano aprovado pelo
+  dono em 25/12/2026 para organizar o código antes da primeira loja
+  real, uma etapa por versão e sem mudar comportamento. A v1.31 é
+  só rede de segurança (travas de contagem que só descem, inventário
+  fechado de rotas) e encanamento (`web/comum/` servido por lista
+  fechada e sincronizado para o APK); nenhuma tela mudou. CSS/JS
+  comuns, handlers, CSP sem `unsafe-inline` e divisão do
+  servidor/banco vêm nas etapas seguintes.
 
 - **Banco PostgreSQL real** com migrations versionadas (só aditivas),
   transações e isolamento **multi-loja** (cada loja só vê os próprios

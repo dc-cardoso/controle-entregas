@@ -324,9 +324,15 @@ function servirHtml(req: IncomingMessage, res: ServerResponse, arquivo: string):
   res.end(entrada.bruto);
 }
 
-// Arquivos do Leaflet local (web/vendor): lista fechada, sem caminho
-// do usuário no disco. Cache longo + ETag (versão fixa no nome da pasta
-// não muda; trocar o Leaflet troca o conteúdo e o ETag).
+// Arquivos estáticos por LISTA FECHADA, sem caminho do usuário no
+// disco: só o caminho exato da lista é servido; qualquer outro
+// (inclusive "../") não existe aqui e vira 404. Dois conjuntos:
+//  - web/vendor (Leaflet local): cache longo + ETag (versão fixa;
+//    trocar o Leaflet troca o conteúdo e o ETag).
+//  - web/comum (refatoração etapa 0, v1.31): CSS/JS compartilhados
+//    das três telas chegam nas etapas seguintes; por ora só o
+//    encanamento e o README. Cache no-cache + ETag, igual ao HTML:
+//    arquivo comum muda a cada versão e o navegador revalida (304).
 const ARQUIVOS_VENDOR: Record<string, string> = {
   "/vendor/leaflet.js": "text/javascript; charset=utf-8",
   "/vendor/leaflet.css": "text/css; charset=utf-8",
@@ -336,8 +342,14 @@ const ARQUIVOS_VENDOR: Record<string, string> = {
   "/vendor/images/marker-icon-2x.png": "image/png",
   "/vendor/images/marker-shadow.png": "image/png",
 };
-function servirVendor(req: IncomingMessage, res: ServerResponse, caminho: string): boolean {
-  const tipo = ARQUIVOS_VENDOR[caminho];
+const ARQUIVOS_COMUM: Record<string, string> = {
+  "/comum/README.md": "text/plain; charset=utf-8",
+};
+function servirEstatico(
+  req: IncomingMessage, res: ServerResponse, caminho: string,
+  lista: Record<string, string>, cacheControl: string,
+): boolean {
+  const tipo = lista[caminho];
   if (!tipo) return false;
   const arquivo = join(pastaWeb, caminho.replace(/^\//, ""));
   let bruto: Buffer;
@@ -345,7 +357,7 @@ function servirVendor(req: IncomingMessage, res: ServerResponse, caminho: string
   const etag = `"${createHash("sha256").update(bruto).digest("hex").slice(0, 32)}"`;
   const cab: Record<string, string> = {
     "Content-Type": tipo,
-    "Cache-Control": "public, max-age=604800",
+    "Cache-Control": cacheControl,
     ETag: etag,
   };
   if (req.headers["if-none-match"] === etag) { res.writeHead(304, cab); res.end(); return true; }
@@ -355,6 +367,12 @@ function servirVendor(req: IncomingMessage, res: ServerResponse, caminho: string
     res.writeHead(200, cab); res.end(gzipSync(bruto)); return true;
   }
   res.writeHead(200, cab); res.end(bruto); return true;
+}
+function servirVendor(req: IncomingMessage, res: ServerResponse, caminho: string): boolean {
+  return servirEstatico(req, res, caminho, ARQUIVOS_VENDOR, "public, max-age=604800");
+}
+function servirComum(req: IncomingMessage, res: ServerResponse, caminho: string): boolean {
+  return servirEstatico(req, res, caminho, ARQUIVOS_COMUM, "no-cache");
 }
 
 class ErroHttp extends Error {
@@ -653,6 +671,14 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
     try {
       const url = new URL(req.url ?? "/", "http://localhost");
       caminho = url.pathname;
+      // Traversal cru ("..") no caminho: o parser de URL normaliza
+      // "/comum/../painel.html" para "/painel.html" e ele cairia na
+      // autenticação (401) em vez de 404. Arquivo nenhum era servido,
+      // mas caminho com ".." não é rota legítima: 404 direto.
+      if (/(^|\/)\.\.(\/|$)/.test((req.url ?? "").split("?")[0])) {
+        aplicarHeadersSeguranca(req, res);
+        return responder(res, 404, { erro: "Página não encontrada" });
+      }
       metodo = req.method ?? "GET";
       const ip = ipDaRequisicao(req);
       aceitaGzip.set(res, /\bgzip\b/.test(String(req.headers["accept-encoding"] ?? "")));
@@ -670,6 +696,10 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
       }
       if (metodo === "GET" && caminho.startsWith("/vendor/")) {
         if (servirVendor(req, res, caminho)) return;
+        return responder(res, 404, { erro: "Página não encontrada" });
+      }
+      if (metodo === "GET" && caminho.startsWith("/comum/")) {
+        if (servirComum(req, res, caminho)) return;
         return responder(res, 404, { erro: "Página não encontrada" });
       }
 

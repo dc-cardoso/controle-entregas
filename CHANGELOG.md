@@ -3,6 +3,35 @@
 O README descreve só o estado atual; o histórico mora aqui. A versão
 vigente é a do `package.json` (fonte única — `/api/saude` lê dela).
 
+## v1.31 (25/12/2026) — refatoração etapa 0: rede de segurança e encanamento
+
+Plano de refatoração aprovado pelo dono em 25/12/2026 (13 versões,
+uma etapa por versão, comportamento idêntico). Esta etapa **não
+move código de tela nem muda regra** — só prepara a prova de
+equivalência das próximas:
+
+- **Travas de contagem que só descem** (tetos medidos na v1.30):
+  `onclick=` 197, `on*=` 243, `style=` 184, `!important` 21,
+  linhas de CSS idênticas nas três telas 281, funções JS nas três
+  telas 26. Se qualquer uma subir, o teste falha.
+- **Inventário fechado de rotas** como teste: 64 pares
+  método+caminho + rotas compostas e 16 dinâmicas (regex). Etapa
+  futura que perder ou renomear rota falha no teste.
+- **`web/comum/` servido por lista fechada** (mesmo padrão do
+  `web/vendor`, cache `no-cache` + ETag + gzip; fora da lista e
+  `../` são 404). Por ora só o README — CSS/JS comuns chegam nas
+  etapas 1–4. Nenhuma tela referencia `comum/` ainda (trava).
+- **Sincronizador do APK generalizado**: copia `web/comum/`
+  inteiro para `www/comum/` e injeta o `api-hospedada.js` antes
+  do script principal — hoje o inline, amanhã o primeiro
+  `comum/*.js`/`<tela>/*.js` — com ordem explícita e testada
+  (tema -> Leaflet -> api-hospedada -> comum -> tela). Saída das
+  três telas byte-idêntica à v1.30.
+- **Travas estruturais de UI** (jsdom não mede layout): checkbox
+  do login <= 30px, `!important` sem subir, tema antes do CSS,
+  cabeçalho com `flex-wrap`. Playwright no CI continua passo do
+  dono (workflow dele), sem bloquear a refatoração.
+
 ## v1.30 (25/12/2026) — auditoria do Claude sobre a v1.29 (itens seguros)
 
 - **S2 zero diálogo nativo**: `prompt(`/`confirm(`/`alert(` zerados

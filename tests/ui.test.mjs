@@ -1133,15 +1133,13 @@ if (apkDisponivel) {
     ok(d.getElementById("resetSenha").style.display === "block",
        rotulo + ": modal Resetar senha abre");
     d.getElementById("resetSenhaNova").value = "nova-temp-888";
-    if (rotulo === "web") {
-      const promessaReset = w.eval("confirmarResetSenha()");
-      await dormirS(10);
-      d.getElementById("modalCampo").value = "senha-admin-teste";
-      d.getElementById("modalConfirmar").click();
-      await promessaReset;
-    } else {
-      await w.eval("confirmarResetSenha()");
-    }
+    // v1.30 S2: a confirmação de senha é modal mascarado nas duas
+    // variantes (web e APK) — o ramo APK antigo esperava para sempre.
+    const promessaReset = w.eval("confirmarResetSenha()");
+    await dormirS(10);
+    d.getElementById("modalCampo").value = "senha-admin-teste";
+    d.getElementById("modalConfirmar").click();
+    await promessaReset;
     const reset = chamadas.find(c => c.caminho === "/api/usuarios/u9/redefinir-senha");
     ok(reset && reset.corpo.senhaTemporaria === "nova-temp-888"
        && d.getElementById("resetSenha").style.display === "none",
@@ -2013,6 +2011,30 @@ for (const [rotulo, caminho] of comApk([
   ok(d130.getElementById("barraDespacho").hidden === true,
      "U3 painel: desselecionar tudo esconde a barra de novo");
   w130.close();
+}
+
+// ---- v1.31 refatoração etapa 0: travas estruturais (o jsdom não mede
+// layout; estas regras são o que dá para travar sem navegador real) ----
+{
+  const telas131 = ["painel.html", "motoboy.html", "plataforma.html"].map(
+    (t) => [t, readFileSync(join(raiz, "web", t), "utf8")]);
+  for (const [nome, html] of telas131) {
+    // Checkbox do login pequeno (U1 não pode regredir na limpeza de CSS).
+    ok(/#login \.manter-conectado input\{width:(\d+)px/.test(html)
+       && Number(html.match(/#login \.manter-conectado input\{width:(\d+)px/)[1]) <= 30,
+       `v1.31 ${nome}: checkbox do login <= 30px por regra CSS`);
+    // Nenhum !important novo além do teto da v1.30 (só desce).
+    const tetoImp = { "painel.html": 8, "motoboy.html": 6, "plataforma.html": 7 }[nome];
+    ok((html.match(/!important/g) || []).length <= tetoImp,
+       `v1.31 ${nome}: !important não subiu`);
+    // Tema sem flash continua antes do CSS (ordem de pintura).
+    ok(html.indexOf("tema sem flash") < html.indexOf("<style>"),
+       `v1.31 ${nome}: tema aplicado antes do CSS pintar`);
+  }
+  const painel131 = telas131[0][1];
+  ok(/header\.topo\{[^}]*flex-wrap:wrap/.test(painel131)
+     || /@media\(max-width:760px\)\{\s*header\.topo\{flex-wrap:wrap\}/.test(painel131),
+     "v1.31 painel: cabeçalho com flex-wrap (U2 não regride)");
 }
 
 console.log(`\nUI: ${passou} passaram, ${falhou} falharam` + (puladosApk ? `, ${puladosApk} seções do APK puladas (repo irmão ausente)` : ""));
