@@ -247,16 +247,23 @@ test("P1-2 atraso por conta: progressivo, persistido, dono entra após atraso", 
 });
 
 test("P2-5 webhook fora do limite geral e cota por sessão", async () => {
-  // Esgota a cota da sessão falsa no /api/saude (barato) e confirma
-  // que o webhook continua respondendo pela cota própria dele.
+  // v1.29 A/N5: token falso não ganha cota própria (era o buraco);
+  // a cota de 300/min vale para a sessão VALIDADA, por família.
+  const falso = await chamar("/api/estado", { token: "token-falso-cota" });
+  assert.equal(falso.status, 401, "token falso não autentica nem ganha cota");
+  const loginCota = await chamar("/api/login", {
+    metodo: "POST", corpo: { login: "admin@loja.demo", senha: "admin123" },
+  });
+  assert.equal(loginCota.status, 200);
   let ultimoStatus = 0;
   for (let i = 0; i < 305; i++) {
-    const r = await chamar("/api/saude", { token: "token-falso-cota" });
+    const r = await chamar("/api/estado", { token: loginCota.dados.token });
     ultimoStatus = r.status;
+    if (ultimoStatus === 429) break;
   }
-  assert.equal(ultimoStatus, 429, "cota por sessão estourou");
-  const outraSessao = await chamar("/api/saude", { token: "outra-sessao" });
-  assert.equal(outraSessao.status, 200, "outro usuário no mesmo IP não divide cota");
+  assert.equal(ultimoStatus, 429, "cota por sessão validada estourou");
+  const outraSessao = await chamar("/api/estado", { token: tokenLoja });
+  assert.equal(outraSessao.status, 200, "outra sessão no mesmo IP não divide cota");
   const webhook = await chamar("/api/ifood/webhook", {
     metodo: "POST", corpo: { id: "ev-teste" },
   });
@@ -338,7 +345,7 @@ test("P1-3 equivalência: histórico grande, totais SUM idênticos, extrato pagi
 
   // Extrato paginado por período antigo: total do período bate e
   // histórico continua alcançável página a página.
-  const diaAntigo = antigo.slice(0, 10);
+  const diaAntigo = new Date(Date.parse(antigo) - 3*3600_000).toISOString().slice(0, 10); // dia em America/Sao_Paulo (N3)
   const pagina = await chamar(
     `/api/motoboy/faturamento/${moto.id}?inicio=${diaAntigo}&fim=${diaAntigo}&limite=50`,
     { token: moto.token });
@@ -457,7 +464,7 @@ test("Fase 5 telas: Ajustes, Sair fora do topo, Aparência no fim, alvos 44px", 
     painel.indexOf("</header>"));
   assert.ok(!topoPainel.includes("sair()"), "Sair saiu do cabeçalho do painel");
   assert.ok(painel.includes('<h3>Sessão</h3>'), "Sair mora em Ajustes");
-  assert.ok(painel.includes(".barra-despacho{padding-right:92px"),
+  assert.ok(painel.includes("padding:14px 92px 14px 16px"),
     "chat flutuante não cobre Despachar para");
   assert.ok(painel.includes('class="rotulo-campo" for="loginUsuario"'),
     "rótulo visível no login do painel");

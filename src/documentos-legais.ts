@@ -375,6 +375,19 @@ export function hashDocumentos(env: NodeJS.ProcessEnv = process.env): string {
     .digest("hex");
 }
 
+// Identificação legal ainda com marcador "[a preencher...]" (v1.29 E):
+// a plataforma avisa o responsável; aceite/operação NÃO são bloqueados
+// por isso, mas preencher muda o hash e re-consulta quem aceitou antes.
+export function identificacaoLegalPendente(
+  env: NodeJS.ProcessEnv = process.env,
+): boolean {
+  return [
+    env.ROTACERTA_CONTROLADOR_NOME, env.ROTACERTA_CONTROLADOR_DOCUMENTO,
+    env.ROTACERTA_CONTROLADOR_ENDERECO, env.ROTACERTA_ENCARREGADO_NOME,
+    env.ROTACERTA_ENCARREGADO_EMAIL, env.ROTACERTA_CONTATO_EMAIL,
+  ].some((v) => !(v ?? "").trim());
+}
+
 export function infoDocumentos(env: NodeJS.ProcessEnv = process.env) {
   return {
     versao: DOCUMENTOS_VERSAO,
@@ -382,6 +395,7 @@ export function infoDocumentos(env: NodeJS.ProcessEnv = process.env) {
     hash: hashDocumentos(env),
     termosUrl: "/termos",
     privacidadeUrl: "/privacidade",
+    identificacaoPendente: identificacaoLegalPendente(env),
   };
 }
 

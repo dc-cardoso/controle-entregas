@@ -597,7 +597,7 @@ export async function processarEventoIfood(
         };
       }
       let mudou = false;
-      if (detalhes && !["entregue", "cancelado", "devolvido"].includes(existente.status)) {
+      if (detalhes && !dom.ehStatusFinalPedido(existente.status)) {
         const itensNovos = extrairItensIfood(detalhes);
         if (itensNovos.length &&
             JSON.stringify(itensNovos) !== JSON.stringify(existente.itensIfood ?? [])) {
@@ -642,8 +642,7 @@ export async function processarEventoIfood(
       } else if (
         detalhes &&
         evento.codigo === "ORDER_PATCHED" &&
-        !["entregue", "cancelado", "devolvido", "nao_devolvido", "devolucao_pendente"]
-          .includes(existente.status)
+        !dom.ehStatusFinalPedido(existente.status)
       ) {
         // Já despachado: endereço/itens congelados na rota, mas o valor a
         // cobrar ainda pode ser corrigido pelo iFood antes da entrega —
@@ -725,11 +724,11 @@ function aplicarStatusDosDetalhes(
 function aplicarStatusDoEvento(b: Banco, pedido: Pedido, evento: EventoNormalizado): void {
   const codigo = evento.codigo;
   const agoraIso = new Date().toISOString();
-  const final = ["entregue", "cancelado", "devolvido", "devolucao_pendente"].includes(pedido.status);
+  const final = dom.ehStatusFinalPedido(pedido.status);
   // Negociação/cancelamento podem acontecer DEPOIS da entrega (handshake
   // pós-entrega): entregue não bloqueia o registro, só os encerrados sem
   // retorno bloqueiam.
-  const semRetorno = ["cancelado", "devolvido", "devolucao_pendente"].includes(pedido.status);
+  const semRetorno = dom.ehStatusSemRetornoPedido(pedido.status);
   if (CODIGOS_INFORMATIVOS.has(codigo)) {
     if (pedido.ultimoEventoIfood?.codigo !== codigo) {
       pedido.ultimoEventoIfood = { codigo, em: evento.createdAt ?? agoraIso };

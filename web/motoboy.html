@@ -85,7 +85,8 @@ document.documentElement.dataset.tema=__t;}catch(e){}</script>
   @keyframes girar{to{transform:rotate(360deg)}}
   #btnEntrar:disabled{opacity:.65;cursor:wait}
   .manter-conectado{display:flex;gap:9px;align-items:flex-start;font-size:13.5px;line-height:1.35;margin:4px 0 14px;cursor:pointer}
-  #login .manter-conectado input{width:auto;margin:2px 0 0;flex:none}
+  .manter-conectado input{width:22px;height:22px;margin:2px 0 0;flex:none}
+  .manter-conectado{min-height:44px}
   .manter-conectado small{display:block;color:var(--suave)}
 
   /* ---- saldo em destaque ---- */
@@ -602,6 +603,12 @@ document.documentElement.dataset.tema=__t;}catch(e){}</script>
   .modal-dialogo input{width:100%}
   .modal-acoes{display:flex;gap:10px;margin-top:18px}
   .modal-acoes button{flex:1;min-height:48px}
+  /* ===== v1.29 G/I/H: cabeçalho sem sobreposição, FAB com respiro ===== */
+  .btn-topo{white-space:nowrap;flex:none}
+  header.topo .marca .nome{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  #quem{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:52vw}
+  main{padding-bottom:calc(104px + env(safe-area-inset-bottom,0px))}
+  @media(max-width:760px){main{padding-bottom:calc(150px + env(safe-area-inset-bottom,0px))}}
 </style>
 
 </head>
@@ -1949,6 +1956,7 @@ async function verExtrato(id, deslocamento){
       <h3>Valores a devolver</h3>
       ${pendentes.length ? pendentes.map(x=>`<div class="lanc">
         <span class="desc-l"><b>Pedido #${esc(x.pedidoCodigo)}</b> · ${forma(x.forma)}
+        ${x.divergencia?`<br><small style="font-weight:800">Divergência: esperado ${brl(x.valorEsperado)} · você declarou ${brl(x.valorDeclarado)}</small>`:''}
         <br><small class="muted">recebido em ${new Date(x.criadoEm).toLocaleString('pt-BR')} — entregue na loja para ela confirmar</small></span>
         <span class="valor neg">− ${brl(x.valor)}</span></div>`).join('')
         : '<p class="muted">Nada a devolver nesta loja.</p>'}

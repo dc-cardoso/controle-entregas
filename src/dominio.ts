@@ -14,6 +14,24 @@ import { agora, codigoDevolucao, distanciaKm, novoId, sugereBebida } from "./uti
 
 export class ErroDominio extends Error {}
 
+// Estados finais do pedido (v1.29 C/N1): fonte ÚNICA — evento tardio
+// do iFood (CONCLUDED/CANCELLED repetido via polling+webhook) nunca
+// reabre pedido encerrado, inclusive "nao_devolvido" (decisão da loja
+// com desconto já lançado). devolucao_pendente entra porque o
+// cancelamento já foi aplicado e aguarda retorno/decisão.
+export const STATUS_FINAIS_PEDIDO = [
+  "entregue", "cancelado", "devolvido", "nao_devolvido", "devolucao_pendente",
+] as const;
+export const ehStatusFinalPedido = (status: string): boolean =>
+  (STATUS_FINAIS_PEDIDO as readonly string[]).includes(status);
+// Encerrado sem retorno possível (negociação/cancelamento pós-entrega
+// ainda registra em "entregue", por isso ele fica fora daqui).
+export const STATUS_SEM_RETORNO_PEDIDO = [
+  "cancelado", "devolvido", "nao_devolvido", "devolucao_pendente",
+] as const;
+export const ehStatusSemRetornoPedido = (status: string): boolean =>
+  (STATUS_SEM_RETORNO_PEDIDO as readonly string[]).includes(status);
+
 const tabelaAtual = (b: Banco): TabelaValores => b.tabelas[b.tabelas.length - 1];
 
 // Valor da rota: região desenhada que contém o ponto manda; senão, faixa por raio.
@@ -57,12 +75,20 @@ export const saldoMotoboy = (b: Banco, motoboyId: string): number =>
 
 // Nasce na conclusão da entrega quando houve valor recebido pelo
 // motoboy: dinheiro (devolver o dinheiro) ou maquininha (entregar a
-// notinha/comprovante). Valor: o recebido informado na confirmação ou,
-// na falta, o valor a cobrar que veio do iFood/manual — nunca inventado:
-// sem nenhum dos dois, não nasce registro.
+// notinha/comprovante). Regra v1.29 (D/N2): o valor A COBRAR do pedido
+// (iFood payments.pending / manual da loja) é o devido quando existe —
+// o declarado pelo motoboy fica registrado à parte e a divergência é
+// sinalizada à loja (subdeclaração não reduz o devido; declarar a nota
+// do troco não aumenta a dívida). Sem valor a cobrar, vale o declarado.
+// Nunca inventado: sem nenhum dos dois, não nasce registro. Prospectivo:
+// saldos já gravados não mudam.
 function registrarSaldoADevolver(b: Banco, p: Pedido, motoboyId: string): void {
   if (p.pagamento !== "dinheiro" && p.pagamento !== "maquininha") return;
-  const valor = p.valorRecebido && p.valorRecebido > 0 ? p.valorRecebido : p.valorACobrar;
+  const esperado = p.valorACobrar && p.valorACobrar > 0
+    ? Math.round(p.valorACobrar * 100) / 100 : undefined;
+  const declarado = p.valorRecebido && p.valorRecebido > 0
+    ? Math.round(p.valorRecebido * 100) / 100 : undefined;
+  const valor = esperado ?? declarado;
   if (!valor || valor <= 0) return;
   b.saldosADevolver = b.saldosADevolver ?? [];
   if (b.saldosADevolver.some((s) => s.pedidoId === p.id)) return; // idempotente
@@ -71,7 +97,11 @@ function registrarSaldoADevolver(b: Banco, p: Pedido, motoboyId: string): void {
     motoboyId,
     pedidoId: p.id,
     pedidoCodigo: p.codigo,
-    valor: Math.round(valor * 100) / 100,
+    valor,
+    valorEsperado: esperado,
+    valorDeclarado: declarado,
+    divergencia: esperado !== undefined && declarado !== undefined &&
+      Math.abs(esperado - declarado) >= 0.01,
     forma: p.pagamento,
     status: "pendente",
     criadoEm: agora(),
@@ -764,7 +794,7 @@ export function retornarPedidoDespachado(b: Banco, pedidoId: string, autor: stri
 // até a loja escolher integral, parcial (metade) ou nenhum pagamento.
 export function cancelarPedido(b: Banco, pedidoId: string, autor: string) {
   const p = buscarPedido(b, pedidoId);
-  if (["entregue", "cancelado", "devolvido", "devolucao_pendente"].includes(p.status)) {
+  if (ehStatusFinalPedido(p.status)) {
     throw new ErroDominio(
       p.status === "devolucao_pendente"
         ? `Pedido ${p.codigo} já está cancelado e aguardando devolução na loja`
@@ -805,7 +835,7 @@ export function concluirPedidoIfood(b: Banco, pedidoId: string, em = agora()) {
   const anterior = p.status;
   const semDespacho = !p.motoboyId;
   p.conclusaoIfood = { em, statusAnterior: anterior, semDespacho };
-  if (["cancelado", "devolucao_pendente", "devolvido"].includes(anterior)) {
+  if (ehStatusSemRetornoPedido(anterior)) {
     return p;
   }
   if (anterior === "despachado" && p.motoboyId) {
@@ -840,7 +870,7 @@ export function concluirPedidoIfood(b: Banco, pedidoId: string, em = agora()) {
 // não foi lançada. Idempotente em pedido já terminal.
 export function encerrarPedidoPreso(b: Banco, pedidoId: string, autor: string, em = agora()) {
   const p = buscarPedido(b, pedidoId);
-  if (["entregue", "cancelado", "devolvido"].includes(p.status)) return p;
+  if (ehStatusFinalPedido(p.status)) return p;
   if (p.status !== "despachado")
     throw new ErroDominio("Só pedido despachado pode ser encerrado manualmente como preso");
   const anterior = p.status;

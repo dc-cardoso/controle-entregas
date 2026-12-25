@@ -1655,8 +1655,8 @@ for (const [rotulo, caminho] of comApk([
      "v1.26 painel: Sair fora do topo, em Ajustes");
   ok(painel126.includes("#lojaInfo,#euInfo{white-space:nowrap"),
      "v1.26 painel: status do topo em 1 linha");
-  ok(painel126.includes(".barra-despacho{padding-right:92px"),
-     "v1.26 painel: chat flutuante não cobre Despachar para");
+  ok(painel126.includes("padding:14px 92px 14px 16px"),
+     "v1.29 painel: reserva do chat na cascata (shorthand não anula)");
   // Contraste numérico (WCAG) texto/papel nos temas claro e escuro,
   // a partir das variáveis reais do CSS.
   const luminancia = (hex) => {
@@ -1880,6 +1880,32 @@ for (const [rotulo, caminho] of comApk([
        `v1.28 LGPD motoboy tema ${tema}: variáveis do tema p/ banner`);
   }
   wL.close();
+}
+
+
+// ===== v1.29 auditorias Claude: checkbox, cabeçalho, turnos, legal =====
+{
+  console.log("v1.29 (checkbox/cabeçalho/turnos/legal/divergência):");
+  const painel29 = readFileSync(join(raiz, "web", "painel.html"), "utf8");
+  const moto29 = readFileSync(join(raiz, "web", "motoboy.html"), "utf8");
+  const plat29 = readFileSync(join(raiz, "web", "plataforma.html"), "utf8");
+  for (const [nome, html] of [["painel", painel29], ["motoboy", moto29], ["plataforma", plat29]]) {
+    ok(html.includes(".manter-conectado input{width:22px")
+       && !html.includes("#login .manter-conectado input"),
+       `v1.29 H ${nome}: checkbox sem width:100% fora do login`);
+    ok(html.includes(".btn-topo{white-space:nowrap")
+       && html.includes("#quem{white-space:nowrap;overflow:hidden;text-overflow:ellipsis"),
+       `v1.29 G ${nome}: cabeçalho sem sobreposição (nowrap/ellipsis)`);
+  }
+  ok(painel29.includes('id="avisoLacunaTurnos"') && painel29.includes("avisoLacunaTurnos()")
+     && painel29.includes("sem diária"),
+     "v1.29 N13 painel: aviso de lacuna de turnos (23:59-06:00)");
+  ok(plat29.includes('id="avisoIdentificacaoLegal"')
+     && plat29.includes("identificacaoPendente"),
+     "v1.29 E plataforma: aviso de identificação legal pendente");
+  ok(painel29.includes("x.divergencia") && painel29.includes("valorDeclarado")
+     && moto29.includes("x.divergencia") && moto29.includes("valorEsperado"),
+     "v1.29 D/N2: divergência esperado x declarado visível loja e motoboy");
 }
 
 console.log(`\nUI: ${passou} passaram, ${falhou} falharam` + (puladosApk ? `, ${puladosApk} seções do APK puladas (repo irmão ausente)` : ""));

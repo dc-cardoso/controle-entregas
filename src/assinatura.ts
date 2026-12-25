@@ -133,9 +133,17 @@ export async function registrarPagamentoERenovar(
   autor: { id: string; nome: string },
   dados: DadosPagamento,
 ): Promise<{ encontrada: boolean; assinatura?: AssinaturaLoja }> {
+  // Parse pt-BR e en-US sem virar 100x (v1.29 K): "1.234,56" e
+  // "149,90" são pt-BR; "149.90" é ponto decimal; "1.234" sozinho é
+  // milhar pt-BR. Número da tela passa direto.
   const valor = Number(
     typeof dados.valor === "string"
-      ? dados.valor.replace(/\./g, "").replace(",", ".")
+      ? (() => {
+          const t = dados.valor.trim().replace(/^R\$\s*/i, "");
+          if (t.includes(",")) return t.replace(/\./g, "").replace(",", ".");
+          if (/^\d{1,3}(\.\d{3})+$/.test(t)) return t.replace(/\./g, "");
+          return t;
+        })()
       : dados.valor,
   );
   if (!Number.isFinite(valor) || valor < 0 || valor > 100_000)

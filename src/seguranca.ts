@@ -332,6 +332,20 @@ export function hashSensivel(texto: string, contexto: string): string {
     .update(`rotacerta:${contexto}:${texto}`)
     .digest("hex");
 }
+
+// IP do aceite legal (v1.29 L): HMAC com a subchave de indexação —
+// SHA-256 puro de IP é reversível por enumeração. Se a chave de dados
+// estiver ausente (produção não sobe sem ela; só cenário de teste com
+// NODE_ENV trocado no meio), cai para HMAC com SESSION_SECRET em vez
+// de derrubar o cadastro/aceite com 500.
+export function hashIpAceite(ip: string): string {
+  try {
+    return hashSensivel(ip, "aceite-ip");
+  } catch {
+    const segredo = process.env.SESSION_SECRET ?? "dev-apenas-nao-usar-em-producao";
+    return createHmac("sha256", segredo).update("aceite-ip:" + ip).digest("hex");
+  }
+}
 // Formato antigo (v1, HMAC com a chave-mestra): só para BUSCA de
 // registro ainda não migrado e para a migração reconhecer o antigo.
 export function hashSensivelV1(texto: string, contexto: string): string {
@@ -386,14 +400,26 @@ export class Limitador {
   constructor(
     private limite: number,
     private janelaMs: number,
+    // Teto duro de chaves (v1.29 A/N5): token/IP rotativo não enche a
+    // memória nem força varredura O(n) a cada chamada num processo de
+    // 512MB. Poda é incremental (no máximo 512 entradas examinadas por
+    // chamada) e, persistindo o teto, as chaves mais antigas saem —
+    // quem rotaciona perde a própria janela, não derruba o processo.
+    private maxChaves = 10_000,
   ) {}
   /** true = pode passar; false = estourou o limite. */
   permitir(chave: string, agoraMs = Date.now()): boolean {
-    // Poda oportunista: sem isso, IPs/chaves rotativas fariam o Map
-    // crescer sem limite (vazamento de memória em processo longevo).
-    if (this.janelas.size > 10_000) {
+    if (!this.janelas.has(chave) && this.janelas.size >= this.maxChaves) {
+      let examinadas = 0;
       for (const [k, v] of this.janelas) {
+        if (examinadas++ >= 512) break;
         if (agoraMs - v.inicio >= this.janelaMs) this.janelas.delete(k);
+      }
+      // Ainda no teto: despeja as mais antigas (ordem de inserção).
+      while (this.janelas.size >= this.maxChaves) {
+        const antiga = this.janelas.keys().next().value;
+        if (antiga === undefined) break;
+        this.janelas.delete(antiga);
       }
     }
     const atual = this.janelas.get(chave);

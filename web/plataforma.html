@@ -78,7 +78,8 @@ document.documentElement.dataset.tema=__t;}catch(e){}</script>
   .passos-ifood li{margin:0 0 8px}
   .passos-ifood code{word-break:break-all;background:var(--papel);color:var(--texto);padding:2px 6px;border-radius:6px}
   .manter-conectado{display:flex;gap:9px;align-items:flex-start;font-size:13.5px;line-height:1.35;margin:4px 0 14px;cursor:pointer}
-  #login .manter-conectado input{width:auto;margin:2px 0 0;flex:none}
+  .manter-conectado input{width:22px;height:22px;margin:2px 0 0;flex:none}
+  .manter-conectado{min-height:44px}
   .manter-conectado small{display:block;color:var(--suave)}
 
   /* ---- layout ---- */
@@ -461,6 +462,12 @@ document.documentElement.dataset.tema=__t;}catch(e){}</script>
     nav.abas.abas-plataforma{grid-template-columns:repeat(3,minmax(0,1fr));position:static}
     main{padding-bottom:calc(28px + env(safe-area-inset-bottom,0px))}
   }
+  /* ===== v1.29 G/I/H: cabeçalho sem sobreposição, FAB com respiro ===== */
+  .btn-topo{white-space:nowrap;flex:none}
+  header.topo .marca .nome{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  #quem{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:52vw}
+  main{padding-bottom:calc(104px + env(safe-area-inset-bottom,0px))}
+  @media(max-width:760px){main{padding-bottom:calc(150px + env(safe-area-inset-bottom,0px))}}
 </style>
 
 </head>
@@ -509,6 +516,9 @@ document.documentElement.dataset.tema=__t;}catch(e){}</script>
 </div>
 
 <main id="app">
+  <div id="avisoIdentificacaoLegal" role="alert" hidden
+    style="border:1.5px solid var(--sinal);background:var(--sinal-fundo);color:var(--sinal-texto);
+    border-radius:16px;padding:14px 16px;margin:0 0 14px;font-weight:700;line-height:1.45"></div>
   <nav class="abas abas-plataforma" role="tablist" aria-label="Seções da plataforma">
     <button role="tab" data-aba-btn="lojas" class="ativa" aria-selected="true" onclick="trocarAba('lojas')">Lojas</button>
     <button role="tab" data-aba-btn="pagamentos" aria-selected="false" onclick="trocarAba('pagamentos')">Pagamentos</button>
@@ -821,6 +831,14 @@ async function carregar(){
     estado = await api('/api/plataforma/estado');
     restaurandoSessao = false;
     mostrarApp();
+    const avisoLegal = $('avisoIdentificacaoLegal');
+    if(avisoLegal){
+      const pendente = estado.documentosLegais?.identificacaoPendente;
+      avisoLegal.hidden = !pendente;
+      avisoLegal.textContent = pendente
+        ? 'Identificação legal pendente: os Termos e o Aviso de Privacidade ainda mostram "[a preencher pelo responsável]". Preencha as variáveis ROTACERTA_CONTROLADOR_*, ROTACERTA_ENCARREGADO_* e ROTACERTA_CONTATO_EMAIL no painel de hospedagem antes da primeira loja real — ao preencher, quem já aceitou será consultado de novo automaticamente.'
+        : '';
+    }
     $('euInfo').innerHTML = '<b>' + esc(estado.eu.nome) + '</b> · ' + esc(estado.eu.login);
     renderLojas();
     prepararRelatoriosAdmin();

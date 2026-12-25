@@ -98,7 +98,8 @@ document.documentElement.dataset.tema=__t;}catch(e){}</script>
     font-family:var(--mono);margin:8px 0 0}
   .codigo-vinculo{font-family:var(--mono);font-size:26px;font-weight:800;letter-spacing:.12em;text-align:center;margin:8px 0}
   .manter-conectado{display:flex;gap:9px;align-items:flex-start;font-size:13.5px;line-height:1.35;margin:4px 0 14px;cursor:pointer}
-  #login .manter-conectado input{width:auto;margin:2px 0 0;flex:none}
+  .manter-conectado input{width:22px;height:22px;margin:2px 0 0;flex:none}
+  .manter-conectado{min-height:44px}
   .manter-conectado small{display:block;color:var(--suave)}
 
   /* ---- layout ---- */
@@ -262,8 +263,8 @@ document.documentElement.dataset.tema=__t;}catch(e){}</script>
   .faixa.bebida{background:var(--bebida);color:#fff}
 
   /* ---- barra de despacho fixa ---- */
-  .barra-despacho{padding-right:92px;position:sticky;bottom:calc(12px + env(safe-area-inset-bottom,0px));z-index:20;background:var(--tinta);color:#eef6f2;
-    border-radius:16px;padding:14px 16px;margin-top:16px;display:flex;gap:10px;
+  .barra-despacho{position:sticky;bottom:calc(12px + env(safe-area-inset-bottom,0px));z-index:20;background:var(--tinta);color:#eef6f2;
+    border-radius:16px;padding:14px 92px 14px 16px;margin-top:16px;display:flex;gap:10px;
     align-items:center;flex-wrap:wrap;box-shadow:0 14px 34px -12px rgba(14,27,24,.6)}
   .barra-despacho label{font-weight:700;font-size:14px}
   .barra-despacho select{flex:1;min-width:160px;border:0}
@@ -696,6 +697,12 @@ document.documentElement.dataset.tema=__t;}catch(e){}</script>
     nav.abas button{flex:1 1 0;min-width:0;padding:8px 2px;font-size:11px;gap:2px}
     nav.abas button svg{width:18px;height:18px}
   }
+  /* ===== v1.29 G/I/H: cabeçalho sem sobreposição, FAB com respiro ===== */
+  .btn-topo{white-space:nowrap;flex:none}
+  header.topo .marca .nome{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  #quem{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:52vw}
+  main{padding-bottom:calc(104px + env(safe-area-inset-bottom,0px))}
+  @media(max-width:760px){main{padding-bottom:calc(150px + env(safe-area-inset-bottom,0px))}}
 </style>
 
 </head>
@@ -977,6 +984,7 @@ document.documentElement.dataset.tema=__t;}catch(e){}</script>
       do turno — uma vez por turno. Valor da diária do turno é opcional:
       em branco, vale a diária individual de cada motoboy.</p>
     <div id="editorTurnos"></div>
+    <p id="avisoLacunaTurnos" class="desc" role="status"></p>
     <div class="acoes-local" style="margin-top:10px">
       <button type="button" class="btn cfg-admin" onclick="salvarTurnos()">Salvar turnos</button>
     </div>
@@ -3142,6 +3150,7 @@ function renderValoresReceber(){
         + pendentes.map(x=>`<button class="sec" style="width:100%;text-align:left;margin:6px 0;padding:14px"
             onclick="confirmarRecebimentoValor('${x.id}',${escJs(x.pedidoCodigo)},${x.valor})">
             <b>Pedido #${esc(x.pedidoCodigo)}</b> · ${forma(x.forma)} · <b>${brl(x.valor)}</b>
+            ${x.divergencia?`<br><small style="color:var(--alerta);font-weight:800">Divergência: esperado ${brl(x.valorEsperado)} · motoboy declarou ${brl(x.valorDeclarado)} — confira antes de confirmar</small>`:''}
             <br><small class="muted">recebido na entrega em ${new Date(x.criadoEm).toLocaleString('pt-BR')} — toque para confirmar que a loja recebeu</small>
           </button>`).join('')
       : '<p class="muted">Nenhum valor pendente deste motoboy.</p>')
@@ -3193,18 +3202,45 @@ async function retornarPedido(id, codigo){
   catch(e){ toast(e.message,true); }
 }
 // ---- turnos de trabalho (Configurações, administrador) ----
+function avisoLacunaTurnos(){
+  const aviso = $('avisoLacunaTurnos');
+  if(!aviso) return;
+  const minutos = h => { const [a,b] = String(h||'').split(':').map(Number);
+    return Number.isFinite(a) && Number.isFinite(b) ? a*60+b : NaN; };
+  const coberto = new Array(1440).fill(false);
+  for(const id of ['manha','tarde','noite']){
+    if(!$('turno-ativo-'+id)?.checked) continue;
+    let ini = minutos($('turno-inicio-'+id)?.value), fim = minutos($('turno-fim-'+id)?.value);
+    if(!Number.isFinite(ini) || !Number.isFinite(fim)) continue;
+    if(fim <= ini) fim += 1440;
+    for(let m=ini;m<fim;m++) coberto[m%1440] = true;
+  }
+  const lacunas = [];
+  let ini = null;
+  for(let m=0;m<=1440;m++){
+    const livre = m<1440 && !coberto[m];
+    if(livre && ini===null) ini = m;
+    if(!livre && ini!==null){ lacunas.push([ini,m]); ini = null; }
+  }
+  const hhmm = m => String(Math.floor((m%1440)/60)).padStart(2,'0')+':'+String(m%60).padStart(2,'0');
+  aviso.textContent = lacunas.length
+    ? 'Atenção: sem turno ativo das ' + lacunas.map(([a,b])=>hhmm(a)+' às '+hhmm(b)).join(', ') +
+      ' — rota recebida nesse horário conclui com a taxa, mas sem diária. Para cobrir a madrugada, estenda o turno da noite (ex.: 18:00 às 02:00).'
+    : 'Turnos ativos cobrem o dia inteiro: toda rota recebida cai num turno.';
+}
 function renderEditorTurnos(){
   const el = $('editorTurnos');
   if(!el || !estado?.loja?.turnos) return;
   if(document.activeElement && el.contains(document.activeElement)) return;
   el.innerHTML = estado.loja.turnos.map(t=>`
     <div class="linha-form" style="margin-top:8px;align-items:center">
-      <label class="check-bebida" style="min-width:118px"><input type="checkbox" id="turno-ativo-${t.id}" ${t.ativo?'checked':''}> ${esc(t.nome)}</label>
-      <label>das <input type="time" id="turno-inicio-${t.id}" value="${esc(t.inicio)}" aria-label="Início do turno ${esc(t.nome)}"></label>
-      <label>às <input type="time" id="turno-fim-${t.id}" value="${esc(t.fim)}" aria-label="Fim do turno ${esc(t.nome)}"></label>
+      <label class="check-bebida" style="min-width:118px"><input type="checkbox" id="turno-ativo-${t.id}" ${t.ativo?'checked':''} onchange="avisoLacunaTurnos()"> ${esc(t.nome)}</label>
+      <label>das <input type="time" id="turno-inicio-${t.id}" value="${esc(t.inicio)}" oninput="avisoLacunaTurnos()" aria-label="Início do turno ${esc(t.nome)}"></label>
+      <label>às <input type="time" id="turno-fim-${t.id}" value="${esc(t.fim)}" oninput="avisoLacunaTurnos()" aria-label="Fim do turno ${esc(t.nome)}"></label>
       <input id="turno-valor-${t.id}" placeholder="diária do turno R$ (opcional)" size="16" inputmode="decimal"
         value="${t.valorDiaria!=null?Number(t.valorDiaria).toFixed(2):''}" aria-label="Diária do turno ${esc(t.nome)} em reais">
     </div>`).join('');
+  avisoLacunaTurnos();
 }
 async function salvarTurnos(){
   try{

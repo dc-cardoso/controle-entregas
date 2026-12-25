@@ -721,6 +721,25 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_aceites_conta_versao
 CREATE INDEX IF NOT EXISTS idx_aceites_loja ON aceites_documentos(loja_id);
 `,
   },
+  {
+    // v1.29 (aditiva): divergência do valor a devolver (D/N2 — esperado
+    // x declarado) e aceite por versão+HASH (E: preencher a
+    // identificação legal muda o hash e re-consulta quem aceitou o
+    // texto com marcador; o índice único passa a incluir o hash para
+    // o novo aceite coexistir com o registro antigo íntegro).
+    versao: 24,
+    sql: `
+ALTER TABLE saldos_a_devolver ADD COLUMN IF NOT EXISTS valor_esperado DOUBLE PRECISION;
+ALTER TABLE saldos_a_devolver ADD COLUMN IF NOT EXISTS valor_declarado DOUBLE PRECISION;
+ALTER TABLE saldos_a_devolver ADD COLUMN IF NOT EXISTS divergencia BOOLEAN NOT NULL DEFAULT false;
+DROP INDEX IF EXISTS idx_aceites_usuario_versao;
+DROP INDEX IF EXISTS idx_aceites_conta_versao;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_aceites_usuario_versao_hash
+  ON aceites_documentos(usuario_id, versao, hash_documentos) WHERE usuario_id IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_aceites_conta_versao_hash
+  ON aceites_documentos(conta_motoboy_id, versao, hash_documentos) WHERE conta_motoboy_id IS NOT NULL;
+`,
+  },
 ];
 
 // Constraint de dono único da sessão, idempotente: só adiciona se ainda
@@ -1273,6 +1292,9 @@ export async function carregarLoja(
       pedidoId: x.pedido_id,
       pedidoCodigo: x.pedido_codigo,
       valor: x.valor,
+      valorEsperado: x.valor_esperado ?? undefined,
+      valorDeclarado: x.valor_declarado ?? undefined,
+      divergencia: x.divergencia === true,
       forma: x.forma,
       status: x.status,
       criadoEm: x.criado_em,
@@ -1772,14 +1794,17 @@ export async function salvarLoja(
   await upsertEmLote(
     tx,
     "saldos_a_devolver",
-    ["id", "loja_id", "motoboy_id", "pedido_id", "pedido_codigo", "valor", "forma",
+    ["id", "loja_id", "motoboy_id", "pedido_id", "pedido_codigo", "valor",
+     "valor_esperado", "valor_declarado", "divergencia", "forma",
      "status", "criado_em", "confirmado_por", "confirmado_em"],
     alterados(b.saldosADevolver ?? [], antes?.saldosADevolver, (x) => x.id).map((x) => [
-      x.id, lojaId, x.motoboyId, x.pedidoId, x.pedidoCodigo, x.valor, x.forma,
-      x.status, x.criadoEm, x.confirmadoPor ?? null, x.confirmadoEm ?? null,
+      x.id, lojaId, x.motoboyId, x.pedidoId, x.pedidoCodigo, x.valor,
+      x.valorEsperado ?? null, x.valorDeclarado ?? null, x.divergencia === true,
+      x.forma, x.status, x.criadoEm, x.confirmadoPor ?? null, x.confirmadoEm ?? null,
     ]),
     "(id)",
-    ["motoboy_id", "pedido_id", "pedido_codigo", "valor", "forma", "status",
+    ["motoboy_id", "pedido_id", "pedido_codigo", "valor", "valor_esperado",
+     "valor_declarado", "divergencia", "forma", "status",
      "criado_em", "confirmado_por", "confirmado_em"],
   );
   await apagarRemovidos(tx, "saldos_a_devolver", lojaId, removidos(b.saldosADevolver ?? [], antes?.saldosADevolver, (x) => x.id));
@@ -3167,6 +3192,31 @@ export async function registrarFalhaContaLogin(
 export const limparFalhasContaLogin = (pool: Consultavel, login: string) =>
   pool.query("DELETE FROM login_atraso_conta WHERE login = $1", [login]);
 
+// Reserva atômica da tentativa ANTES de verificar a senha (v1.29 N6):
+// incrementa e devolve a contagem numa operação só — N tentativas
+// paralelas (vários IPs) recebem contagens distintas e o atraso
+// progressivo cresce para cada uma, em vez de todas lerem o mesmo
+// contador e verificarem sem atraso. Sucesso limpa o contador
+// (limparFalhasContaLogin); falha NÃO incrementa de novo (a reserva
+// já contou). Sem lockout permanente: só atraso com teto.
+export async function reservarTentativaContaLogin(
+  pool: Consultavel, login: string,
+): Promise<number> {
+  const { rows } = await pool.query(
+    `INSERT INTO login_atraso_conta (login, falhas, ultimo_erro_em, atualizado_em)
+     VALUES ($1, 1, $2, $2)
+     ON CONFLICT (login) DO UPDATE SET
+       falhas = CASE
+         WHEN login_atraso_conta.ultimo_erro_em IS NOT NULL
+          AND login_atraso_conta.ultimo_erro_em < $3 THEN 1
+         ELSE login_atraso_conta.falhas + 1 END,
+       ultimo_erro_em = $2, atualizado_em = $2
+     RETURNING falhas`,
+    [login, agora(), new Date(Date.now() - 3600_000).toISOString()],
+  );
+  return Number(rows[0]?.falhas) || 1;
+}
+
 // ------------------------------------------------------------- auditoria
 // Trilha de ações sensíveis, SEM dados sensíveis no detalhe (nada de senha,
 // token, CPF, localizador ou código do cliente).
@@ -3270,22 +3320,48 @@ export async function aceitouDocumentos(
   pool: Consultavel,
   quem: { usuarioId?: string | null; contaMotoboyId?: string | null },
   versao: string,
+  // v1.29 E: conferência por versão+HASH. Preencher a identificação
+  // legal muda o texto e o hash — quem aceitou o texto com marcador
+  // é consultado de novo automaticamente, sem bump manual de versão.
+  hashDocumentos?: string,
 ): Promise<boolean> {
+  const filtroHash = hashDocumentos ? " AND hash_documentos = $3" : "";
+  const paramsHash = hashDocumentos ? [hashDocumentos] : [];
   if (quem.contaMotoboyId) {
     const { rows } = await pool.query(
-      "SELECT 1 FROM aceites_documentos WHERE conta_motoboy_id = $1 AND versao = $2 LIMIT 1",
-      [quem.contaMotoboyId, versao],
+      `SELECT 1 FROM aceites_documentos WHERE conta_motoboy_id = $1 AND versao = $2${filtroHash} LIMIT 1`,
+      [quem.contaMotoboyId, versao, ...paramsHash],
     );
     if (rows.length) return true;
   }
   if (quem.usuarioId) {
     const { rows } = await pool.query(
-      "SELECT 1 FROM aceites_documentos WHERE usuario_id = $1 AND versao = $2 LIMIT 1",
-      [quem.usuarioId, versao],
+      `SELECT 1 FROM aceites_documentos WHERE usuario_id = $1 AND versao = $2${filtroHash} LIMIT 1`,
+      [quem.usuarioId, versao, ...paramsHash],
     );
     if (rows.length) return true;
   }
   return false;
+}
+
+// Usuários da loja por consulta pontual (v1.29 N10 barato): /api/usuarios
+// não carrega o histórico inteiro da loja só para listar usuários.
+export async function listarUsuariosLoja(
+  pool: Consultavel, lojaId: string,
+): Promise<Usuario[]> {
+  const { rows } = await pool.query(
+    `SELECT id, loja_id, nome, login, senha_hash, perfil, motoboy_id,
+            ativo, senha_temporaria
+       FROM usuarios WHERE loja_id = $1 AND perfil = 'administrador' ORDER BY nome`,
+    [lojaId],
+  );
+  return (rows as Record<string, unknown>[]).map((r) => ({
+    id: String(r.id), lojaId: String(r.loja_id), nome: String(r.nome),
+    login: String(r.login), senhaHash: String(r.senha_hash),
+    perfil: r.perfil as Usuario["perfil"],
+    motoboyId: r.motoboy_id ? String(r.motoboy_id) : undefined,
+    ativo: r.ativo !== false, senhaTemporaria: r.senha_temporaria === true,
+  }));
 }
 
 // ------------------------------------------------- cadastro de loja nova

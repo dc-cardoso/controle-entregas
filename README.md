@@ -16,7 +16,7 @@ logística**, do despacho em diante, e não solicita cancelamento.
 - Matriz requisito → módulo → teste: [`docs/rastreabilidade.md`](docs/rastreabilidade.md)
 - Histórico de versões: [`CHANGELOG.md`](CHANGELOG.md)
 
-## Estado atual (v1.28 — 24/12/2026)
+## Estado atual (v1.29 — 24/12/2026)
 
 Versão vigente é a do `package.json` (fonte única; `GET /api/saude`
 lê dela). Histórico em [`CHANGELOG.md`](CHANGELOG.md).
@@ -48,6 +48,31 @@ lê dela). Histórico em [`CHANGELOG.md`](CHANGELOG.md).
   dono no painel). O build do Render
   continua enxuto (esbuild, sem tsc — memória do plano free); tipos
   são validados localmente antes de publicar.
+- **Correções das auditorias do Claude (v1.29)**: login-telefone com
+  letras não burla mais bloqueio/atraso (variações somam no mesmo
+  contador e não entram nem com a senha certa); limite geral tem
+  teto por IP sempre ativo (1.500/min, calibrado para NAT de
+  operadora + polling de 8s) e cota de sessão só após validar o
+  token, com Map do limitador limitado; `nao_devolvido` é estado
+  final único (evento tardio não reabre nem mexe em lançamento);
+  tentativa de login é reservada atomicamente antes de verificar
+  (paralelas não pulam o atraso); aceite legal conferido por
+  **versão+hash** (preencher a identificação re-consulta quem
+  aceitou com marcador, com aviso na plataforma enquanto pendente);
+  valor a devolver: o devido é o **valor a cobrar** quando existe,
+  o declarado fica registrado à parte e a divergência é sinalizada
+  à loja e ao motoboy (prospectivo; gravado não muda); checkbox do
+  aceite em tamanho normal, reserva do chat corrigida na cascata,
+  cabeçalhos sem sobreposição, aviso de lacuna de turnos
+  (23:59–06:00 sem diária), extrato por data de
+  America/Sao_Paulo, assinatura "149.90" sem virar 14990, IP do
+  aceite com HMAC e `/api/usuarios` sem carregar a loja inteira.
+- **Rollback**: não voltar o código abaixo da **v1.26** sobre um
+  banco já migrado (senhas recifradas em scrypt N=32768, índices
+  HMAC v2 e campos cifrados v2 não são lidos por versões antigas;
+  abaixo da v1.27, campo ilegível ainda podia ser sobrescrito com
+  vazio). Rollback seguro = **banco e código do mesmo ponto**, com
+  backup do banco antes de qualquer volta.
 - **Modal próprio e abas da plataforma (v1.28)**: a senha do
   superadmin não é mais digitada em `prompt()` visível — os 14 pedidos
   de senha da plataforma e os 4 diálogos do motoboy usam modal

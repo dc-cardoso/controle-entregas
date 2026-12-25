@@ -1,7 +1,7 @@
 # Especificação — Aplicação de Controle de Entregas Próprias (iFood)
 ## Versão 1 — 11/12/2026 (com estado atual anotado)
 
-> Estado atual (v1.28): o sistema descrito aqui está construído e em
+> Estado atual (v1.29): o sistema descrito aqui está construído e em
 > teste hospedado, multi-loja, com motoboy separado da loja (conta
 > única, só CPF, sem CNH), assinatura mensal da loja, painel da
 > plataforma e eventos em tempo real. Onde esta especificação original
@@ -12,6 +12,10 @@
 > (`/termos`, `/privacidade`) com **aceite obrigatório registrado**
 > antes de loja/motoboy operarem (extrato/saldo sempre visíveis sem
 > aceite; detalhe em `docs/privacidade-e-termos.md`).
+> Na v1.29, o **valor a devolver** devido é o **valor a cobrar**
+> quando existe; o valor declarado pelo motoboy fica registrado à
+> parte e a divergência é sinalizada à loja (sem valor a cobrar,
+> vale o declarado; prospectivo — gravado não muda).
 > Matriz requisito → módulo → teste: `docs/rastreabilidade.md`.
 
 Sistema para lojas que vendem pelo iFood com **motoboys próprios**: controle de despacho, rota, confirmação de entrega por localização e código, e faturamento dos motoboys.

@@ -342,7 +342,10 @@ export interface SaldoADevolver {
   motoboyId: string;
   pedidoId: string;
   pedidoCodigo: string;
-  valor: number;
+  valor: number; // devido (valor a cobrar quando existe; senão o declarado)
+  valorEsperado?: number; // valorACobrar do pedido na conclusão (v1.29)
+  valorDeclarado?: number; // o que o motoboy informou ter recebido
+  divergencia?: boolean; // declarado != esperado (loja confere)
   forma: "dinheiro" | "maquininha";
   status: "pendente" | "devolvido";
   criadoEm: string; // conclusão da entrega

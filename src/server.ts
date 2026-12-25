@@ -88,6 +88,7 @@ import {
   decifrarResultado,
   gerarCodigoMotoboy,
   hashSensivel,
+  hashIpAceite,
   hashesSensivel,
   hashSenhaDesatualizado,
   HASH_DUMMY,
@@ -525,9 +526,25 @@ async function cadastroPublicoLojasAberto(pool: db.PoolMinimo): Promise<boolean>
 export function chaveFalhaLogin(loginBruto: string): string {
   const login = String(loginBruto ?? "").trim().toLowerCase();
   const digitos = login.replace(/\D/g, "");
-  const pareceTelefone = /^[+(\d][\d\s().-]*$/.test(login) && digitos.length >= 10;
+  // v1.29 B/N4: a busca da conta extrai só dígitos, então a chave tem
+  // de sair do MESMO telefone — inclusive com letras prefixadas/
+  // sufixadas ("a61999990001"), que antes ganhavam contador próprio e
+  // contornavam bloqueio e atraso. E-mail (com @) continua textual.
+  const pareceTelefone = !login.includes("@") && digitos.length >= 10 &&
+    /^[a-z]*[+(]?\d[\d\s().-]*[a-z]*$/.test(login);
   if (!pareceTelefone) return login;
   return digitos.startsWith("55") && digitos.length > 11 ? digitos.slice(2) : digitos;
+}
+
+// Telefone com letras não é login válido (v1.29 B/N4): a tentativa é
+// recusada e conta na chave normalizada, mas a senha certa com
+// prefixo "zz" não entra. Formatos legítimos do APK antigo (+55,
+// parênteses, hífen, espaços) seguem aceitos; e-mail também.
+export function loginTelefoneComLetras(loginBruto: string): boolean {
+  const login = String(loginBruto ?? "").trim().toLowerCase();
+  const digitos = login.replace(/\D/g, "");
+  return !login.includes("@") && digitos.length >= 10 &&
+    /[a-z]/.test(login) && /^[a-z]*[+(]?\d[\d\s().-]*[a-z]*$/.test(login);
 }
 
 // URL pública deste serviço (para mostrar a URL do webhook nas
@@ -572,7 +589,15 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
   // Fase 4 P2-5: requisição autenticada conta por SESSÃO/usuário
   // (chave = hash do token), não por IP — motoboys atrás do mesmo NAT
   // de operadora não dividem cota. Sem token, conta por IP.
-  const limiteGeral = new Limitador(300, 60_000); // 300 req/min por usuário/IP
+  const limiteGeral = new Limitador(300, 60_000); // 300 req/min por sessão validada
+  // v1.29 A/N5: teto por IP SEMPRE ativo, mesmo com token (antes,
+  // token falso rotativo nunca recebia 429). 1500/min é largo para
+  // NAT de operadora: tela em polling de 8s faz ~8 req/min por
+  // usuário, então o teto comporta dezenas de motoboys/lojas atrás
+  // do mesmo IP sem estrangular uso legítimo; a cota fina continua
+  // sendo a de sessão (300/min) após validar o token. Webhook iFood
+  // mantém cota própria fora daqui.
+  const limiteGeralIp = new Limitador(1500, 60_000);
   // Webhook iFood tem cota PRÓPRIA, fora do limite geral: rajada de
   // eventos não é barrada pelo tráfego das telas (assinatura HMAC
   // continua exigida antes de processar).
@@ -634,12 +659,8 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
       if (ehWebhook) {
         if (!limiteWebhook.permitir(ip))
           return responder(res, 429, { erro: "Muitas requisições, tente em instantes" });
-      } else {
-        const tokenBruto = tokenDaRequisicao(req).token ||
-          tokenDaRequisicao(req, "rotacerta_plataforma").token;
-        const chaveLimite = tokenBruto ? `sessao:${hashToken(tokenBruto)}` : `ip:${ip}`;
-        if (!limiteGeral.permitir(chaveLimite))
-          return responder(res, 429, { erro: "Muitas requisições, tente em instantes" });
+      } else if (!limiteGeralIp.permitir(`ip:${ip}`)) {
+        return responder(res, 429, { erro: "Muitas requisições, tente em instantes" });
       }
       if (metodo === "GET" && caminho.startsWith("/vendor/")) {
         if (servirVendor(req, res, caminho)) return;
@@ -804,7 +825,7 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
           await db.registrarAceiteDocumentos(pool, {
             perfil: "loja", usuarioId: admin.id, lojaId,
             versao: DOCUMENTOS_VERSAO, hashDocumentos: infoDocumentos().hash,
-            ipHash: hashToken(ip),
+            ipHash: hashIpAceite(ip),
           });
         }
         definirCookieSessao(req, res, token, true);
@@ -850,7 +871,7 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
           await db.registrarAceiteDocumentos(pool, {
             perfil: "motoboy", usuarioId: conta.id, contaMotoboyId: conta.id,
             versao: DOCUMENTOS_VERSAO, hashDocumentos: infoDocumentos().hash,
-            ipHash: hashToken(ip),
+            ipHash: hashIpAceite(ip),
           });
         }
         const token = novoTokenSessao();
@@ -926,10 +947,11 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
         // RTT) e scrypt assíncrono (não trava as outras requisições).
         const telefoneBruto = login.replace(/\D/g, "");
         const telefoneLogin = telefoneBruto.startsWith("55") && telefoneBruto.length > 11 ? telefoneBruto.slice(2) : telefoneBruto;
+        const telefoneInvalido = loginTelefoneComLetras(login);
         const [bloqueado, u, contaMotoboy] = await Promise.all([
           db.loginBloqueado(pool, chaveLogin, ip),
-          db.buscarUsuarioPorLogin(pool, login),
-          telefoneLogin.length >= 10
+          telefoneInvalido ? Promise.resolve(null) : db.buscarUsuarioPorLogin(pool, login),
+          !telefoneInvalido && telefoneLogin.length >= 10
             ? mb.buscarContaPorTelefone(pool, telefoneLogin)
             : Promise.resolve(null),
         ]);
@@ -941,8 +963,10 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
         // Atraso progressivo por conta (todos os IPs): espera antes de
         // verificar; dono com senha certa entra após o atraso, sem
         // lockout permanente. Falha velha (>1h) não atrasa.
-        const atrasoMs = db.atrasoLoginContaMs(
-          await db.falhasContaLogin(pool, chaveLogin));
+        // Reserva atômica antes de verificar (N6): paralelas recebem
+        // contagens distintas; atraso pela contagem anterior à reserva.
+        const tentativasConta = await db.reservarTentativaContaLogin(pool, chaveLogin);
+        const atrasoMs = db.atrasoLoginContaMs(tentativasConta - 1);
         if (atrasoMs > 0) await new Promise((r) => setTimeout(r, atrasoMs));
         // Verifica mesmo sem usuário (tempo constante) e não revela se existe
         // nem se a conta está desativada.
@@ -955,7 +979,6 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
           if (!okConta) {
             await Promise.all([
               db.registrarFalhaLogin(pool, chaveLogin, ip),
-              db.registrarFalhaContaLogin(pool, chaveLogin),
               db.auditar(pool, null, null, "login.falha", {}),
             ]);
             return responder(res, 401, { erro: "Login ou senha incorretos" });
@@ -1045,7 +1068,6 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
           }
           await Promise.all([
             db.registrarFalhaLogin(pool, chaveLogin, ip),
-            db.registrarFalhaContaLogin(pool, chaveLogin),
             db.auditar(pool, u?.lojaId ?? null, null, "login.falha", {}),
           ]);
           return responder(res, 401, { erro: "Login ou senha incorretos" });
@@ -1115,15 +1137,14 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
             erro: "Login temporariamente bloqueado por tentativas. Tente em 15 minutos.",
           });
         }
-        const atrasoPlatMs = db.atrasoLoginContaMs(
-          await db.falhasContaLogin(pool, chaveFalha));
+        const tentativasPlat = await db.reservarTentativaContaLogin(pool, chaveFalha);
+        const atrasoPlatMs = db.atrasoLoginContaMs(tentativasPlat - 1);
         if (atrasoPlatMs > 0) await new Promise((r) => setTimeout(r, atrasoPlatMs));
         const ok =
           (await verificarSenhaAsync(senha, admin?.senhaHash ?? HASH_DUMMY)) && Boolean(admin);
         if (!ok || !admin) {
           await Promise.all([
             db.registrarFalhaLogin(pool, chaveFalha, ip),
-            db.registrarFalhaContaLogin(pool, chaveFalha),
             db.auditar(pool, null, null, "plataforma.login_falha", {}),
           ]);
           return responder(res, 401, { erro: "Login ou senha incorretos" });
@@ -1165,6 +1186,9 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
         );
         const sessaoPlat = await db.autenticarSessaoPlataforma(pool, tokenPlat);
         if (!sessaoPlat) return responder(res, 401, { erro: "Faça login na plataforma" });
+        // Cota por sessão só depois de validar o token (A/N5).
+        if (!limiteGeral.permitir(`sessao-plat:${sessaoPlat.familiaId}`))
+          return responder(res, 429, { erro: "Muitas requisições, tente em instantes" });
         const adminPlat = sessaoPlat.admin;
         const tokenPlatAtual = sessaoPlat.novoToken ?? tokenPlat;
         if (sessaoPlat.novoToken) {
@@ -1222,6 +1246,7 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
             lojas,
             ifoodLigado: ifoodLigado(),
             cadastroPublicoLojasAberto: cadastroAberto,
+            documentosLegais: infoDocumentos(),
           });
         }
         if (metodo === "POST" && caminho === "/api/plataforma/logout") {
@@ -1791,6 +1816,10 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
       const { token, viaCookie } = tokenDaRequisicao(req);
       const sessao = await db.autenticarSessao(pool, token);
       if (!sessao) return responder(res, 401, { erro: "Faça login" });
+      // Cota por sessão/usuário só depois de validar o token (A/N5):
+      // token falso não ganha cota própria nem enche o limitador.
+      if (!limiteGeral.permitir(`sessao:${sessao.familiaId}`))
+        return responder(res, 429, { erro: "Muitas requisições, tente em instantes" });
       const usuario = sessao.usuario;
       const tokenAtual = sessao.novoToken ?? token;
       if (sessao.novoToken) {
@@ -1873,13 +1902,15 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
       // (despachar, receber rota, convite novo, config) é recusada
       // no servidor — APK antigo sem tela de aceite não fura a regra
       // e recebe mensagem com o caminho (web/APK novo) para aceitar.
+      const infoDocsAtual = infoDocumentos();
       const chaveAceite = contaMotoboyId
-        ? `conta:${contaMotoboyId}:${DOCUMENTOS_VERSAO}`
-        : `usuario:${usuario.id}:${DOCUMENTOS_VERSAO}`;
+        ? `conta:${contaMotoboyId}:${DOCUMENTOS_VERSAO}:${infoDocsAtual.hash}`
+        : `usuario:${usuario.id}:${DOCUMENTOS_VERSAO}:${infoDocsAtual.hash}`;
       let documentosAceitos = aceitesConfirmados.has(chaveAceite);
       if (!documentosAceitos) {
         documentosAceitos = await db.aceitouDocumentos(pool,
-          { usuarioId: usuario.id, contaMotoboyId }, DOCUMENTOS_VERSAO)
+          { usuarioId: usuario.id, contaMotoboyId }, DOCUMENTOS_VERSAO,
+          infoDocsAtual.hash)
           .catch(() => false);
         if (documentosAceitos) aceitesConfirmados.add(chaveAceite);
       }
@@ -1898,7 +1929,7 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
           contaMotoboyId: contaMotoboyId ?? null,
           versao: DOCUMENTOS_VERSAO,
           hashDocumentos: documentosLegais.hash,
-          ipHash: hashToken(ip),
+          ipHash: hashIpAceite(ip),
         });
         aceitesConfirmados.add(chaveAceite);
         await db.auditar(pool, lojaId || null, usuario.id,
@@ -2784,7 +2815,7 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
       if (metodo === "GET" && rota === "/api/usuarios") {
         if (!ehAdmin) return responder(res, 403, { erro: "Só administrador" });
         const [usuarios, sessoes] = await Promise.all([
-          db.lerLoja(pool, lojaId).then((b) => b.usuarios.map(usuarioPublico)),
+          db.listarUsuariosLoja(pool, lojaId).then((us) => us.map(usuarioPublico)),
           db.listarSessoesDaLoja(pool, lojaId),
         ]);
         return responder(res, 200, {
@@ -3269,7 +3300,7 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
         if (linhaDespacho && !(await db.aceitouDocumentos(pool, {
           usuarioId: linhaDespacho.usuario_id ?? null,
           contaMotoboyId: linhaDespacho.conta_id ?? null,
-        }, DOCUMENTOS_VERSAO))) {
+        }, DOCUMENTOS_VERSAO, infoDocumentos().hash))) {
           return responder(res, 403, {
             erro: "Este motoboy ainda não aceitou os Termos de Uso e o Aviso de Privacidade vigentes e não pode receber rota nova. Peça para ele abrir o aplicativo atualizado e aceitar; o extrato e o acerto dele continuam visíveis.",
             aceiteDocumentosPendente: true,
@@ -3871,7 +3902,7 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
             await db.registrarAceiteDocumentos(pool, {
               perfil: "motoboy", usuarioId: usuario.id,
               contaMotoboyId, versao: DOCUMENTOS_VERSAO,
-              hashDocumentos: infoDocumentos().hash, ipHash: hashToken(ip),
+              hashDocumentos: infoDocumentos().hash, ipHash: hashIpAceite(ip),
             });
             aceitesConfirmados.add(chaveAceite);
           }

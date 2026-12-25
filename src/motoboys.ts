@@ -452,12 +452,17 @@ export async function extratoVinculo(
   const deslocamento = Math.max(0, opcoes.deslocamento ?? 0);
   const paramsLanc: unknown[] = [vinculo.lojaId, ...ids];
   let filtroPeriodo = "";
+  // Datas do extrato são dias de America/Sao_Paulo (v1.29 N3), não UTC:
+  // lançamento às 22h local pertence àquele dia, não ao seguinte.
+  // SP é UTC-3 fixo (sem horário de verão desde 2019).
   if (opcoes.inicio) {
-    paramsLanc.push(`${opcoes.inicio}T00:00:00.000Z`);
+    paramsLanc.push(`${opcoes.inicio}T03:00:00.000Z`);
     filtroPeriodo += ` AND criado_em >= $${paramsLanc.length}`;
   }
   if (opcoes.fim) {
-    paramsLanc.push(`${opcoes.fim}T23:59:59.999Z`);
+    const diaSeguinte = new Date(`${opcoes.fim}T12:00:00.000Z`);
+    diaSeguinte.setUTCDate(diaSeguinte.getUTCDate() + 1);
+    paramsLanc.push(`${diaSeguinte.toISOString().slice(0, 10)}T02:59:59.999Z`);
     filtroPeriodo += ` AND criado_em <= $${paramsLanc.length}`;
   }
   const [lanc, totalPeriodo, saldos, solic, mensagens] = await Promise.all([
@@ -474,7 +479,8 @@ export async function extratoVinculo(
       paramsLanc,
     ),
     pool.query(
-      `SELECT id, pedido_codigo, valor, forma, status, criado_em,
+      `SELECT id, pedido_codigo, valor, valor_esperado, valor_declarado,
+              divergencia, forma, status, criado_em,
               confirmado_por, confirmado_em
          FROM saldos_a_devolver WHERE loja_id = $1 AND motoboy_id IN (${marcadores})
         ORDER BY criado_em`,
@@ -512,6 +518,9 @@ export async function extratoVinculo(
     })),
     saldosADevolver: saldos.rows.map((s) => ({
       id: s.id, pedidoCodigo: s.pedido_codigo, valor: Number(s.valor),
+      valorEsperado: s.valor_esperado ?? undefined,
+      valorDeclarado: s.valor_declarado ?? undefined,
+      divergencia: s.divergencia === true,
       forma: s.forma, status: s.status, criadoEm: s.criado_em,
       confirmadoPor: s.confirmado_por ?? undefined,
       confirmadoEm: s.confirmado_em ?? undefined,
@@ -550,7 +559,8 @@ export async function pendenciasDaConta(pool: db.Consultavel, contaId: string) {
     (v.historicoIds.length ? v.historicoIds : [v.vinculoId]).map((id) => [id, v] as const)));
   const [saldos, solic] = await Promise.all([
     pool.query(
-      `SELECT id, loja_id, motoboy_id, pedido_codigo, valor, forma, status,
+      `SELECT id, loja_id, motoboy_id, pedido_codigo, valor, valor_esperado,
+              valor_declarado, divergencia, forma, status,
               criado_em, confirmado_por, confirmado_em
          FROM saldos_a_devolver WHERE motoboy_id IN (${marcadores})
         ORDER BY criado_em`,
@@ -567,7 +577,10 @@ export async function pendenciasDaConta(pool: db.Consultavel, contaId: string) {
     id: x.id, vinculoId: x.motoboy_id, lojaId: x.loja_id,
     lojaNome: porVinculo.get(x.motoboy_id)?.lojaNome ?? "",
     statusVinculo: porVinculo.get(x.motoboy_id)?.statusVinculo ?? "",
-    pedidoCodigo: x.pedido_codigo, valor: Number(x.valor), forma: x.forma,
+    pedidoCodigo: x.pedido_codigo, valor: Number(x.valor),
+    valorEsperado: x.valor_esperado ?? undefined,
+    valorDeclarado: x.valor_declarado ?? undefined,
+    divergencia: x.divergencia === true, forma: x.forma,
     status: x.status, criadoEm: x.criado_em,
     confirmadoPor: x.confirmado_por ?? undefined,
     confirmadoEm: x.confirmado_em ?? undefined,

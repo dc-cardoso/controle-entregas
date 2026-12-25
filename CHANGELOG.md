@@ -3,6 +3,64 @@
 O README descreve só o estado atual; o histórico mora aqui. A versão
 vigente é a do `package.json` (fonte única — `/api/saude` lê dela).
 
+## v1.29 (24/12/2026) — todas as correções das duas auditorias do Claude (v1.26 N1–N15 + v1.28 A–M)
+
+- **B/N4 login com letras**: `chaveFalhaLogin` normaliza telefone
+  com prefixo/sufixo de letras para o mesmo contador; login-telefone
+  com letras é recusado (nem a senha certa entra por esse caminho),
+  sem quebrar e-mail nem formatos legítimos (+55, parênteses,
+  hífen, espaços) do APK antigo.
+- **A/N5 limite geral**: teto por IP sempre ativo (1.500/min —
+  polling de 8s ≈ 8 req/min por usuário; dezenas de motoboys atrás
+  do mesmo NAT de operadora cabem; webhook iFood mantém cota
+  própria de 600/min fora dele); cota de sessão (300/min) só após
+  validar o token, chaveada por conta/usuário — token falso
+  rotativo recebe 429 pelo teto de IP. `Limitador` com teto de
+  chaves (10 mil) e varredura barata (≤512 entradas) + despejo da
+  mais antiga, sem varrer o Map inteiro a cada chamada.
+- **C/N1 `nao_devolvido` final**: constante única
+  `STATUS_FINAIS_PEDIDO`/`STATUS_SEM_RETORNO_PEDIDO` em
+  `src/dominio.ts`, usada em domínio e ingestão iFood. Evento
+  tardio (CONCLUDED/cancelamento) não muda o status nem cria,
+  apaga ou duplica lançamento; lançamento gravado intocado.
+- **N6 tentativas paralelas**: tentativa reservada atomicamente
+  (`reservarTentativaContaLogin`, incremento no banco) antes de
+  verificar a senha — 10 paralelas recebem 1..10, o atraso
+  progressivo (teto 30s) não é pulado, sucesso limpa o contador,
+  sem lockout permanente.
+- **E aceite por versão+hash**: migração 24 troca o índice único
+  de `aceites_documentos` para (quem, versão, hash); preencher as
+  variáveis `ROTACERTA_*` muda o hash e re-consulta automaticamente
+  quem aceitou com o marcador, sem apagar o registro antigo.
+  Plataforma mostra aviso enquanto a identificação estiver
+  pendente; aceite/operação não são bloqueados pelo marcador.
+- **D/N2 valor a devolver**: devido = valor a cobrar quando
+  existe; declarado pelo motoboy registrado à parte
+  (`valor_esperado`/`valor_declarado`/`divergencia`, migração 24
+  aditiva) e divergência sinalizada na tela da loja e no extrato
+  do motoboy. Declarado maior que o esperado não vira dívida
+  maior nem some. Sem valor a cobrar, vale o declarado.
+  Prospectivo apenas: lançamentos/saldos gravados não mudam.
+- **H/I/G interface**: checkbox do aceite (e cadAceite/compAceite)
+  sem `width:100%` fora do login; reserva de 92px da barra de
+  despacho dentro do shorthand (a cascata não anula mais);
+  respiro inferior para o FAB do chat não cobrir o fim do
+  conteúdo; cabeçalhos com nowrap/ellipsis (320/360/390 sem
+  sobreposição por regra CSS — layout real segue para o teste no
+  celular).
+- **N3** extrato por data America/Sao_Paulo (UTC-3 fixo);
+  **K** assinatura aceita "149.90" como 149,90 (e "1.234,56",
+  número da tela intacto); **L** IP do aceite com HMAC
+  (`hashSensivel`, linhas antigas intactas); **N13** aviso de
+  lacuna de turnos na configuração (padrão noite mantido;
+  23:59–06:00 sem diária fica visível antes de salvar);
+  **N10** `/api/usuarios` com consulta específica, mesma resposta;
+  **N11** nota de rollback no README (não voltar abaixo da v1.26;
+  banco+código do mesmo ponto, backup antes).
+- Fora, declarado: CSP `unsafe-inline` (versão própria com
+  Report-Only), refatoração gigante, `comLoja` com janela,
+  verificação de contato P2-4.
+
 ## v1.28 (24/12/2026) — modal próprio, abas da plataforma, pathToFileURL, tsconfig, any baratos, trava de label + LGPD/Termos com aceite obrigatório
 
 - **UI-01 (parcial, escopo recomendado)**: componente `<dialog>`

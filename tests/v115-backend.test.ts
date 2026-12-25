@@ -255,7 +255,7 @@ test("M9: migrar é idempotente (segunda subida não reaplica nem quebra)", asyn
   await db.migrar(p);
   const { rows } = await p.query("SELECT versao FROM schema_migracoes ORDER BY versao");
   assert.equal(rows.length, db.MIGRACOES.length);
-  assert.equal(Number(rows.at(-1).versao), 23); // v1.28: migração 23 (aceites_documentos LGPD/Termos)
+  assert.equal(Number(rows.at(-1).versao), 24); // v1.29: migração 24 (divergência + aceite versão/hash)
   await p.end?.();
 });
 
