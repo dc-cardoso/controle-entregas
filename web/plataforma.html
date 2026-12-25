@@ -434,13 +434,20 @@ document.documentElement.dataset.tema=__t;}catch(e){}</script>
     nav.abas button svg{width:18px;height:18px}
   }
 
-  /* ===== v1.28 UI-01: modal próprio (<dialog>) no lugar de prompt/confirm ===== */
+  /* ===== modal próprio (<dialog>): confirmação, senha mascarada,
+     texto/motivo/telefone/valor e escolha por opções ===== */
   .modal-dialogo{width:min(94vw,440px)}
   .modal-dialogo h2{margin:0 0 8px;font-size:20px;letter-spacing:-.01em}
   .modal-dialogo p{white-space:pre-line;color:var(--texto);margin:0 0 14px}
   .modal-dialogo input{width:100%}
   .modal-acoes{display:flex;gap:10px;margin-top:18px}
   .modal-acoes button{flex:1;min-height:48px}
+  .modal-opcoes{display:flex;flex-direction:column;gap:8px;margin-top:4px}
+  .modal-opcao{display:flex;gap:10px;align-items:flex-start;min-height:48px;
+    padding:12px;border:1.5px solid var(--linha);border-radius:12px;cursor:pointer;
+    font-size:14.5px;line-height:1.4;background:var(--cartao);color:var(--texto)}
+  .modal-opcao input{width:22px;height:22px;margin:1px 0 0;flex:none;accent-color:var(--rota)}
+  .modal-opcao:has(input:checked){border-color:var(--rota);background:var(--rota-claro)}
 
   /* ===== v1.28 UI-02: abas da plataforma (padrão data-aba) =====
      8 seções em 6 abas (Ajustes reúne Minha senha + Aparência + Sessão).
@@ -468,6 +475,9 @@ document.documentElement.dataset.tema=__t;}catch(e){}</script>
   #quem{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:52vw}
   main{padding-bottom:calc(104px + env(safe-area-inset-bottom,0px))}
   @media(max-width:760px){main{padding-bottom:calc(150px + env(safe-area-inset-bottom,0px))}}
+  /* U1: checkbox do login/cadastro em 22px (vence a largura total) */
+  #login .manter-conectado input{width:22px;height:22px;margin:2px 0 0;flex:none}
+  label.muted input[type=checkbox]{width:22px;height:22px;margin:0 4px 0 0;vertical-align:-5px;accent-color:var(--rota)}
 </style>
 
 </head>
@@ -667,6 +677,7 @@ document.documentElement.dataset.tema=__t;}catch(e){}</script>
     <label class="rotulo-campo" id="modalCampoRotulo" for="modalCampo">Sua senha</label>
     <input id="modalCampo" type="password" autocomplete="current-password" maxlength="128" aria-label="Sua senha">
   </div>
+  <div id="modalOpcoes" class="modal-opcoes" hidden></div>
   <div class="modal-acoes">
     <button type="button" class="sec" id="modalCancelar" onclick="modalCancelarClique()">Cancelar</button>
     <button type="button" class="primario" id="modalConfirmar" onclick="modalConfirmarClique()">Confirmar</button>
@@ -722,16 +733,21 @@ function toast(msg, erro){
   clearTimeout(toastTimer); toastTimer = setTimeout(()=>{ t.className=''; }, 4200);
 }
 
-// ---- v1.28 UI-01: modal próprio (<dialog>) ----
-// Substitui prompt()/confirm() nos fluxos migrados: senha mascarada
-// (type=password), foco no campo (ou em Cancelar nas destrutivas), Esc e
-// Cancelar sem efeito, Enter confirma. A senha vive só no campo e é
-// apagada ao fechar — nunca em log nem persistida.
-let modalResolver = null, modalComCampo = false, modalFocoAnterior = null;
+// ---- modal próprio (<dialog>) ----
+// Diálogos nativos do navegador foram aposentados nestas telas: senha
+// mascarada (type=password), motivo/telefone/valor em campo próprio e
+// escolha por opções tocáveis. Foco no campo (ou em Cancelar nas
+// destrutivas), Esc e Cancelar sem efeito, Enter no campo confirma.
+// A senha vive só no campo e é apagada ao fechar — nunca em log nem
+// persistida. Cancelar resolve null (campo/escolha) ou false (sim/não),
+// a mesma semântica dos diálogos antigos.
+let modalResolver = null, modalComCampo = false, modalComEscolha = false,
+    modalFocoAnterior = null;
 function fecharModal(valor){
   if(!modalResolver) return;
   const resolver = modalResolver; modalResolver = null;
   const campo = $('modalCampo'); if(campo) campo.value = '';
+  const opcoes = $('modalOpcoes'); if(opcoes) opcoes.innerHTML = '';
   const dlg = $('modalDialogo');
   try{ if(dlg.open && dlg.close) dlg.close(); }catch(e){}
   dlg.removeAttribute('open');
@@ -741,9 +757,10 @@ function fecharModal(valor){
 }
 function abrirModal(opcoes){
   return new Promise(resolve => {
-    if(modalResolver){ resolve(opcoes.campo ? null : false); return; }
+    if(modalResolver){ resolve(opcoes.campo || opcoes.escolha ? null : false); return; }
     modalResolver = resolve;
     modalComCampo = !!opcoes.campo;
+    modalComEscolha = !!opcoes.escolha;
     modalFocoAnterior = document.activeElement;
     $('modalTitulo').textContent = opcoes.titulo || 'Confirmar';
     $('modalTexto').textContent = opcoes.texto || '';
@@ -752,32 +769,87 @@ function abrirModal(opcoes){
     campo.value = '';
     campo.type = opcoes.tipoCampo || 'password';
     campo.autocomplete = opcoes.autocomplete || 'current-password';
+    campo.maxLength = opcoes.maxlength || 128;
+    campo.placeholder = opcoes.placeholder || '';
+    if(opcoes.inputmode) campo.setAttribute('inputmode', opcoes.inputmode);
+    else campo.removeAttribute('inputmode');
     $('modalCampoRotulo').textContent = opcoes.rotuloCampo || 'Sua senha';
+    campo.setAttribute('aria-label', opcoes.rotuloCampo || 'Sua senha');
+    const caixaOpcoes = $('modalOpcoes');
+    caixaOpcoes.hidden = !modalComEscolha;
+    caixaOpcoes.innerHTML = '';
     const confirmar = $('modalConfirmar');
     confirmar.textContent = opcoes.textoConfirmar || 'Confirmar';
     confirmar.className = opcoes.perigo ? 'perigo' : 'primario';
+    confirmar.disabled = modalComEscolha;
+    const cancelar = $('modalCancelar');
+    cancelar.hidden = !!opcoes.semCancelar;
+    cancelar.textContent = opcoes.textoCancelar || 'Cancelar';
+    if(modalComEscolha){
+      (opcoes.escolha || []).forEach((item, indice) => {
+        const rotulo = document.createElement('label');
+        rotulo.className = 'modal-opcao';
+        const radio = document.createElement('input');
+        radio.type = 'radio'; radio.name = 'modalEscolha';
+        radio.value = item.valor;
+        radio.addEventListener('change', ()=>{ confirmar.disabled = false; });
+        const texto = document.createElement('span');
+        texto.textContent = item.rotulo;
+        rotulo.appendChild(radio); rotulo.appendChild(texto);
+        caixaOpcoes.appendChild(rotulo);
+        if(indice === 0) rotulo.dataset.primeira = '1';
+      });
+    }
     const dlg = $('modalDialogo');
     try{
       if(typeof dlg.showModal === 'function' && !dlg.open) dlg.showModal();
       else dlg.setAttribute('open','');
     }catch(e){ dlg.setAttribute('open',''); }
+    const primeiraOpcao = caixaOpcoes.querySelector('input');
     const alvo = modalComCampo ? campo
-      : (opcoes.focoCancelar ? $('modalCancelar') : confirmar);
-    setTimeout(()=>alvo.focus(), 0);
+      : modalComEscolha ? primeiraOpcao
+      : (opcoes.focoCancelar && !opcoes.semCancelar ? cancelar : confirmar);
+    setTimeout(()=>{ if(alvo) alvo.focus(); }, 0);
   });
 }
 function confirmarModal(texto, opcoes){
   const o = opcoes || {};
   return abrirModal({titulo:o.titulo || 'Confirmar', texto,
-    textoConfirmar:o.textoConfirmar, perigo:o.perigo, focoCancelar:o.focoCancelar});
+    textoConfirmar:o.textoConfirmar, textoCancelar:o.textoCancelar,
+    perigo:o.perigo, focoCancelar:o.focoCancelar, semCancelar:o.semCancelar});
+}
+function mostrarModalInfo(titulo, texto){
+  return confirmarModal(texto, {titulo, textoConfirmar:'Fechar', semCancelar:true});
 }
 function pedirSenhaModal(texto){
   return abrirModal({titulo:'Confirmar senha', texto, campo:true,
     tipoCampo:'password', autocomplete:'current-password',
     rotuloCampo:'Sua senha', textoConfirmar:'Confirmar'});
 }
-function modalConfirmarClique(){ fecharModal(modalComCampo ? $('modalCampo').value : true); }
-function modalCancelarClique(){ fecharModal(modalComCampo ? null : false); }
+function pedirTextoModal(texto, opcoes){
+  const o = opcoes || {};
+  return abrirModal({titulo:o.titulo || 'Informe', texto, campo:true,
+    tipoCampo:o.tipoCampo || 'text', autocomplete:o.autocomplete || 'off',
+    inputmode:o.inputmode, maxlength:o.maxlength || 500,
+    placeholder:o.placeholder, rotuloCampo:o.rotuloCampo || 'Texto',
+    textoConfirmar:o.textoConfirmar || 'Confirmar', perigo:o.perigo});
+}
+function escolherModal(texto, escolha, opcoes){
+  const o = opcoes || {};
+  return abrirModal({titulo:o.titulo || 'Escolha uma opção', texto, escolha,
+    textoConfirmar:o.textoConfirmar || 'Continuar', perigo:o.perigo});
+}
+function modalConfirmarClique(){
+  if(modalComEscolha){
+    const marcada = document.querySelector('input[name="modalEscolha"]:checked');
+    if(!marcada) return;
+    fecharModal(marcada.value); return;
+  }
+  fecharModal(modalComCampo ? $('modalCampo').value : true);
+}
+function modalCancelarClique(){
+  fecharModal(modalComCampo || modalComEscolha ? null : false);
+}
 function modalTecla(event){
   if(event.key === 'Escape'){ event.preventDefault(); modalCancelarClique(); }
   else if(event.key === 'Enter' && event.target === $('modalCampo')){
@@ -822,7 +894,8 @@ async function entrar(){
 }
 async function sair(){ try{ await api('/api/plataforma/logout','POST',{}); }catch(e){} location.reload(); }
 async function sairTodos(){
-  if(!confirm('Sair de todos os aparelhos? Todas as suas sessões da plataforma serão encerradas.')) return;
+  if(!await confirmarModal('Sair de todos os aparelhos? Todas as suas sessões da plataforma serão encerradas.',
+    {titulo:'Sair de todos', textoConfirmar:'Sair de todos', perigo:true, focoCancelar:true})) return;
   try{ await api('/api/plataforma/logout/todos','POST',{}); }catch(e){}
   location.reload();
 }
@@ -953,7 +1026,8 @@ async function confirmarPagamentoRenovar(lojaId){
   if(!valorTexto || !Number.isFinite(valor) || valor < 0){
     toast('Informe o valor recebido (ex.: 149,90).', true); return;
   }
-  if(!confirm('Confirmar o pagamento de ' + brlPlat(valor) + ' e renovar +1 mês de uso desta loja?')) return;
+  if(!await confirmarModal('Confirmar o pagamento de ' + brlPlat(valor) + ' e renovar +1 mês de uso desta loja?',
+    {titulo:'Confirmar pagamento', textoConfirmar:'Confirmar e renovar'})) return;
   // Chave por confirmação: clique duplo/reenvio não renova em dobro.
   const chaveIdempotencia = (window.crypto && crypto.randomUUID)
     ? crypto.randomUUID() : 'pg-' + Date.now() + '-' + Math.random().toString(36).slice(2);
@@ -968,7 +1042,9 @@ async function confirmarPagamentoRenovar(lojaId){
   }catch(e){ toast(e.message, true); }
 }
 async function pausarServico(lojaId, nome){
-  const motivo = prompt('Pausar o serviço da loja "' + nome + '" agora?\n\nA loja verá "serviço pausado, favor entrar em contato com o administrador" e não conseguirá operar. Dados, extrato e acertos dos motoboys ficam preservados.\n\nMotivo (opcional):');
+  const motivo = await pedirTextoModal('Pausar o serviço da loja "' + nome + '" agora?\n\nA loja verá "serviço pausado, favor entrar em contato com o administrador" e não conseguirá operar. Dados, extrato e acertos dos motoboys ficam preservados.\n\nMotivo (opcional):',
+    {titulo:'Pausar serviço', rotuloCampo:'Motivo (opcional)', maxlength:500,
+     textoConfirmar:'Continuar', perigo:true});
   if(motivo === null) return;
   const senha = await pedirSenhaModal('Para confirmar, digite a SUA senha da plataforma:');
   if(!senha) return;
@@ -1022,8 +1098,9 @@ async function baixarArquivo(blob, nome){
     let salvo;
     try{ salvo = await ponte.salvarArquivo(nome, base64, mime); }
     catch(e){ throw new Error('Não consegui salvar o arquivo no celular: ' + (e.message || e)); }
-    if(ponte.compartilhar && confirm('Arquivo salvo em ' + (salvo.destino || 'Downloads') +
-        ': ' + (salvo.nome || nome) + '\n\nCompartilhar agora?')){
+    if(ponte.compartilhar && await confirmarModal('Arquivo salvo em ' + (salvo.destino || 'Downloads') +
+        ': ' + (salvo.nome || nome) + '\n\nCompartilhar agora?',
+        {titulo:'Arquivo salvo', textoConfirmar:'Compartilhar'})){
       try{ await ponte.compartilhar(salvo.nome || nome, base64, mime); }
       catch(e){ toast('Salvo, mas não consegui abrir o compartilhamento: ' + (e.message || e), true); }
     }
@@ -1038,7 +1115,8 @@ async function baixarArquivo(blob, nome){
 }
 async function exportarMotoboys(formato){
   const cpfCompleto = $('exportarCpfCompleto').checked;
-  if(cpfCompleto && !confirm('Exportar com CPF COMPLETO de todos os motoboys?\n\nÉ dado sensível: guarde o arquivo com cuidado. A exportação fica registrada.')) return;
+  if(cpfCompleto && !await confirmarModal('Exportar com CPF COMPLETO de todos os motoboys?\n\nÉ dado sensível: guarde o arquivo com cuidado. A exportação fica registrada.',
+    {titulo:'Exportar com CPF completo', textoConfirmar:'Exportar', perigo:true, focoCancelar:true})) return;
   const senha = await pedirSenhaModal('Confirme sua senha da plataforma para exportar a lista de motoboys:');
   if(!senha) return;
   try{
@@ -1153,7 +1231,8 @@ function copiarSenhaTemporaria(){
   if(el && navigator.clipboard) navigator.clipboard.writeText(el.textContent).then(()=>toast('Senha temporária copiada.'));
 }
 async function desativarLoja(id, nome){
-  if(!confirm('Desativar a loja "' + nome + '"?\n\nNinguém da loja conseguirá entrar, as sessões da loja caem na hora (motoboys mantêm a conta e podem trabalhar em outra loja) e nenhum pedido será despachado. Os dados ficam preservados e você pode reativar quando quiser.')) return;
+  if(!await confirmarModal('Desativar a loja "' + nome + '"?\n\nNinguém da loja conseguirá entrar, as sessões da loja caem na hora (motoboys mantêm a conta e podem trabalhar em outra loja) e nenhum pedido será despachado. Os dados ficam preservados e você pode reativar quando quiser.',
+    {titulo:'Desativar loja', textoConfirmar:'Desativar loja', perigo:true, focoCancelar:true})) return;
   const senha = await pedirSenhaModal('Para confirmar, digite a SUA senha da plataforma:');
   if(!senha) return;
   try{
@@ -1186,7 +1265,8 @@ async function criarAdmin(lojaId){
   }catch(e){ toast(e.message, true); }
 }
 async function redefinirSenhaAdmin(lojaId, adminId, login){
-  if(!confirm('Redefinir a senha de ' + login + '? As sessões dele caem e ele entra com uma senha temporária nova.')) return;
+  if(!await confirmarModal('Redefinir a senha de ' + login + '? As sessões dele caem e ele entra com uma senha temporária nova.',
+    {titulo:'Redefinir senha', textoConfirmar:'Redefinir senha', perigo:true, focoCancelar:true})) return;
   const senha = await pedirSenhaModal('Confirme sua senha da plataforma para redefinir a senha dele:');
   if(senha===null) return;
   try{
@@ -1196,7 +1276,8 @@ async function redefinirSenhaAdmin(lojaId, adminId, login){
   }catch(e){ toast(e.message, true); }
 }
 async function desativarAdmin(lojaId, adminId, nome){
-  if(!confirm('Desativar o administrador ' + nome + '? Ele não entra mais e as sessões dele caem na hora.')) return;
+  if(!await confirmarModal('Desativar o administrador ' + nome + '? Ele não entra mais e as sessões dele caem na hora.',
+    {titulo:'Desativar administrador', textoConfirmar:'Desativar', perigo:true, focoCancelar:true})) return;
   const senha = await pedirSenhaModal('Confirme sua senha da plataforma para desativar o administrador:');
   if(senha===null) return;
   try{ await api('/api/plataforma/lojas/' + lojaId + '/administradores/' + adminId + '/desativar','POST',{senhaConfirmacao:senha}); toast('Administrador desativado.'); carregar(); }
@@ -1552,7 +1633,9 @@ async function abrirFichaMotoboy(id){
   }catch(e){ toast(e.message,true); }
 }
 async function verDadosSensiveis(id, nome){
-  const motivo = prompt('Motivo para ver a identificação completa de ' + nome + ' (fica registrado):');
+  const motivo = await pedirTextoModal(
+    'Motivo para ver a identificação completa de ' + nome + ' (fica registrado):',
+    {titulo:'Ver identificação completa', rotuloCampo:'Motivo', maxlength:500});
   if(!motivo) return;
   const senha = await pedirSenhaModal('Confirme sua senha da plataforma:');
   if(senha===null) return;
@@ -1560,7 +1643,7 @@ async function verDadosSensiveis(id, nome){
     const d = await api('/api/plataforma/motoboys/' + id + '/dados-sensiveis','POST',
       { motivo, senhaConfirmacao: senha });
     const i = d.motoboy;
-    alert('Identificação de ' + i.nome + '\nCPF: ' + i.cpf +
+    await mostrarModalInfo('Identificação completa', 'Identificação de ' + i.nome + '\nCPF: ' + i.cpf +
       '\nNascimento: ' + i.dataNascimento + '\nTelefone: ' + i.telefone +
       '\nPlaca: ' + i.placa +
       '\nEndereço: ' + [i.endereco?.logradouro, i.endereco?.numero,
@@ -1569,16 +1652,19 @@ async function verDadosSensiveis(id, nome){
   }catch(e){ toast(e.message,true); }
 }
 async function resetarSenhaMotoboy(id, nome){
-  if(!confirm('Resetar a senha de ' + nome + '? As sessões dele caem e ele entra com a temporária, trocando no primeiro login.')) return;
+  if(!await confirmarModal('Resetar a senha de ' + nome + '? As sessões dele caem e ele entra com a temporária, trocando no primeiro login.',
+    {titulo:'Resetar senha', textoConfirmar:'Resetar senha', perigo:true, focoCancelar:true})) return;
   const senha = await pedirSenhaModal('Confirme sua senha da plataforma para resetar a senha dele:');
   if(senha===null) return;
   try{
     const d = await api('/api/plataforma/motoboys/' + id + '/redefinir-senha','POST',{senhaConfirmacao:senha});
-    alert(d.aviso + '\n\nSenha temporária (mostrada uma única vez): ' + d.senhaTemporaria);
+    await mostrarModalInfo('Senha resetada', d.aviso + '\n\nSenha temporária (mostrada uma única vez): ' + d.senhaTemporaria);
   }catch(e){ toast(e.message,true); }
 }
 async function trocarTelefoneMotoboy(id, nome){
-  const telefone = prompt('Novo telefone (login) de ' + nome + ', com DDD:');
+  const telefone = await pedirTextoModal('Novo telefone (login) de ' + nome + ', com DDD:',
+    {titulo:'Trocar telefone', rotuloCampo:'Novo telefone (com DDD)', tipoCampo:'tel',
+     autocomplete:'tel', inputmode:'tel', maxlength:20, placeholder:'ex.: (61) 99999-0001'});
   if(!telefone) return;
   const digitos = telefone.replace(/\D/g,'');
   const semPais = digitos.startsWith('55') && digitos.length > 11 ? digitos.slice(2) : digitos;
@@ -1596,7 +1682,8 @@ async function trocarTelefoneMotoboy(id, nome){
 async function alternarContaMotoboy(id, reativar){
   let corpo = {};
   if(!reativar){
-    if(!confirm('Desativar esta conta? O login é bloqueado e as sessões caem. Vínculos e histórico ficam.')) return;
+    if(!await confirmarModal('Desativar esta conta? O login é bloqueado e as sessões caem. Vínculos e histórico ficam.',
+      {titulo:'Desativar conta', textoConfirmar:'Desativar conta', perigo:true, focoCancelar:true})) return;
     const senha = await pedirSenhaModal('Confirme sua senha da plataforma:');
     if(senha===null) return;
     corpo = { senhaConfirmacao: senha };
@@ -1643,10 +1730,13 @@ async function marcarSuporteLida(id){
 async function alternarBloqueioMotoboy(id, nome, bloquear){
   let corpo = {};
   if(bloquear){
-    const motivo = prompt('Bloquear ' + nome + '? Ele não entra, não recebe despacho novo e as sessões caem na hora. Extrato, saldo e histórico ficam preservados e ele poderá enviar mensagem ao suporte.\n\nMotivo (opcional, fica registrado):');
+    const motivo = await pedirTextoModal('Bloquear ' + nome + '? Ele não entra, não recebe despacho novo e as sessões caem na hora. Extrato, saldo e histórico ficam preservados e ele poderá enviar mensagem ao suporte.\n\nMotivo (opcional, fica registrado):',
+      {titulo:'Bloquear motoboy', rotuloCampo:'Motivo (opcional)', maxlength:500,
+       textoConfirmar:'Continuar', perigo:true});
     if(motivo===null) return;
     corpo.motivo = motivo;
-  }else if(!confirm('Desbloquear ' + nome + '? Ele volta a entrar com a mesma senha, histórico e saldo.')) return;
+  }else if(!await confirmarModal('Desbloquear ' + nome + '? Ele volta a entrar com a mesma senha, histórico e saldo.',
+    {titulo:'Desbloquear motoboy', textoConfirmar:'Desbloquear'})) return;
   const senha = await pedirSenhaModal('Confirme sua senha da plataforma para ' +
     (bloquear ? 'bloquear' : 'desbloquear') + ' este motoboy:');
   if(senha===null) return;
@@ -1659,7 +1749,8 @@ async function alternarBloqueioMotoboy(id, nome, bloquear){
   }catch(e){ toast(e.message,true); }
 }
 async function anonimizarMotoboy(id, nome){
-  if(!confirm('Anonimizar ' + nome + '? Nome, CPF, telefone e endereço são apagados para sempre. Lançamentos ficam sem identificação. Não dá para desfazer.')) return;
+  if(!await confirmarModal('Anonimizar ' + nome + '? Nome, CPF, telefone e endereço são apagados para sempre. Lançamentos ficam sem identificação. Não dá para desfazer.',
+    {titulo:'Anonimizar (LGPD)', textoConfirmar:'Anonimizar', perigo:true, focoCancelar:true})) return;
   const senha = await pedirSenhaModal('Confirme sua senha da plataforma:');
   if(senha===null) return;
   try{

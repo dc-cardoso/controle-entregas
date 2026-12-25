@@ -74,9 +74,6 @@ document.documentElement.dataset.tema=__t;}catch(e){}</script>
     border:4px solid var(--linha);border-top-color:var(--rota);animation:girar .8s linear infinite}
   @keyframes girar{to{transform:rotate(360deg)}}
   #btnEntrar:disabled{opacity:.65;cursor:wait}
-  .passos-ifood{line-height:1.55;padding-left:22px}
-  .passos-ifood li{margin:0 0 8px}
-  .passos-ifood code{word-break:break-all;background:var(--papel);color:var(--texto);padding:2px 6px;border-radius:6px}
   .lojas-autorizadas{display:grid;gap:8px;margin:10px 0}
   .loja-autorizada{display:flex;align-items:center;gap:10px;flex-wrap:wrap;border:1px solid var(--linha);
     border-radius:12px;padding:10px 12px;background:var(--cartao)}
@@ -703,6 +700,47 @@ document.documentElement.dataset.tema=__t;}catch(e){}</script>
   #quem{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:52vw}
   main{padding-bottom:calc(104px + env(safe-area-inset-bottom,0px))}
   @media(max-width:760px){main{padding-bottom:calc(150px + env(safe-area-inset-bottom,0px))}}
+
+  /* ===== modal próprio (<dialog>): confirmação, senha mascarada,
+     texto/motivo/telefone/valor e escolha por opções ===== */
+  .modal-dialogo{width:min(94vw,440px)}
+  .modal-dialogo h2{margin:0 0 8px;font-size:20px;letter-spacing:-.01em}
+  .modal-dialogo p{white-space:pre-line;color:var(--texto);margin:0 0 14px}
+  .modal-dialogo input{width:100%}
+  .modal-acoes{display:flex;gap:10px;margin-top:18px}
+  .modal-acoes button{flex:1;min-height:48px}
+  .modal-opcoes{display:flex;flex-direction:column;gap:8px;margin-top:4px}
+  .modal-opcao{display:flex;gap:10px;align-items:flex-start;min-height:48px;
+    padding:12px;border:1.5px solid var(--linha);border-radius:12px;cursor:pointer;
+    font-size:14.5px;line-height:1.4;background:var(--cartao);color:var(--texto)}
+  .modal-opcao input{width:22px;height:22px;margin:1px 0 0;flex:none;accent-color:var(--rota)}
+  .modal-opcao:has(input:checked){border-color:var(--rota);background:var(--rota-claro)}
+
+  /* ===== U1: checkbox do login/cadastro em 22px (especificidade vence
+     a regra de largura total dos campos do #login) ===== */
+  #login .manter-conectado input{width:22px;height:22px;margin:2px 0 0;flex:none}
+  /* ===== U2: cabeçalho do painel no celular sem sobreposição =====
+     Marca + Fechar/Abrir loja na primeira linha; nome da loja na
+     segunda, largura toda. Sem !important: esta camada vem depois. */
+  @media(max-width:760px){
+    header.topo{flex-wrap:wrap}
+    header.topo .marca{flex:1 0 auto}
+    header.topo .espaco{display:none}
+    #lojaInfo{order:5;flex-basis:100%;max-width:100%}
+  }
+  /* ===== U3: barra de despacho compacta no celular =====
+     Uma linha (contagem curta + motoboy + Despachar), respiro p/ o
+     botão de chat e espaço reservado no fim da fila: nenhum pedido
+     fica inacessível atrás da barra. A barra só aparece com seleção
+     (ou com o aviso pós-despacho) — ver atualizarContagemSelecao. */
+  @media(max-width:760px){
+    .barra-despacho{flex-wrap:nowrap;padding:10px 76px 10px 12px;gap:8px}
+    .barra-despacho label{display:none}
+    .barra-despacho .contagem-selecao{font-size:13px;font-weight:800;white-space:nowrap}
+    .barra-despacho select{flex:1;min-width:0;min-height:48px}
+    .barra-despacho button{min-height:48px;padding:10px 16px;white-space:nowrap}
+    #pedidos{padding-bottom:88px}
+  }
 </style>
 
 </head>
@@ -862,10 +900,10 @@ document.documentElement.dataset.tema=__t;}catch(e){}</script>
     </div>
     <div id="alertasDecisao"></div>
     <div id="pedidos"></div>
-    <div class="barra-despacho">
+    <div class="barra-despacho" id="barraDespacho" hidden>
       <span class="contagem-selecao" id="contagemSelecao">Nenhum selecionado</span>
       <label for="motoboyDespacho">Despachar para</label>
-      <select id="motoboyDespacho" onchange="motoboyDespachoSel=this.value"></select>
+      <select id="motoboyDespacho" aria-label="Despachar para" onchange="motoboyDespachoSel=this.value"></select>
       <button id="btnDespachar" onclick="despachar()">Despachar</button>
       <p id="avisoDespacho"></p>
     </div>
@@ -991,11 +1029,8 @@ document.documentElement.dataset.tema=__t;}catch(e){}</script>
     <hr class="sep">
     <h3>Integração iFood</h3>
     <p id="cfgStatusIfood" class="desc">Verificando…</p>
-    <p class="muted dica-local">Existem dois jeitos de ligar: o <b>Distribuído</b>, em que
-      <b>cada loja autoriza</b> o RotaCerta no Portal do Parceiro do iFood (é o modelo
-      para atender várias lojas — use este), e o <b>Centralizado</b>, em que o sistema
-      usa só a credencial do aplicativo (operação própria e teste rápido, no botão
-      “Testar conexão” mais abaixo).</p>
+    <p class="muted dica-local">Toque em <b>Conectar loja ao iFood</b> e autorize esta loja
+      no Portal do Parceiro. Depois disso, os pedidos da loja caem direto na fila aqui.</p>
     <p id="cfgStatusDistribuido" class="desc">Verificando conexão desta loja…</p>
     <p id="cfgStatusSincronizacao" class="desc">Sincronização de pedidos: verificando…</p>
     <div class="acoes-local" style="margin-top:10px">
@@ -1058,45 +1093,6 @@ document.documentElement.dataset.tema=__t;}catch(e){}</script>
       <button type="button" class="sec cfg-admin" onclick="exportarDadosLoja()">Exportar dados da loja (JSON)</button>
       <button type="button" class="perigo cfg-admin" onclick="expurgarDadosLoja()">Expurgar dados antigos</button>
     </div>
-    <h3>Como ligar o iFood (passo a passo)</h3>
-    <ol class="passos-ifood">
-      <li>No <b>Portal do Desenvolvedor do iFood</b>, abra <b>Meus Apps</b>, entre no
-        aplicativo <b>Distribuído</b> e copie o <b>client_id</b> e o
-        <b>client_secret</b> dele. (Uma vez só: é a credencial do RotaCerta, vale
-        para todas as lojas.)</li>
-      <li>No <b>Render</b>, abra o serviço <b>rotacerta-teste</b> → <b>Environment</b> e cole:
-        <b>IFOOD_CLIENT_ID</b> = client_id e <b>IFOOD_CLIENT_SECRET</b> = client_secret.
-        Salve — o Render reinicia o serviço sozinho.</li>
-      <li>Aqui nesta página, toque em <b>Conectar loja ao iFood</b>. Aparece um
-        <b>código de vínculo</b> e um link para o <b>Portal do Parceiro</b>.</li>
-      <li>Abra o link <b>logado como a loja</b> no Portal do Parceiro, confira o código
-        e toque em <b>Autorizar</b>. O portal mostra um <b>código de autorização</b>:
-        copie, volte aqui, cole no campo e toque em <b>Já autorizei</b> (vale
-        10 minutos). A loja fica conectada e o <b>merchantId é vinculado
-        automaticamente</b> — se a autorização cobrir mais de uma loja, você
-        escolhe qual delas é esta loja aqui na tela.</li>
-      <li>Se o portal pedir uma <b>URL de webhook</b>, cadastre esta:
-        <br><code id="cfgWebhookUrl">…</code>
-        <button type="button" class="sec" onclick="copiarWebhook()">Copiar</button>
-        <br>Para o webhook funcionar, crie também no Render a variável
-        <b>IFOOD_WEBHOOK_SECRET</b> com um segredo seu e cadastre o mesmo segredo no portal.</li>
-      <li>Por fim, gere um <b>pedido de teste</b>: no <b>Portal do Desenvolvedor</b>,
-        abra <b>Testes → Gerar pedido de teste</b>, selecione esta loja de teste e
-        confirme. Em até ~30 segundos o pedido aparece na aba <b>Pedidos</b> aqui do
-        RotaCerta como <b>Aguardando confirmação</b> — confirme do jeito que a loja já
-        faz (Gestor/PDV) e ele libera para despacho. Também dá para pedir pelo
-        aplicativo do iFood com o usuário de teste, usando o endereço de teste
-        <b>Ramal Bujari, 100</b>.</li>
-    </ol>
-    <p class="muted"><b>E o botão “Testar conexão”?</b> Antes de conectar, ele testa o modo
-      <b>Centralizado</b> (só a credencial do aplicativo) e lista as lojas autorizadas
-      para preencher o merchantId com <b>Usar este ID</b>. Depois que esta loja conecta
-      pelo fluxo Distribuído, o botão vira <b>“Verificar sincronização”</b> e confere o
-      acesso com o token da própria loja — sem o erro confuso do teste centralizado.</p>
-    <p class="muted"><b>Por que a senha do iFood não fica aqui dentro do app?</b>
-      Porque segredo guardado na tela pode vazar para qualquer pessoa com acesso ao painel.
-      No Render, só quem tem a conta do servidor vê — e o RotaCerta usa sem nunca mostrar.
-      <b>Nunca mande client_secret por chat, print ou e-mail.</b></p>
   </section>
 
   <section class="bloco" data-aba="valores">
@@ -1184,6 +1180,20 @@ document.documentElement.dataset.tema=__t;}catch(e){}</script>
     <button class="sec" style="width:100%" onclick="fecharResetSenha()">Cancelar</button>
   </div>
 </div>
+<dialog id="modalDialogo" class="modal-dialogo" aria-labelledby="modalTitulo" aria-describedby="modalTexto"
+  onkeydown="modalTecla(event)" oncancel="event.preventDefault();modalCancelarClique()" onclick="modalCliqueFundo(event)">
+  <h2 id="modalTitulo">Confirmar</h2>
+  <p id="modalTexto"></p>
+  <div id="modalCampoWrap" hidden>
+    <label class="rotulo-campo" id="modalCampoRotulo" for="modalCampo">Sua senha</label>
+    <input id="modalCampo" type="password" autocomplete="current-password" maxlength="128" aria-label="Sua senha">
+  </div>
+  <div id="modalOpcoes" class="modal-opcoes" hidden></div>
+  <div class="modal-acoes">
+    <button type="button" class="sec" id="modalCancelar" onclick="modalCancelarClique()">Cancelar</button>
+    <button type="button" class="primario" id="modalConfirmar" onclick="modalConfirmarClique()">Confirmar</button>
+  </div>
+</dialog>
 <div id="toast" role="status"></div>
 
 <script src="vendor/leaflet.js"></script>
@@ -1243,6 +1253,7 @@ function trocarAba(nome){
 }
 function alternarSelecao(id, marcado){
   if(marcado) selecionados.add(id); else selecionados.delete(id);
+  const aviso = $('avisoDespacho'); if(aviso) aviso.textContent = '';
   const card = document.querySelector(`[data-pedido-card="${id}"]`);
   if(card) card.classList.toggle('selecionado', marcado);
   atualizarContagemSelecao();
@@ -1257,7 +1268,12 @@ function atualizarContagemSelecao(){
   const n = selecionados.size;
   const el = $('contagemSelecao');
   if(el) el.textContent = n===0 ? 'Nenhum selecionado'
-    : n===1 ? '1 pedido selecionado' : n+' pedidos selecionados';
+    : n===1 ? '1 selecionado' : n+' selecionados';
+  // U3: sem seleção a barra some e a fila fica inteira visível; com o
+  // aviso pós-despacho ela fica até a próxima seleção mexer nela.
+  const barra = $('barraDespacho');
+  const aviso = $('avisoDespacho');
+  if(barra) barra.hidden = n===0 && !(aviso && aviso.textContent.trim());
 }
 // Refresh automático não fecha teclado nem rouba foco: o polling pausa
 // enquanto um campo está em edição e qualquer re-render restaura foco+cursor.
@@ -1597,6 +1613,136 @@ function toast(msg, erro){
   t.className = 'mostra' + (erro ? ' erro' : '');
   clearTimeout(toastTimer); toastTimer = setTimeout(()=>{ t.className=''; }, 4200);
 }
+// ---- modal próprio (<dialog>) ----
+// Diálogos nativos do navegador foram aposentados nestas telas: senha
+// mascarada (type=password), motivo/telefone/valor em campo próprio e
+// escolha por opções tocáveis. Foco no campo (ou em Cancelar nas
+// destrutivas), Esc e Cancelar sem efeito, Enter no campo confirma.
+// A senha vive só no campo e é apagada ao fechar — nunca em log nem
+// persistida. Cancelar resolve null (campo/escolha) ou false (sim/não),
+// a mesma semântica dos diálogos antigos.
+let modalResolver = null, modalComCampo = false, modalComEscolha = false,
+    modalFocoAnterior = null;
+function fecharModal(valor){
+  if(!modalResolver) return;
+  const resolver = modalResolver; modalResolver = null;
+  const campo = $('modalCampo'); if(campo) campo.value = '';
+  const opcoes = $('modalOpcoes'); if(opcoes) opcoes.innerHTML = '';
+  const dlg = $('modalDialogo');
+  try{ if(dlg.open && dlg.close) dlg.close(); }catch(e){}
+  dlg.removeAttribute('open');
+  if(modalFocoAnterior && modalFocoAnterior.focus) modalFocoAnterior.focus();
+  modalFocoAnterior = null;
+  resolver(valor);
+}
+function abrirModal(opcoes){
+  return new Promise(resolve => {
+    if(modalResolver){ resolve(opcoes.campo || opcoes.escolha ? null : false); return; }
+    modalResolver = resolve;
+    modalComCampo = !!opcoes.campo;
+    modalComEscolha = !!opcoes.escolha;
+    modalFocoAnterior = document.activeElement;
+    $('modalTitulo').textContent = opcoes.titulo || 'Confirmar';
+    $('modalTexto').textContent = opcoes.texto || '';
+    const campo = $('modalCampo');
+    $('modalCampoWrap').hidden = !modalComCampo;
+    campo.value = '';
+    campo.type = opcoes.tipoCampo || 'password';
+    campo.autocomplete = opcoes.autocomplete || 'current-password';
+    campo.maxLength = opcoes.maxlength || 128;
+    campo.placeholder = opcoes.placeholder || '';
+    if(opcoes.inputmode) campo.setAttribute('inputmode', opcoes.inputmode);
+    else campo.removeAttribute('inputmode');
+    $('modalCampoRotulo').textContent = opcoes.rotuloCampo || 'Sua senha';
+    campo.setAttribute('aria-label', opcoes.rotuloCampo || 'Sua senha');
+    const caixaOpcoes = $('modalOpcoes');
+    caixaOpcoes.hidden = !modalComEscolha;
+    caixaOpcoes.innerHTML = '';
+    const confirmar = $('modalConfirmar');
+    confirmar.textContent = opcoes.textoConfirmar || 'Confirmar';
+    confirmar.className = opcoes.perigo ? 'perigo' : 'primario';
+    confirmar.disabled = modalComEscolha;
+    const cancelar = $('modalCancelar');
+    cancelar.hidden = !!opcoes.semCancelar;
+    cancelar.textContent = opcoes.textoCancelar || 'Cancelar';
+    if(modalComEscolha){
+      (opcoes.escolha || []).forEach((item, indice) => {
+        const rotulo = document.createElement('label');
+        rotulo.className = 'modal-opcao';
+        const radio = document.createElement('input');
+        radio.type = 'radio'; radio.name = 'modalEscolha';
+        radio.value = item.valor;
+        radio.addEventListener('change', ()=>{ confirmar.disabled = false; });
+        const texto = document.createElement('span');
+        texto.textContent = item.rotulo;
+        rotulo.appendChild(radio); rotulo.appendChild(texto);
+        caixaOpcoes.appendChild(rotulo);
+        if(indice === 0) rotulo.dataset.primeira = '1';
+      });
+    }
+    const dlg = $('modalDialogo');
+    try{
+      if(typeof dlg.showModal === 'function' && !dlg.open) dlg.showModal();
+      else dlg.setAttribute('open','');
+    }catch(e){ dlg.setAttribute('open',''); }
+    const primeiraOpcao = caixaOpcoes.querySelector('input');
+    const alvo = modalComCampo ? campo
+      : modalComEscolha ? primeiraOpcao
+      : (opcoes.focoCancelar && !opcoes.semCancelar ? cancelar : confirmar);
+    setTimeout(()=>{ if(alvo) alvo.focus(); }, 0);
+  });
+}
+function confirmarModal(texto, opcoes){
+  const o = opcoes || {};
+  return abrirModal({titulo:o.titulo || 'Confirmar', texto,
+    textoConfirmar:o.textoConfirmar, textoCancelar:o.textoCancelar,
+    perigo:o.perigo, focoCancelar:o.focoCancelar, semCancelar:o.semCancelar});
+}
+function mostrarModalInfo(titulo, texto){
+  return confirmarModal(texto, {titulo, textoConfirmar:'Fechar', semCancelar:true});
+}
+function pedirSenhaModal(texto){
+  return abrirModal({titulo:'Confirmar senha', texto, campo:true,
+    tipoCampo:'password', autocomplete:'current-password',
+    rotuloCampo:'Sua senha', textoConfirmar:'Confirmar'});
+}
+function pedirTextoModal(texto, opcoes){
+  const o = opcoes || {};
+  return abrirModal({titulo:o.titulo || 'Informe', texto, campo:true,
+    tipoCampo:o.tipoCampo || 'text', autocomplete:o.autocomplete || 'off',
+    inputmode:o.inputmode, maxlength:o.maxlength || 500,
+    placeholder:o.placeholder, rotuloCampo:o.rotuloCampo || 'Texto',
+    textoConfirmar:o.textoConfirmar || 'Confirmar', perigo:o.perigo});
+}
+function escolherModal(texto, escolha, opcoes){
+  const o = opcoes || {};
+  return abrirModal({titulo:o.titulo || 'Escolha uma opção', texto, escolha,
+    textoConfirmar:o.textoConfirmar || 'Continuar', perigo:o.perigo});
+}
+function modalConfirmarClique(){
+  if(modalComEscolha){
+    const marcada = document.querySelector('input[name="modalEscolha"]:checked');
+    if(!marcada) return;
+    fecharModal(marcada.value); return;
+  }
+  fecharModal(modalComCampo ? $('modalCampo').value : true);
+}
+function modalCancelarClique(){
+  fecharModal(modalComCampo || modalComEscolha ? null : false);
+}
+function modalTecla(event){
+  if(event.key === 'Escape'){ event.preventDefault(); modalCancelarClique(); }
+  else if(event.key === 'Enter' && event.target === $('modalCampo')){
+    event.preventDefault(); modalConfirmarClique();
+  }
+}
+function modalCliqueFundo(event){
+  const dlg = $('modalDialogo');
+  if(event.target !== dlg) return;
+  const r = dlg.getBoundingClientRect();
+  if(event.clientX < r.left || event.clientX > r.right
+     || event.clientY < r.top || event.clientY > r.bottom) modalCancelarClique();
+}
 // Baixar arquivo gerado (PDF/JSON) — no APK, blob + a[download]
 // é ignorado pelo WebView (nada salvava); a ponte nativa
 // (window.RotaCertaNativo) salva de verdade em Downloads e oferece
@@ -1615,8 +1761,9 @@ async function baixarArquivo(blob, nome){
     let salvo;
     try{ salvo = await ponte.salvarArquivo(nome, base64, mime); }
     catch(e){ throw new Error('Não consegui salvar o arquivo no celular: ' + (e.message || e)); }
-    if(ponte.compartilhar && confirm('Arquivo salvo em ' + (salvo.destino || 'Downloads') +
-        ': ' + (salvo.nome || nome) + '\n\nCompartilhar agora?')){
+    if(ponte.compartilhar && await confirmarModal('Arquivo salvo em ' + (salvo.destino || 'Downloads') +
+        ': ' + (salvo.nome || nome) + '\n\nCompartilhar agora?',
+        {titulo:'Arquivo salvo', textoConfirmar:'Compartilhar'})){
       try{ await ponte.compartilhar(salvo.nome || nome, base64, mime); }
       catch(e){ toast('Salvo em ' + (salvo.destino || 'Downloads') +
         ', mas não consegui abrir o compartilhamento: ' + (e.message || e), true); }
@@ -1704,7 +1851,8 @@ async function criarLoja(){
 }
 async function sair(){ try{ await api('/api/logout','POST',{}); }catch(e){} token=''; localStorage.removeItem('rotacerta_logado'); location.reload(); }
 async function sairTodos(){
-  if(!confirm('Sair de todos os aparelhos? Todas as suas sessões serão encerradas e será preciso entrar de novo.')) return;
+  if(!await confirmarModal('Sair de todos os aparelhos? Todas as suas sessões serão encerradas e será preciso entrar de novo.',
+    {titulo:'Sair de todos', textoConfirmar:'Sair de todos', perigo:true, focoCancelar:true})) return;
   try{ await api('/api/logout/todos','POST',{}); }catch(e){}
   token=''; localStorage.removeItem('rotacerta_logado'); location.reload();
 }
@@ -2350,9 +2498,10 @@ function adicionarFaixa(){
   rascunho.faixas.push({ateKm:maior+3, valor:10}); rascunhoSujo = true;
   desenharMapaRaios(); renderEditorTabela();
 }
-function removerFaixa(i){
+async function removerFaixa(i){
   const f = rascunho.faixas[i];
-  if(!confirm('Remover a faixa de raio até ' + f.ateKm + ' km (' + brl(f.valor) + ')? A remoção só vale ao salvar a nova versão.')) return;
+  if(!await confirmarModal('Remover a faixa de raio até ' + f.ateKm + ' km (' + brl(f.valor) + ')? A remoção só vale ao salvar a nova versão.',
+    {titulo:'Remover faixa', textoConfirmar:'Remover', perigo:true, focoCancelar:true})) return;
   rascunho.faixas.splice(i,1); rascunhoSujo = true;
   desenharMapaRaios(); renderEditorTabela();
 }
@@ -2363,9 +2512,10 @@ function adicionarRegiao(){
   regiaoSel = rascunho.regioes.length-1; rascunhoSujo = true;
   desenharMapaRaios(); renderEditorTabela();
 }
-function removerRegiao(i){
+async function removerRegiao(i){
   const r = rascunho.regioes[i];
-  if(!confirm('Remover a região "' + r.nome + '" (' + brl(r.valor) + ')? A remoção só vale ao salvar a nova versão.')) return;
+  if(!await confirmarModal('Remover a região "' + r.nome + '" (' + brl(r.valor) + ')? A remoção só vale ao salvar a nova versão.',
+    {titulo:'Remover região', textoConfirmar:'Remover', perigo:true, focoCancelar:true})) return;
   rascunho.regioes.splice(i,1); regiaoSel = -1; rascunhoSujo = true;
   desenharMapaRaios(); renderEditorTabela();
 }
@@ -2381,12 +2531,10 @@ function renderConfiguracoes(){
   document.querySelectorAll('.cfg-admin').forEach(el=>{ el.style.display = ehAdmin ? '' : 'none'; });
   const st = $('cfgStatusIfood');
   if(st) st.innerHTML = integ.ligado
-    ? '<b style="color:var(--rota)">● iFood ligado</b> — credenciais presentes no servidor'
-      + (integ.merchantId ? ' e merchantId desta loja preenchido.' : ', mas falta preencher o merchantId desta loja abaixo.')
-    : '<b style="color:var(--alerta)">● iFood desligado</b> — ainda sem credenciais no servidor. '
-      + 'Siga o passo a passo abaixo.';
-  const wh = $('cfgWebhookUrl');
-  if(wh) wh.textContent = integ.webhookUrl || (location.origin + '/api/ifood/webhook');
+    ? '<b style="color:var(--rota)">● iFood ligado</b>'
+      + (integ.merchantId ? ' — loja identificada e pronta para receber pedidos.' : ' — falta identificar esta loja abaixo.')
+    : '<b style="color:var(--alerta)">● iFood ainda não ligado</b> — conecte a loja pelo botão abaixo. '
+      + 'Se não conectar, fale com o suporte do RotaCerta.';
   const dist = integ.distribuido || {conectado:false, precisaReconectar:false};
   const stDist = $('cfgStatusDistribuido');
   if(stDist) stDist.innerHTML = dist.conectado
@@ -2664,8 +2812,9 @@ async function escolherLojaIfood(merchantId){
   }catch(e){ if(res) res.textContent = '✗ ' + e.message; toast(e.message,true); }
 }
 async function desconectarIfood(){
-  if(!confirm('Desconectar esta loja do iFood? Os tokens de autorização serão apagados (o merchantId fica guardado para reconectar depois).')) return;
-  const senha = prompt('Confirme sua senha de administrador para desconectar o iFood:');
+  if(!await confirmarModal('Desconectar esta loja do iFood? Os tokens de autorização serão apagados (o merchantId fica guardado para reconectar depois).',
+    {titulo:'Desconectar do iFood', textoConfirmar:'Desconectar', perigo:true, focoCancelar:true})) return;
+  const senha = await pedirSenhaModal('Confirme sua senha de administrador para desconectar o iFood:');
   if(senha===null) return;
   const res = $('cfgConectarResultado');
   try{
@@ -2677,7 +2826,7 @@ async function desconectarIfood(){
   }catch(e){ if(res) res.textContent = '✗ ' + e.message; toast(e.message,true); }
 }
 async function exportarDadosLoja(){
-  const senha = prompt('Confirme sua senha de administrador para exportar os dados da loja:');
+  const senha = await pedirSenhaModal('Confirme sua senha de administrador para exportar os dados da loja:');
   if(senha===null) return;
   try{
     const d = await api('/api/admin/exportar','POST',{senhaConfirmacao:senha});
@@ -2687,8 +2836,9 @@ async function exportarDadosLoja(){
   }catch(e){ toast(e.message,true); }
 }
 async function expurgarDadosLoja(){
-  if(!confirm('Expurgar dados antigos da loja? Registros fora do prazo de guarda são apagados de vez. Saldos e acertos abertos não são apagados.')) return;
-  const senha = prompt('Confirme sua senha de administrador para o expurgo:');
+  if(!await confirmarModal('Expurgar dados antigos da loja? Registros fora do prazo de guarda são apagados de vez. Saldos e acertos abertos não são apagados.',
+    {titulo:'Expurgar dados antigos', textoConfirmar:'Expurgar', perigo:true, focoCancelar:true})) return;
+  const senha = await pedirSenhaModal('Confirme sua senha de administrador para o expurgo:');
   if(senha===null) return;
   try{
     const d = await api('/api/admin/expurgo','POST',{senhaConfirmacao:senha});
@@ -2696,11 +2846,6 @@ async function expurgarDadosLoja(){
       + (d.mensagensApagadas||0) + ' mensagem(ns) antiga(s) apagada(s).');
     recarregar();
   }catch(e){ toast(e.message,true); }
-}
-async function copiarWebhook(){
-  const url = $('cfgWebhookUrl') ? $('cfgWebhookUrl').textContent : '';
-  try{ await navigator.clipboard.writeText(url); toast('URL do webhook copiada.'); }
-  catch(e){ toast('Copie manualmente: ' + url, true); }
 }
 async function recarregar(){ estado = await api('/api/estado'); render(); }
 async function alternarLoja(){
@@ -2759,7 +2904,8 @@ async function editarPedido(id){
 }
 async function acaoPedido(id,acao){ try{ await api(`/api/pedidos/${id}/${acao}`,'POST',{}); recarregar(); }catch(e){ toast(e.message,true); } }
 async function encerrarPedidoPreso(id,codigo){
-  if(!confirm('Encerrar o pedido '+codigo+' manualmente e remover da fila?\n\nUse SOMENTE se ele já foi concluído ou cancelado fora do app (ex.: código digitado no Portal do Parceiro) e ficou preso aqui. Isso encerra só no RotaCerta, sem chamar o iFood, e fica registrado.')) return;
+  if(!await confirmarModal('Encerrar o pedido '+codigo+' manualmente e remover da fila?\n\nUse SOMENTE se ele já foi concluído ou cancelado fora do app (ex.: código digitado no Portal do Parceiro) e ficou preso aqui. Isso encerra só no RotaCerta, sem chamar o iFood, e fica registrado.',
+    {titulo:'Encerrar pedido preso', textoConfirmar:'Encerrar pedido', perigo:true, focoCancelar:true})) return;
   try{ const d=await api(`/api/pedidos/${id}/encerrar-preso`,'POST',{confirmar:true}); toast(d.mensagem||'Pedido removido da fila.'); recarregar(); }
   catch(e){ toast(e.message,true); }
 }
@@ -2825,15 +2971,17 @@ async function salvarDiaria(id){
   }catch(e){ toast(e.message,true); }
 }
 async function encerrarSessoesUsuario(id){
-  if(!confirm('Encerrar todas as sessões deste usuário? Ele precisará entrar de novo.')) return;
+  if(!await confirmarModal('Encerrar todas as sessões deste usuário? Ele precisará entrar de novo.',
+    {titulo:'Encerrar sessões', textoConfirmar:'Encerrar sessões', perigo:true, focoCancelar:true})) return;
   try{ const d=await api(`/api/usuarios/${id}/sessoes/encerrar`,'POST',{}); toast(d.revogadas+' sessão(ões) encerrada(s).'); recarregar(); }
   catch(e){ toast(e.message,true); }
 }
 async function alternarUsuarioAtivo(id,ativo){
   let corpo={};
   if(!ativo){
-    if(!confirm('Desativar este usuário? O login será bloqueado e as sessões derrubadas na hora.')) return;
-    const senha=prompt('Confirme sua senha de administrador para desativar:');
+    if(!await confirmarModal('Desativar este usuário? O login será bloqueado e as sessões derrubadas na hora.',
+      {titulo:'Desativar usuário', textoConfirmar:'Desativar', perigo:true, focoCancelar:true})) return;
+    const senha = await pedirSenhaModal('Confirme sua senha de administrador para desativar:');
     if(senha===null) return; corpo={senhaConfirmacao:senha};
   }
   try{ await api(`/api/usuarios/${id}/${ativo?'reativar':'desativar'}`,'POST',corpo); toast(ativo?'Acesso reativado.':'Acesso desativado e sessões encerradas.'); recarregar(); }
@@ -2842,28 +2990,33 @@ async function alternarUsuarioAtivo(id,ativo){
 async function acaoVinculo(id, acao){
   let corpo = {};
   if(acao==='desligar'){
-    if(!confirm('Desligar o vínculo deste motoboy com a loja? Ele sai da escala e não recebe despacho novo. Extrato, saldo e chat de acerto continuam até a pendência zerar.')) return;
-    const senha = prompt('Confirme sua senha de administrador para desligar:');
+    if(!await confirmarModal('Desligar o vínculo deste motoboy com a loja? Ele sai da escala e não recebe despacho novo. Extrato, saldo e chat de acerto continuam até a pendência zerar.',
+      {titulo:'Desligar vínculo', textoConfirmar:'Desligar', perigo:true, focoCancelar:true})) return;
+    const senha = await pedirSenhaModal('Confirme sua senha de administrador para desligar:');
     if(senha===null) return;
     corpo = { senhaConfirmacao: senha };
   }
-  if(acao==='suspender' && !confirm('Suspender o vínculo? Ele sai da escala até você reativar.')) return;
-  if(acao==='cancelar-convite' && !confirm('Cancelar este convite?')) return;
+  if(acao==='suspender' && !await confirmarModal('Suspender o vínculo? Ele sai da escala até você reativar.',
+    {titulo:'Suspender vínculo', textoConfirmar:'Suspender', perigo:true, focoCancelar:true})) return;
+  if(acao==='cancelar-convite' && !await confirmarModal('Cancelar este convite?',
+    {titulo:'Cancelar convite', textoConfirmar:'Cancelar convite', perigo:true, focoCancelar:true})) return;
   try{
     const d = await api(`/api/loja/motoboys/${id}/${acao}`,'POST',corpo);
     toast(d.aviso || 'Feito.'); recarregar();
   }catch(e){ toast(e.message,true); }
 }
 async function verIdentificacao(id, nome){
-  const motivo = prompt('Motivo para ver a identificação completa de ' + nome + ' (fica registrado):');
+  const motivo = await pedirTextoModal(
+    'Motivo para ver a identificação completa de ' + nome + ' (fica registrado):',
+    {titulo:'Ver identificação completa', rotuloCampo:'Motivo', maxlength:500});
   if(!motivo) return;
-  const senha = prompt('Confirme sua senha de administrador:');
+  const senha = await pedirSenhaModal('Confirme sua senha de administrador:');
   if(senha===null) return;
   try{
     const d = await api(`/api/loja/motoboys/${id}/identificacao`,'POST',
       { motivo, senhaConfirmacao: senha });
     const i = d.identificacao;
-    alert(
+    await mostrarModalInfo('Identificação completa',
       'Identificação de ' + i.nome + '\n' +
       'CPF: ' + i.cpf + '\n' +
       'Nascimento: ' + i.dataNascimento + '\n' +
@@ -2915,9 +3068,10 @@ async function convidarMotoboy(){
     $('mbPrevia').textContent = 'Confira: ' + p.nome +
       (p.placa ? ' · placa ' + p.placa : '') +
       (avisos.length ? ' — atenção: ' + avisos.join('; ') + '.' : '');
-    if(!confirm('Enviar convite para ' + p.nome + ' com diária de ' + brl(diaria.valor) +
+    if(!await confirmarModal('Enviar convite para ' + p.nome + ' com diária de ' + brl(diaria.valor) +
         '?' + (avisos.length ? '\n\nAtenção: ' + avisos.join('; ') + '.' : '') +
-        '\nEle aceita no aplicativo dele.')) return;
+        '\nEle aceita no aplicativo dele.',
+        {titulo:'Enviar convite', textoConfirmar:'Enviar convite'})) return;
     const d = await api('/api/loja/motoboys/convidar','POST',
       { codigo, diaria: diaria.valor });
     $('mbCodigo').value=''; $('mbPrevia').textContent='';
@@ -2929,7 +3083,7 @@ async function cadastrarUsuario(){
   if(!$('usLogin').value.trim()){ toast('E-mail (login): campo obrigatório.', true); $('usLogin').focus(); return; }
   const senhaTemporaria = senhaTemporariaValida('usSenhaTemporaria');
   if(senhaTemporaria === null) return;
-  const senha = prompt('Confirme sua senha de administrador para criar o usuário:');
+  const senha = await pedirSenhaModal('Confirme sua senha de administrador para criar o usuário:');
   if(senha===null) return;
   try{
     const d = await api('/api/usuarios','POST',{nome:$('usNome').value,login:$('usLogin').value,
@@ -2959,7 +3113,7 @@ async function confirmarResetSenha(){
   const senhaTemporaria = senhaTemporariaValida('resetSenhaNova');
   if(senhaTemporaria === null) return;
   const rota = '/api/usuarios/' + resetSenhaAlvo.id + '/redefinir-senha';
-  const senha = prompt('Confirme sua senha de administrador para resetar a senha:');
+  const senha = await pedirSenhaModal('Confirme sua senha de administrador para resetar a senha:');
   if(senha===null) return;
   try{
     const d = await api(rota,'POST',{senhaTemporaria, senhaConfirmacao:senha});
@@ -3040,8 +3194,9 @@ async function solicitarFinanceiro(){
   if(!valor.ok) return;
   const nome = sel.options[sel.selectedIndex]?.textContent || 'motoboy';
   const tipo = $('finTipo').value;
-  if(!confirm('Registrar ' + (tipo==='vale' ? 'vale' : 'pagamento') + ' de ' +
-      brl(valor.valor) + ' para ' + nome + '?\nEle confirma o recebimento no aplicativo.')) return;
+  if(!await confirmarModal('Registrar ' + (tipo==='vale' ? 'vale' : 'pagamento') + ' de ' +
+      brl(valor.valor) + ' para ' + nome + '?\nEle confirma o recebimento no aplicativo.',
+      {titulo:'Registrar ' + (tipo==='vale' ? 'vale' : 'pagamento'), textoConfirmar:'Registrar'})) return;
   try{
     await api('/api/financeiro/solicitar','POST',{motoboyId:sel.value,tipo,valor:valor.valor});
     $('finValor').value=''; recarregar(); toast('Solicitação enviada — o motoboy confirma no app.');
@@ -3161,7 +3316,8 @@ function renderValoresReceber(){
       : '');
 }
 async function confirmarRecebimentoValor(id, codigo, valor){
-  if(!confirm(`Confirmar que a loja recebeu ${brl(valor)} do pedido #${codigo}?`)) return;
+  if(!await confirmarModal(`Confirmar que a loja recebeu ${brl(valor)} do pedido #${codigo}?`,
+    {titulo:'Confirmar recebimento', textoConfirmar:'Confirmar recebimento'})) return;
   try{
     await api(`/api/saldos-a-devolver/${id}/confirmar`,'POST',{});
     toast('Recebimento confirmado.');
@@ -3178,18 +3334,26 @@ function prazoDevolucaoTexto(p){
   return `<div class="rodape"><span class="muted">Prazo de devolução: até ${prazo.toLocaleString('pt-BR')} (${restante}). Sem devolução nem decisão, encerra automático sem descontar do motoboy.</span></div>`;
 }
 async function pedidoNaoDevolvido(id, codigo, valorPedido){
-  const escolha = prompt(
+  const escolha = await escolherModal(
     `Pedido #${codigo} não devolvido (valor ${brl(valorPedido)}).\n` +
-    'Digite: 1 = não descontar do motoboy · 2 = descontar metade · 3 = descontar o valor total');
+    'Escolha o desconto:',
+    [{valor:'1', rotulo:'1 = não descontar do motoboy'},
+     {valor:'2', rotulo:'2 = descontar metade'},
+     {valor:'3', rotulo:'3 = descontar o valor total'}],
+    {titulo:'Pedido não devolvido', textoConfirmar:'Continuar'});
   const opcao = {'1':'nenhum','2':'parcial','3':'total'}[String(escolha||'').trim()];
   if(!opcao) return;
   let valor = valorPedido;
   if(opcao !== 'nenhum' && !(valor > 0)){
-    const informado = prompt('Valor do pedido desconhecido. Informe o valor (R$) para o desconto:');
+    const informado = await pedirTextoModal(
+      'Valor do pedido desconhecido. Informe o valor (R$) para o desconto:',
+      {titulo:'Valor do pedido', rotuloCampo:'Valor (R$)', inputmode:'decimal',
+       maxlength:20, placeholder:'ex.: 80,50'});
     valor = parseNumero(informado);
     if(!(valor > 0)){ toast('Informe um valor válido (ex.: 80,50) ou escolha não descontar.',true); return; }
   }
-  if(!confirm(`Encerrar o pedido #${codigo} como não devolvido (${opcao==='nenhum'?'sem desconto':opcao==='parcial'?'desconto de metade':'desconto total'})? Ele sai das telas e fica no extrato.`)) return;
+  if(!await confirmarModal(`Encerrar o pedido #${codigo} como não devolvido (${opcao==='nenhum'?'sem desconto':opcao==='parcial'?'desconto de metade':'desconto total'})? Ele sai das telas e fica no extrato.`,
+    {titulo:'Encerrar como não devolvido', textoConfirmar:'Encerrar pedido', perigo:true, focoCancelar:true})) return;
   try{
     await api(`/api/pedidos/${id}/nao-devolvido`,'POST',{opcao, valorPedido: valor});
     toast('Pedido encerrado como não devolvido.');
@@ -3197,7 +3361,8 @@ async function pedidoNaoDevolvido(id, codigo, valorPedido){
   }catch(e){ toast(e.message,true); }
 }
 async function retornarPedido(id, codigo){
-  if(!confirm('Retornar o pedido '+codigo+' para a fila para trocar de motoboy?\n\nIsso desfaz só o despacho aqui no RotaCerta — nada é comunicado ao iFood e nenhuma taxa é gerada por esse despacho.')) return;
+  if(!await confirmarModal('Retornar o pedido '+codigo+' para a fila para trocar de motoboy?\n\nIsso desfaz só o despacho aqui no RotaCerta — nada é comunicado ao iFood e nenhuma taxa é gerada por esse despacho.',
+    {titulo:'Retornar para a fila', textoConfirmar:'Retornar pedido', perigo:true, focoCancelar:true})) return;
   try{ const d = await api(`/api/pedidos/${id}/retornar`,'POST',{}); toast(d.mensagem||'Pedido retornado para a fila.'); recarregar(); }
   catch(e){ toast(e.message,true); }
 }
@@ -3255,7 +3420,8 @@ async function salvarTurnos(){
         valorDiaria: valor.valor });
     }
     const ativos = turnos.filter(t=>t.ativo);
-    if(!ativos.length && !confirm('Nenhum turno ativo: a diária não entra para ninguém. Salvar assim mesmo?')) return;
+    if(!ativos.length && !await confirmarModal('Nenhum turno ativo: a diária não entra para ninguém. Salvar assim mesmo?',
+      {titulo:'Nenhum turno ativo', textoConfirmar:'Salvar assim mesmo', perigo:true, focoCancelar:true})) return;
     // Sobreposição de horários entre turnos ativos (noite pode virar o dia).
     const minutos = h => { const [a,b] = String(h||'').split(':').map(Number);
       return Number.isFinite(a) && Number.isFinite(b) ? a*60+b : NaN; };
@@ -3272,8 +3438,9 @@ async function salvarTurnos(){
          || cruza(b,{ini:a.ini+1440,fim:a.fim+1440}))
         sobrepostos.push(a.nome + ' × ' + b.nome);
     }
-    if(sobrepostos.length && !confirm('Turnos com horários sobrepostos: ' +
-        sobrepostos.join(', ') + '. A diária vale uma vez por turno. Salvar assim mesmo?')) return;
+    if(sobrepostos.length && !await confirmarModal('Turnos com horários sobrepostos: ' +
+        sobrepostos.join(', ') + '. A diária vale uma vez por turno. Salvar assim mesmo?',
+        {titulo:'Turnos sobrepostos', textoConfirmar:'Salvar assim mesmo', perigo:true, focoCancelar:true})) return;
     await api('/api/loja/turnos','POST',{turnos});
     toast('Turnos salvos. A diária passa a valer por turno a partir das próximas rotas.');
     recarregar();

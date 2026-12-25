@@ -197,7 +197,9 @@ faturamento ou conversas das lojas.
   anti-clickjacking, nosniff, referrer e permissions policy). O
   Leaflet é **local** (`web/vendor/`, v1.26): a CSP não libera nenhum
   domínio externo em `script-src`/`style-src`; tiles do OpenStreetMap
-  são só imagem, no domínio exato. `unsafe-inline` continua (JS
+  são só imagem, no domínio exato; `connect-src` fechado para
+  `'self'` + ViaCEP exato (busca de CEP do cliente, v1.30).
+  `unsafe-inline` continua (JS
   inline das telas) — dívida declarada P2-1 longo, adiada para não
   quebrar as telas sem teste no aparelho. Sem internet, o cadastro e
   a edição da localização continuam pelos campos de

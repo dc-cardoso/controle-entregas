@@ -211,12 +211,18 @@ function aplicarHeadersSeguranca(req: IncomingMessage, res: ServerResponse): voi
     "Content-Security-Policy",
     // Leaflet servido LOCALMENTE (web/vendor, Fase 4 P2-1 curto):
     // nenhum domínio externo em script/style. Tiles do OpenStreetMap
-    // são só imagem, no domínio exato. 'unsafe-inline' continua
-    // (dívida declarada P2-1 longo: JS inline das telas).
+    // são só imagem, no domínio exato (img-src). Saída de dados
+    // (connect-src) fechada: só a própria origem — API e long-poll de
+    // eventos são 'self' — mais o ViaCEP exato, que a tela do motoboy
+    // consulta no cliente p/ preencher o endereço pelo CEP (sem ele, o
+    // cadastro cairia p/ preenchimento manual). O APK carrega as
+    // telas localmente (www do Capacitor, sem CSP do servidor) e fala
+    // com a API hospedada: capacitor: aqui não é necessário.
+    // 'unsafe-inline' continua (dívida declarada P2-1 longo).
     "default-src 'self'; script-src 'self' 'unsafe-inline'; " +
       "style-src 'self' 'unsafe-inline'; " +
       "img-src 'self' data: https://tile.openstreetmap.org; " +
-      "connect-src 'self' https: capacitor:; font-src 'self'; " +
+      "connect-src 'self' https://viacep.com.br; font-src 'self'; " +
       "frame-ancestors 'none'; base-uri 'self'; form-action 'self'",
   );
   if (PRODUCAO || req.headers["x-forwarded-proto"] === "https") {
@@ -2552,7 +2558,7 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
           return responder(res, 429, { erro: "Muitas tentativas de conexão. Aguarde um pouco." });
         if (!ifoodLigado())
           return responder(res, 400, {
-            erro: "Credenciais do aplicativo ainda não estão no servidor (IFOOD_CLIENT_ID e IFOOD_CLIENT_SECRET no Environment do Render).",
+            erro: "A conexão com o iFood ainda não foi liberada neste sistema. Fale com o suporte do RotaCerta.",
           });
         let vinculo;
         try {
@@ -2565,7 +2571,7 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
           });
           return responder(res, recusado ? 400 : 502, {
             erro: recusado
-              ? "O iFood recusou gerar o código de vínculo. Confira se as credenciais no Render são do aplicativo Distribuído."
+              ? "O iFood recusou gerar o código de vínculo. Tente de novo; se continuar, fale com o suporte do RotaCerta."
               : "O iFood não respondeu ao gerar o código de vínculo. Tente de novo em instantes.",
           });
         }
@@ -4696,6 +4702,95 @@ export function criarServidor({ pool, sincronizadorIfood }: OpcoesServidor) {
   return servidor;
 }
 
+// ---- encerramento gracioso (deploy/restart não corta requisição) ----
+// SIGTERM/SIGINT: para intervalos e polling, para de aceitar conexão,
+// espera as requisições em andamento, fecha o pool e sai com 0 — com
+// teto de 10s (long-poll de eventos segura até 25s: passado o teto,
+// força). Segundo sinal durante o encerramento força na hora (exit 1).
+// unhandledRejection: log sanitizado e segue (uma promise esquecida
+// não pode derrubar loja/motoboys). uncaughtException: log sanitizado
+// e encerramento gracioso com exit 1 — estado do processo é
+// desconhecido, continuar operando pode corromper dado; o supervisor
+// (Render) sobe uma instância limpa. Só o processo principal registra
+// handlers: criarServidor (testes) não vaza handler nenhum.
+export interface RecursosEncerramento {
+  servidor: {
+    close(cb: (erro?: Error) => void): unknown;
+    closeIdleConnections?: () => void;
+    closeAllConnections?: () => void;
+  };
+  intervalos?: NodeJS.Timeout[];
+  pararPolling?: () => void;
+  pool: { end?: () => Promise<void> };
+}
+export interface OpcoesEncerramento {
+  prazoMs?: number;
+  sair?: (codigo: number) => void;
+  log?: (mensagem: string) => void;
+}
+export function criarControladorEncerramento(
+  recursos: RecursosEncerramento,
+  opcoes: OpcoesEncerramento = {},
+): { encerrar(motivo: string, codigo?: number): Promise<void> } {
+  const prazoMs = opcoes.prazoMs ?? 10_000;
+  const sair = opcoes.sair ?? ((codigo: number) => process.exit(codigo));
+  const log = opcoes.log ?? ((m: string) => console.log(m));
+  let encerramento: Promise<void> | null = null;
+  return {
+    encerrar(motivo: string, codigo = 0): Promise<void> {
+      if (encerramento) {
+        log(`[rotacerta] encerramento forçado (${motivo})`);
+        sair(1);
+        return encerramento;
+      }
+      encerramento = (async () => {
+        log(`[rotacerta] encerrando (${motivo})…`);
+        for (const intervalo of recursos.intervalos ?? [])
+          clearInterval(intervalo);
+        try { recursos.pararPolling?.(); } catch { /* segue fechando */ }
+        const fecharServidor = new Promise<void>((resolve) => {
+          try {
+            recursos.servidor.close(() => resolve());
+            recursos.servidor.closeIdleConnections?.();
+          } catch { resolve(); }
+        });
+        const trabalho = (async () => {
+          await fecharServidor;
+          await recursos.pool.end?.();
+        })();
+        let estourou = false;
+        await Promise.race([
+          trabalho,
+          new Promise<void>((resolve) => {
+            const teto = setTimeout(() => { estourou = true; resolve(); }, prazoMs);
+            teto.unref?.();
+          }),
+        ]);
+        if (estourou) {
+          log(`[rotacerta] teto de ${prazoMs}ms no encerramento: forçando`);
+          try { recursos.servidor.closeAllConnections?.(); } catch { /* idem */ }
+        }
+        sair(codigo);
+      })();
+      return encerramento;
+    },
+  };
+}
+export function registrarHandlersProcesso(
+  controlador: { encerrar(motivo: string, codigo?: number): Promise<void> },
+  processo: Pick<NodeJS.Process, "on"> = process,
+): void {
+  processo.on("SIGTERM", () => void controlador.encerrar("SIGTERM"));
+  processo.on("SIGINT", () => void controlador.encerrar("SIGINT"));
+  processo.on("unhandledRejection", (motivo) => {
+    logErroSanitizado("promise rejeitada sem tratamento (processo segue)", motivo);
+  });
+  processo.on("uncaughtException", (erro) => {
+    logErroSanitizado("exceção não tratada (encerrando p/ subir limpo)", erro);
+    void controlador.encerrar("exceção não tratada", 1);
+  });
+}
+
 async function principal(): Promise<void> {
   conferirAmbienteProducao();
   const pool = db.criarPool();
@@ -4709,8 +4804,9 @@ async function principal(): Promise<void> {
   // P2-8: job que falha loga (sanitizado) em vez de engolir em silêncio.
   await db.expurgarDadosAntigos(pool).catch((e) =>
     logErroSanitizado("job de expurgo de dados antigos (subida)", e));
-  setInterval(() => void db.expurgarDadosAntigos(pool).catch((e) =>
-    logErroSanitizado("job de expurgo de dados antigos", e)), 24 * 3600_000).unref();
+  const intervalos: NodeJS.Timeout[] = [];
+  intervalos.push(setInterval(() => void db.expurgarDadosAntigos(pool).catch((e) =>
+    logErroSanitizado("job de expurgo de dados antigos", e)), 24 * 3600_000).unref());
   // Prazo de 24h da devolução: encerra automático (sem desconto) mesmo
   // sem ninguém abrir a tela.
   const verificarPrazos = async () => {
@@ -4733,18 +4829,23 @@ async function principal(): Promise<void> {
         logErroSanitizado(`job de prazos: devoluções da loja ${lojaIdVencida}`, e));
     }
   };
-  setInterval(() => void verificarPrazos(), 5 * 60_000).unref();
+  intervalos.push(setInterval(() => void verificarPrazos(), 5 * 60_000).unref());
   // Pausa automática: o servidor aplica sozinho a cada minuto e
   // avisa loja+motoboys na hora — não depende de alguém abrir a tela
   // (antes era preguiçosa, só na leitura, e parecia demora).
-  setInterval(() => void aplicarPausasComEvento(pool), 60_000).unref();
+  intervalos.push(setInterval(() => void aplicarPausasComEvento(pool), 60_000).unref());
   void aplicarPausasComEvento(pool);
   const porta = Number(process.env.PORT ?? 3333);
   // Polling de eventos do iFood (30s) só com a integração ligada; falha da
   // API nunca impede a subida nem derruba o servidor (backoff interno).
   const sincronizadorIfood = criarSincronizadorIfood(pool);
   const pollingIfood = sincronizadorIfood.iniciar();
-  criarServidor({ pool, sincronizadorIfood }).listen(porta, () => {
+  const servidor = criarServidor({ pool, sincronizadorIfood });
+  registrarHandlersProcesso(criarControladorEncerramento({
+    servidor, intervalos, pool,
+    pararPolling: () => sincronizadorIfood.parar(),
+  }));
+  servidor.listen(porta, () => {
     console.log(`RotaCerta em http://localhost:${porta} (painel /painel, motoboy /motoboy, plataforma /plataforma)`);
     console.log(
       `Integração iFood: ${ifoodLigado() ? "LIGADA" : "desligada"}` +

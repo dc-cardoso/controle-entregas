@@ -756,8 +756,8 @@ export async function testarConexaoIfood(): Promise<{
       ok: false,
       lojasAutorizadas: [],
       mensagem:
-        "Credenciais ainda não configuradas no servidor (IFOOD_CLIENT_ID e " +
-        "IFOOD_CLIENT_SECRET no Environment do Render).",
+        "A conexão com o iFood ainda não foi liberada neste sistema. " +
+        "Fale com o suporte do RotaCerta.",
     };
   }
   try {
@@ -770,13 +770,11 @@ export async function testarConexaoIfood(): Promise<{
       lojasAutorizadas: [],
       diagnostico: e instanceof ErroIfood ? e.diagnostico() : undefined,
       mensagem: recusada
-        ? "O iFood recusou as credenciais neste teste. Confira se o " +
-          "client_id e o client_secret foram colados corretamente no " +
-          "Environment do Render. Se o aplicativo for do tipo Distribuído, " +
-          "este teste direto não vale para ele: use o botão “Conectar loja " +
-          "ao iFood” abaixo, em que a loja autoriza no Portal do Parceiro."
-        : "As credenciais estão no servidor, mas o iFood não respondeu à " +
-          "autenticação. Tente de novo em alguns instantes.",
+        ? "O iFood recusou este teste direto. Use o botão “Conectar loja " +
+          "ao iFood” acima, em que a loja autoriza no Portal do Parceiro; " +
+          "se continuar recusando, fale com o suporte do RotaCerta."
+        : "O iFood não respondeu à autenticação neste teste. " +
+          "Tente de novo em alguns instantes.",
     };
   }
   let lojas: LojaAutorizadaIfood[];

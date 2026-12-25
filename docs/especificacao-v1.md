@@ -1,7 +1,7 @@
 # Especificação — Aplicação de Controle de Entregas Próprias (iFood)
 ## Versão 1 — 11/12/2026 (com estado atual anotado)
 
-> Estado atual (v1.29): o sistema descrito aqui está construído e em
+> Estado atual (v1.30): o sistema descrito aqui está construído e em
 > teste hospedado, multi-loja, com motoboy separado da loja (conta
 > única, só CPF, sem CNH), assinatura mensal da loja, painel da
 > plataforma e eventos em tempo real. Onde esta especificação original

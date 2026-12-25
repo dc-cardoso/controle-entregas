@@ -16,7 +16,7 @@ logística**, do despacho em diante, e não solicita cancelamento.
 - Matriz requisito → módulo → teste: [`docs/rastreabilidade.md`](docs/rastreabilidade.md)
 - Histórico de versões: [`CHANGELOG.md`](CHANGELOG.md)
 
-## Estado atual (v1.29 — 24/12/2026)
+## Estado atual (v1.30 — 25/12/2026)
 
 Versão vigente é a do `package.json` (fonte única; `GET /api/saude`
 lê dela). Histórico em [`CHANGELOG.md`](CHANGELOG.md).
@@ -86,9 +86,11 @@ lê dela). Histórico em [`CHANGELOG.md`](CHANGELOG.md).
   (ARQ-04), `tests-integracao` dentro do typecheck do CI sem entrar
   no build de produção (ARQ-07), `any` baratos tipados (restam 3
   declarados) e trava de label/aria no teste de interface (UI-04).
-  Diálogos nativos restantes (painel e confirmações/motivos da
-  plataforma) e CSP/`unsafe-inline` seguem dívida declarada para a
-  versão própria do FE-01/FE-02.
+  Na v1.30 os diálogos nativos restantes também migraram: zero
+  `prompt(`/`confirm(`/`alert(` nas três telas (trava em teste),
+  CSP `connect-src` fechado para `'self'` + ViaCEP exato e
+  encerramento gracioso no SIGTERM. CSP/`unsafe-inline` segue
+  dívida declarada para a versão própria do FE-01/FE-02.
 - **LGPD e Termos de Uso (v1.28)**: Termos e Aviso de Privacidade
   públicos e versionados em `/termos` e `/privacidade` (sem login,
   legíveis no celular, versão + hash dos textos). Loja e motoboy só

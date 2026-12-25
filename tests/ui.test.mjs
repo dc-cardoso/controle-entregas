@@ -85,7 +85,7 @@ function abrirPainel(html, chamadas) {
         }
         if (caminho === "/api/ifood/testar-conexao")
           corpo = window.__testeIfood || { ligado: false, ok: false, lojasAutorizadas: [],
-            mensagem: "Credenciais ainda não configuradas no servidor (IFOOD_CLIENT_ID e IFOOD_CLIENT_SECRET no Environment do Render)." };
+            mensagem: "A conexão com o iFood ainda não foi liberada neste sistema. Fale com o suporte do RotaCerta." };
         if (caminho === "/api/ifood/conectar/iniciar")
           corpo = { userCode: "ABCD-EFGH",
             verificationUrl: "https://portal.ifood.com.br/apps/code",
@@ -276,29 +276,29 @@ for (const [rotulo, caminho] of comApk([
     ok(postLoc && postLoc.corpo.lat === -15.827 && postLoc.corpo.lng === -48.114,
        "salvar localização envia as coordenadas do pin");
 
-    // Aba Configurações: dados da loja + integração iFood com passo a passo
+    // Aba Configurações: dados da loja + integração iFood (sem infra p/ o lojista)
     ok(!!dEd.querySelector('[data-aba-btn="config"]') &&
        !!dEd.querySelector('[data-aba="config"]'),
        "aba Configurações existe no painel");
     ok(dEd.getElementById("cfgNomeLoja").value === "Sushi Demo" &&
        dEd.getElementById("cfgMerchantId").value === "merchant-demo-1",
        "configurações preenchem nome da loja e merchantId salvos");
-    ok(dEd.getElementById("cfgStatusIfood").textContent.includes("iFood desligado") &&
-       dEd.getElementById("cfgWebhookUrl").textContent ===
-         "https://rotacerta-teste.onrender.com/api/ifood/webhook",
-       "status do iFood e URL do webhook aparecem nas configurações");
+    ok(dEd.getElementById("cfgStatusIfood").textContent.includes("iFood ainda não ligado"),
+       "status do iFood aparece nas configurações");
     const textoCfg = dEd.querySelector('[data-aba="config"]').textContent;
-    ok(textoCfg.includes("IFOOD_CLIENT_ID") && textoCfg.includes("IFOOD_CLIENT_SECRET") &&
-       textoCfg.includes("Environment") && textoCfg.includes("Nunca mande client_secret por chat"),
-       "passo a passo manda colar credenciais no Render, nunca no chat");
+    ok(!textoCfg.includes("Render") && !textoCfg.includes("IFOOD_") &&
+       !textoCfg.includes("client_secret") && !textoCfg.includes("passo a passo") &&
+       textoCfg.includes("Conectar loja ao iFood"),
+       "U4: lojista não vê Render/variáveis/passo a passo, só conectar + estado");
     dEd.getElementById("cfgMerchantId").value = "merchant-novo-2";
     await wEd.eval("salvarConfiguracoes()");
     const postCfg = chamadasLoc.find(c => c.caminho === "/api/loja/configuracoes");
     ok(postCfg && postCfg.corpo.ifoodMerchantId === "merchant-novo-2",
        "salvar configurações envia o merchantId");
     await wEd.eval("testarConexaoIfood()");
-    ok(dEd.getElementById("cfgTesteResultado").textContent.includes("IFOOD_CLIENT_ID"),
-       "testar conexão mostra o estado sem expor segredo");
+    ok(dEd.getElementById("cfgTesteResultado").textContent.includes("suporte do RotaCerta") &&
+       !dEd.getElementById("cfgTesteResultado").textContent.includes("IFOOD_"),
+       "testar conexão mostra o estado sem infra nem segredo");
     // Com credenciais: lista lojas autorizadas, marca a vinculada e preenche o ID
     wEd.__testeIfood = { ligado: true, ok: true,
       mensagem: "Conexão com o iFood funcionando. 2 lojas autorizadas encontradas.",
@@ -320,9 +320,8 @@ for (const [rotulo, caminho] of comApk([
     ok(dEd.getElementById("cfgMerchantId").value === "merchant-teste-9" &&
        dEd.getElementById("cfgMerchantId").dataset.sujo === "1",
        "'Usar este ID' preenche o merchantId para o admin salvar");
-    ok(textoCfg.includes("Usar este ID") && textoCfg.includes("Gerar pedido de teste") &&
-       textoCfg.includes("Ramal Bujari, 100") && textoCfg.includes("30 segundos"),
-       "passo a passo explica escolher a loja e gerar o pedido de teste");
+    ok(textoCfg.includes("Diagnóstico da integração") && textoCfg.includes("Testar conexão"),
+       "escolher a loja e diagnóstico continuam nas configurações");
     ok(dEd.getElementById("cfgStatusSincronizacao").textContent.includes("Sincronização de pedidos") &&
        dEd.getElementById("cfgStatusSincronizacao").textContent.includes("última verificação") &&
        dEd.getElementById("cfgStatusSincronizacao").textContent.includes("último pedido recebido"),
@@ -356,9 +355,9 @@ for (const [rotulo, caminho] of comApk([
     ok(dEd.body.textContent.includes("Nesta loja agora"),
        "presença do vínculo aparece no card do motoboy");
     // Fluxo distribuído: conectar loja ao iFood (userCode -> código do portal)
-    ok(textoCfg.includes("Conectar loja ao iFood") && textoCfg.includes("Distribuído") &&
-       textoCfg.includes("Centralizado") && textoCfg.includes("Portal do Parceiro"),
-       "configurações explicam distribuído x centralizado e o botão de conectar");
+    ok(textoCfg.includes("Conectar loja ao iFood") &&
+       textoCfg.includes("Portal do Parceiro") && !textoCfg.includes("Centralizado"),
+       "configurações mostram conectar + Portal do Parceiro, sem modos de infra");
     ok(dEd.getElementById("cfgStatusDistribuido").textContent.includes("ainda não autorizou"),
        "status distribuído: loja ainda não conectada");
     await wEd.eval("conectarIfoodIniciar()");
@@ -395,8 +394,17 @@ for (const [rotulo, caminho] of comApk([
     ok(postEscolha && postEscolha.corpo.merchantId === "merchant-multi-2" &&
        dEd.getElementById("cfgMerchantId").value === "merchant-multi-2",
        "escolher a loja vincula o merchantId certo");
-    await wEd.eval("desconectarIfood()");
-    ok(chamadasLoc.some(c => c.caminho === "/api/ifood/desconectar") &&
+    const promessaDesconectar = wEd.eval("desconectarIfood()");
+    await dormir(10);
+    dEd.getElementById("modalConfirmar").click(); // confirma desconectar
+    await dormir(10);
+    dEd.getElementById("modalCampo").value = "senha-admin-teste";
+    ok(dEd.getElementById("modalCampo").type === "password",
+       "S2 painel: senha de desconectar mascarada no modal");
+    dEd.getElementById("modalConfirmar").click();
+    await promessaDesconectar;
+    ok(chamadasLoc.some(c => c.caminho === "/api/ifood/desconectar" &&
+         c.corpo.senhaConfirmacao === "senha-admin-teste") &&
        dEd.getElementById("cfgConectarResultado").textContent.includes("desconectada"),
        "desconectar chama a API e confirma na tela");
     // Pedido do iFood aguardando confirmação: aparece na fila, sem selecionar p/ despacho
@@ -932,6 +940,8 @@ if (apkDisponivel) {
   // v1.28: senha no modal próprio (não mais prompt) — digita e confirma.
   const promessaRedefinir = wP.eval("redefinirSenhaAdmin('l1','a1','ana@sushi.com')");
   await dormirP(10);
+  dP.getElementById("modalConfirmar").click(); // confirma redefinir
+  await dormirP(10);
   dP.getElementById("modalCampo").value = "senha-da-plataforma";
   dP.getElementById("modalConfirmar").click();
   await promessaRedefinir;
@@ -1123,7 +1133,15 @@ if (apkDisponivel) {
     ok(d.getElementById("resetSenha").style.display === "block",
        rotulo + ": modal Resetar senha abre");
     d.getElementById("resetSenhaNova").value = "nova-temp-888";
-    await w.eval("confirmarResetSenha()");
+    if (rotulo === "web") {
+      const promessaReset = w.eval("confirmarResetSenha()");
+      await dormirS(10);
+      d.getElementById("modalCampo").value = "senha-admin-teste";
+      d.getElementById("modalConfirmar").click();
+      await promessaReset;
+    } else {
+      await w.eval("confirmarResetSenha()");
+    }
     const reset = chamadas.find(c => c.caminho === "/api/usuarios/u9/redefinir-senha");
     ok(reset && reset.corpo.senhaTemporaria === "nova-temp-888"
        && d.getElementById("resetSenha").style.display === "none",
@@ -1369,9 +1387,12 @@ for (const [rotulo, caminho] of comApk([
         return { compartilhado: true };
       },
     };
-    w.confirm = () => true; // aceita compartilhar
-    const salvo = await w.eval(
+    const promessaSalvar = w.eval(
       "baixarArquivo(new Blob(['%PDF-fake'], {type:'application/pdf'}), 'extrato-geral.pdf')");
+    for (let i = 0; i < 50 && !w.document.getElementById("modalDialogo").hasAttribute("open"); i++)
+      await new Promise(r => setTimeout(r, 10));
+    w.document.getElementById("modalConfirmar").click(); // aceita compartilhar
+    const salvo = await promessaSalvar;
     ok(salvo.destino === "Downloads"
        && chamadasNativas[0][0] === "salvar"
        && chamadasNativas[0][1] === "extrato-geral.pdf"
@@ -1891,8 +1912,8 @@ for (const [rotulo, caminho] of comApk([
   const plat29 = readFileSync(join(raiz, "web", "plataforma.html"), "utf8");
   for (const [nome, html] of [["painel", painel29], ["motoboy", moto29], ["plataforma", plat29]]) {
     ok(html.includes(".manter-conectado input{width:22px")
-       && !html.includes("#login .manter-conectado input"),
-       `v1.29 H ${nome}: checkbox sem width:100% fora do login`);
+       && html.includes("#login .manter-conectado input{width:22px"),
+       `U1 ${nome}: checkbox 22px também dentro do #login (especificidade)`);
     ok(html.includes(".btn-topo{white-space:nowrap")
        && html.includes("#quem{white-space:nowrap;overflow:hidden;text-overflow:ellipsis"),
        `v1.29 G ${nome}: cabeçalho sem sobreposição (nowrap/ellipsis)`);
@@ -1906,6 +1927,92 @@ for (const [rotulo, caminho] of comApk([
   ok(painel29.includes("x.divergencia") && painel29.includes("valorDeclarado")
      && moto29.includes("x.divergencia") && moto29.includes("valorEsperado"),
      "v1.29 D/N2: divergência esperado x declarado visível loja e motoboy");
+}
+
+
+// ===== v1.30 auditoria externa: modal painel, U1/U2/U3/U4 =====
+{
+  console.log("v1.30 (modal painel/U1/U2/U3/U4):");
+  const dormir130 = ms => new Promise(r => setTimeout(r, ms));
+  const painel130 = readFileSync(join(raiz, "web", "painel.html"), "utf8");
+  const moto130 = readFileSync(join(raiz, "web", "motoboy.html"), "utf8");
+  const plat130 = readFileSync(join(raiz, "web", "plataforma.html"), "utf8");
+  for (const [nome, html] of [["painel", painel130], ["motoboy", moto130], ["plataforma", plat130]]) {
+    ok(!/(?<![\w.])prompt\(/.test(html) && !/(?<![\w.])confirm\(/.test(html)
+       && !/(?<![\w.])alert\(/.test(html),
+       `S2 ${nome}: zero diálogo nativo`);
+    ok(html.includes("#login .manter-conectado input{width:22px;height:22px"),
+       `U1 ${nome}: checkbox do login em 22px`);
+  }
+  ok(painel130.includes("header.topo{flex-wrap:wrap}")
+     && painel130.includes("#lojaInfo{order:5;flex-basis:100%;max-width:100%}")
+     && !painel130.includes("header.topo{flex-wrap:wrap!important}"),
+     "U2 painel: cabeçalho celular em 2 linhas sem !important novo");
+  ok(!painel130.includes("Render") && !painel130.includes("IFOOD_")
+     && painel130.includes("Conectar loja ao iFood")
+     && painel130.includes("Diagnóstico da integração"),
+     "U4 painel: sem infra p/ lojista, conectar/diagnóstico ficam");
+
+  // Funcional painel: senha mascarada + cancelar apaga; escolha por
+  // opções (confirmar travado até escolher); motivo em campo texto;
+  // destrutiva foca Cancelar; barra de despacho só com seleção.
+  const chamadas130 = [];
+  const w130 = abrirPainel(painel130, chamadas130);
+  const d130 = w130.document;
+  await dormir130(40);
+  const promSenha130 = w130.eval("pedirSenhaModal('Confirme sua senha:')");
+  await dormir130(10);
+  ok(d130.getElementById("modalCampo").type === "password"
+     && d130.activeElement === d130.getElementById("modalCampo"),
+     "S2 painel modal: senha mascarada com foco no campo");
+  d130.getElementById("modalCampo").value = "nao-vai";
+  d130.getElementById("modalCancelar").click();
+  ok((await promSenha130) === null && d130.getElementById("modalCampo").value === "",
+     "S2 painel modal: Cancelar resolve null e apaga a senha");
+  const promEscolha130 = w130.eval(`escolherModal('Pedido não devolvido. Escolha o desconto:',
+    [{valor:'1',rotulo:'1 = não descontar do motoboy'},
+     {valor:'2',rotulo:'2 = descontar metade'},
+     {valor:'3',rotulo:'3 = descontar o valor total'}],
+    {titulo:'Pedido não devolvido'})`);
+  await dormir130(10);
+  const radios130 = [...d130.querySelectorAll('input[name="modalEscolha"]')];
+  ok(radios130.length === 3 && d130.getElementById("modalConfirmar").disabled === true,
+     "S2 painel escolha: 3 opções, confirmar travado até escolher");
+  radios130[1].click();
+  ok(d130.getElementById("modalConfirmar").disabled === false,
+     "S2 painel escolha: escolher destrava o confirmar");
+  d130.getElementById("modalConfirmar").click();
+  ok((await promEscolha130) === "2", "S2 painel escolha: resolve a opção 2 (metade)");
+  const promMotivo130 = w130.eval(
+    "pedirTextoModal('Motivo (fica registrado):', {rotuloCampo:'Motivo'})");
+  await dormir130(10);
+  ok(d130.getElementById("modalCampo").type === "text",
+     "S2 painel motivo: campo de texto próprio");
+  d130.getElementById("modalCampo").value = "conferência de cadastro";
+  d130.getElementById("modalConfirmar").click();
+  ok((await promMotivo130) === "conferência de cadastro",
+     "S2 painel motivo: resolve o texto digitado");
+  const promDestrutiva130 = w130.eval(
+    "confirmarModal('Desligar vínculo?', {perigo:true, focoCancelar:true, textoConfirmar:'Desligar'})");
+  await dormir130(10);
+  ok(d130.activeElement === d130.getElementById("modalCancelar"),
+     "S2 painel destrutiva: foco inicial em Cancelar");
+  d130.getElementById("modalDialogo").dispatchEvent(new w130.KeyboardEvent("keydown",
+    { key: "Escape", bubbles: true, cancelable: true }));
+  ok((await promDestrutiva130) === false, "S2 painel destrutiva: Esc cancela sem efeito");
+  // U3 funcional: barra escondida sem seleção, aparece ao selecionar.
+  w130.eval(`estado = ${JSON.stringify(estadoFake())}; render();`);
+  await dormir130(20);
+  ok(d130.getElementById("barraDespacho").hidden === true,
+     "U3 painel: barra de despacho escondida sem seleção (fila inteira visível)");
+  w130.eval("alternarSelecao('p1', true)");
+  ok(d130.getElementById("barraDespacho").hidden === false
+     && d130.getElementById("contagemSelecao").textContent.includes("1 selecionado"),
+     "U3 painel: selecionar mostra a barra com a contagem");
+  w130.eval("alternarSelecao('p1', false)");
+  ok(d130.getElementById("barraDespacho").hidden === true,
+     "U3 painel: desselecionar tudo esconde a barra de novo");
+  w130.close();
 }
 
 console.log(`\nUI: ${passou} passaram, ${falhou} falharam` + (puladosApk ? `, ${puladosApk} seções do APK puladas (repo irmão ausente)` : ""));

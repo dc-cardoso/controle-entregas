@@ -3,6 +3,33 @@
 O README descreve só o estado atual; o histórico mora aqui. A versão
 vigente é a do `package.json` (fonte única — `/api/saude` lê dela).
 
+## v1.30 (25/12/2026) — auditoria do Claude sobre a v1.29 (itens seguros)
+
+- **S2 zero diálogo nativo**: `prompt(`/`confirm(`/`alert(` zerados
+  nas três telas (trava em teste). Painel ganhou o modal próprio;
+  senhas sempre mascaradas, motivos/valores/telefone/escolha e
+  confirmações no modal, cancelar/Esc sem efeito.
+- **U1/U2/U3 interface**: checkbox "Manter conectado" 22px nas
+  três telas; cabeçalho do painel quebra no celular sem cobrir a
+  marca; barra de despacho só com seleção, uma linha no celular
+  e reserva no fim da fila.
+- **U4 sem infra para o lojista**: passo a passo Render/variáveis
+  removido do painel (fica em docs/ifood-sandbox.md); lojista vê
+  Conectar ao iFood + estado; mensagens do servidor sem infra.
+- **Termos/Privacidade legíveis**: renderização com títulos,
+  listas e largura de leitura, sem mudar texto, versão nem hash.
+- **S3 CSP**: `connect-src 'self' https://viacep.com.br` (ViaCEP
+  é chamado do cliente; tiles OSM seguem em img-src exato).
+  `unsafe-inline` continua dívida da versão própria.
+- **O2 encerramento gracioso**: SIGTERM/SIGINT param intervalos e
+  polling, fecham servidor e pool com teto de 10s; segundo sinal
+  força; rejection loga sanitizado e segue, exceção não tratada
+  encerra gracioso com exit 1.
+- Fora, declarado: repositório público (S1, passo do dono no
+  GitHub), plano pago/backup (O1, gasto do dono), Actions por
+  hash (S4, arquivo pronto p/ o dono colar), Playwright no CI
+  (T1, exige workflow do dono), refatoração gigante (E1).
+
 ## v1.29 (24/12/2026) — todas as correções das duas auditorias do Claude (v1.26 N1–N15 + v1.28 A–M)
 
 - **B/N4 login com letras**: `chaveFalhaLogin` normaliza telefone

@@ -596,7 +596,7 @@ document.documentElement.dataset.tema=__t;}catch(e){}</script>
     nav.abas button svg{width:18px;height:18px}
   }
 
-  /* ===== v1.28 UI-01: modal próprio (<dialog>) no lugar de prompt/confirm ===== */
+  /* ===== modal próprio (<dialog>) ===== */
   .modal-dialogo{width:min(94vw,440px)}
   .modal-dialogo h2{margin:0 0 8px;font-size:20px;letter-spacing:-.01em}
   .modal-dialogo p{white-space:pre-line;color:var(--texto);margin:0 0 14px}
@@ -609,6 +609,8 @@ document.documentElement.dataset.tema=__t;}catch(e){}</script>
   #quem{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:52vw}
   main{padding-bottom:calc(104px + env(safe-area-inset-bottom,0px))}
   @media(max-width:760px){main{padding-bottom:calc(150px + env(safe-area-inset-bottom,0px))}}
+  /* U1: checkbox do login/cadastro em 22px (vence a largura total) */
+  #login .manter-conectado input{width:22px;height:22px;margin:2px 0 0;flex:none}
 </style>
 
 </head>
@@ -1065,8 +1067,8 @@ async function baixarArquivo(blob, nome){
   return { destino: 'download do navegador', nome };
 }
 
-// ---- v1.28 UI-01: modal próprio (<dialog>) ----
-// Substitui prompt()/confirm() nos fluxos migrados: senha mascarada
+// ---- modal próprio (<dialog>) ----
+// Diálogos nativos aposentados nos fluxos migrados: senha mascarada
 // (type=password), foco no campo (ou em Cancelar nas destrutivas), Esc e
 // Cancelar sem efeito, Enter confirma. A senha vive só no campo e é
 // apagada ao fechar — nunca em log nem persistida.

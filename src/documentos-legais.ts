@@ -399,11 +399,58 @@ export function infoDocumentos(env: NodeJS.ProcessEnv = process.env) {
   };
 }
 
+// Renderização legível do texto canônico: títulos numerados viram
+// <h2>, itens "- " viram lista e as quebras de linha de formatação do
+// texto-fonte viram espaço (frase não quebra no meio). Isto é SÓ
+// apresentação: textoTermos/textoPrivacidade e o hash do aceite não
+// mudam — quem já aceitou não é re-consultado por esta melhoria.
+function blocoLegalHtml(bloco: string, primeiro: boolean): string {
+  const brutas = bloco.split("\n").filter((l) => l.trim());
+  const linhas = brutas.map((l) => l.trim());
+  if (!linhas.length) return "";
+  if (primeiro) {
+    const [titulo, ...resto] = linhas;
+    return `<h1>${escHtml(titulo)}</h1>` +
+      (resto.length ? `<p class="versao">${escHtml(resto.join(" "))}</p>` : "");
+  }
+  if (/^\d+\.\s/.test(linhas[0])) {
+    const titulo = linhas[0];
+    const resto = brutas.slice(1);
+    return `<h2>${escHtml(titulo)}</h2>` +
+      (resto.length ? blocoLegalHtml(resto.join("\n"), false) : "");
+  }
+  const partes: string[] = [];
+  let paragrafo: string[] = [];
+  let itens: string[] = [];
+  const fecharParagrafo = () => {
+    if (paragrafo.length) partes.push(`<p>${escHtml(paragrafo.join(" "))}</p>`);
+    paragrafo = [];
+  };
+  const fecharLista = () => {
+    if (itens.length)
+      partes.push("<ul>" + itens.map((i) => `<li>${escHtml(i)}</li>`).join("") + "</ul>");
+    itens = [];
+  };
+  for (let i = 0; i < linhas.length; i++) {
+    const linha = linhas[i];
+    if (linha.startsWith("- ")) {
+      fecharParagrafo();
+      itens.push(linha.slice(2));
+    } else if (itens.length && /^\s{2,}/.test(brutas[i])) {
+      // Linha indentada no texto-fonte = continuação do item anterior.
+      itens[itens.length - 1] += " " + linha;
+    } else {
+      fecharLista();
+      paragrafo.push(linha);
+    }
+  }
+  fecharParagrafo();
+  fecharLista();
+  return partes.join("\n");
+}
+
 function paginaLegal(titulo: string, texto: string, outroRotulo: string, outroUrl: string): string {
-  const paragrafos = texto.split(/\n\n+/).map((bloco) => {
-    const linhas = bloco.split("\n").map((l) => escHtml(l)).join("<br>");
-    return `<p>${linhas}</p>`;
-  }).join("\n");
+  const blocos = texto.split(/\n\n+/).map((bloco, i) => blocoLegalHtml(bloco, i === 0)).join("\n");
   return `<!doctype html>
 <html lang="pt-BR">
 <head>
@@ -412,20 +459,28 @@ function paginaLegal(titulo: string, texto: string, outroRotulo: string, outroUr
 <title>${escHtml(titulo)} — RotaCerta</title>
 <style>
   body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif;
-    margin:0;background:#f2f5f1;color:#12201a;font-size:16px;line-height:1.55}
-  main{max-width:760px;margin:0 auto;padding:24px 18px 48px}
+    margin:0;background:#f2f5f1;color:#12201a;font-size:16px;line-height:1.6}
+  main{max-width:68ch;margin:0 auto;padding:24px 18px 48px}
   .marca{font-weight:900;font-size:22px;letter-spacing:-.02em}
   .marca em{font-style:normal;color:#067a57}
-  nav{display:flex;gap:10px;flex-wrap:wrap;margin:14px 0 20px}
-  nav a{display:inline-flex;align-items:center;min-height:44px;padding:8px 16px;
+  nav{display:flex;gap:8px;flex-wrap:wrap;margin:14px 0 22px}
+  nav a{display:inline-flex;align-items:center;min-height:44px;padding:6px 14px;
     border:1.5px solid #dde5dd;border-radius:999px;background:#fff;color:#12201a;
-    text-decoration:none;font-weight:750}
+    text-decoration:none;font-weight:750;font-size:14.5px}
+  nav a[aria-current="page"]{background:#0b1713;color:#eef6f2;border-color:#0b1713}
+  h1{font-size:26px;line-height:1.25;letter-spacing:-.02em;margin:0 0 6px}
+  h2{font-size:19px;line-height:1.3;letter-spacing:-.01em;margin:28px 0 8px}
   p{margin:0 0 14px;overflow-wrap:anywhere}
-  footer{color:#5a6d63;font-size:14px;margin-top:28px}
+  p.versao{color:#5a6d63;font-weight:650;margin-bottom:20px}
+  ul{margin:0 0 14px;padding-left:22px}
+  li{margin:0 0 8px;overflow-wrap:anywhere}
+  footer{color:#5a6d63;font-size:14px;margin-top:32px;border-top:1px solid #dde5dd;padding-top:16px}
   @media (prefers-color-scheme:dark){
     body{background:#0a120f;color:#e9f2ec}
     nav a{background:#121e19;border-color:#22332b;color:#e9f2ec}
-    footer{color:#93a89b}
+    nav a[aria-current="page"]{background:#e9f2ec;color:#0a120f;border-color:#e9f2ec}
+    p.versao,footer{color:#93a89b}
+    footer{border-top-color:#22332b}
   }
 </style>
 </head>
@@ -433,10 +488,11 @@ function paginaLegal(titulo: string, texto: string, outroRotulo: string, outroUr
 <main>
   <div class="marca">Rota<em>Certa</em></div>
   <nav aria-label="Documentos legais">
-    <a href="/termos">Termos de Uso</a>
-    <a href="/privacidade">Aviso de Privacidade (LGPD)</a>
+    <a href="/" onclick="if(history.length>1){history.back();return false}">← Voltar</a>
+    <a href="/termos"${outroUrl === "/privacidade" ? ' aria-current="page"' : ""}>Termos de Uso</a>
+    <a href="/privacidade"${outroUrl === "/termos" ? ' aria-current="page"' : ""}>Aviso de Privacidade (LGPD)</a>
   </nav>
-  ${paragrafos}
+  ${blocos}
   <footer>Versão ${DOCUMENTOS_VERSAO} · ${DOCUMENTOS_DATA} ·
   Leia também: <a href="${outroUrl}">${escHtml(outroRotulo)}</a>.</footer>
 </main>

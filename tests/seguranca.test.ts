@@ -416,7 +416,8 @@ test("configurações: admin salva nome e merchantId; motoboy não acessa", asyn
   assert.equal(teste.status, 200);
   assert.equal(teste.dados.ligado, false);
   assert.equal(teste.dados.ok, false);
-  assert.match(teste.dados.mensagem, /IFOOD_CLIENT_ID/);
+  assert.match(teste.dados.mensagem, /suporte do RotaCerta/);
+  assert.doesNotMatch(teste.dados.mensagem, /IFOOD_|Render/);
 });
 
 test("testar conexão iFood: lista lojas autorizadas, erros claros e nenhum segredo", async () => {
@@ -498,7 +499,8 @@ test("testar conexão iFood: lista lojas autorizadas, erros claros e nenhum segr
       metodo: "POST", token, corpo: {},
     });
     assert.equal(recusada.dados.ok, false);
-    assert.match(recusada.dados.mensagem, /recusou as credenciais/i);
+    assert.match(recusada.dados.mensagem, /recusou este teste direto/i);
+    assert.doesNotMatch(recusada.dados.mensagem, /client_secret|Render/);
     assert.ok(!JSON.stringify(recusada.dados).includes(segredoFalso));
   } finally {
     globalThis.fetch = fetchOriginal;
