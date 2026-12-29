@@ -63,9 +63,13 @@ export function aplicarHeadersSeguranca(req: IncomingMessage, res: ServerRespons
   res.setHeader("Permissions-Policy", "geolocation=(self), camera=(), microphone=()");
   res.setHeader(
     "Content-Security-Policy",
-    // Leaflet servido LOCALMENTE (web/vendor, Fase 4 P2-1 curto):
-    // nenhum domínio externo em script/style. Tiles do OpenStreetMap
-    // são só imagem, no domínio exato (img-src). Saída de dados
+    // MapLibre GL servido LOCALMENTE (web/vendor, v1.46): nenhum
+    // domínio externo em script/style. Tiles vetoriais/estilo/fontes
+    // do OpenFreeMap (sem chave, sem exigir referrer — o tile raster
+    // do OSM respondia 403 com o no-referrer acima) são fetch no
+    // domínio exato (connect-src) e sprite/raster em img-src; o
+    // worker é arquivo local (worker-src 'self', build CSP), sem
+    // blob:. Saída de dados
     // (connect-src) fechada: só a própria origem — API e long-poll de
     // eventos são 'self' — mais o ViaCEP exato, que a tela do motoboy
     // consulta no cliente p/ preencher o endereço pelo CEP (sem ele, o
@@ -76,8 +80,9 @@ export function aplicarHeadersSeguranca(req: IncomingMessage, res: ServerRespons
     // handlers via data-acao, style= zerado. XSS injetado não executa.
     "default-src 'self'; script-src 'self'; " +
       "style-src 'self'; " +
-      "img-src 'self' data: https://tile.openstreetmap.org; " +
-      "connect-src 'self' https://viacep.com.br; font-src 'self'; " +
+      "img-src 'self' data: blob: https://tiles.openfreemap.org; " +
+      "connect-src 'self' https://viacep.com.br https://tiles.openfreemap.org; " +
+      "font-src 'self'; worker-src 'self'; " +
       "frame-ancestors 'none'; base-uri 'self'; form-action 'self'",
   );
   if (PRODUCAO || req.headers["x-forwarded-proto"] === "https") {
@@ -184,20 +189,16 @@ export function servirHtml(req: IncomingMessage, res: ServerResponse, arquivo: s
 // Arquivos estáticos por LISTA FECHADA, sem caminho do usuário no
 // disco: só o caminho exato da lista é servido; qualquer outro
 // (inclusive "../") não existe aqui e vira 404. Dois conjuntos:
-//  - web/vendor (Leaflet local): cache longo + ETag (versão fixa;
-//    trocar o Leaflet troca o conteúdo e o ETag).
+//  - web/vendor (MapLibre local): cache longo + ETag (nome de arquivo
+//    versionado: trocar a lib troca o nome, sem cache velho).
 //  - web/comum (refatoração etapa 0, v1.31): CSS/JS compartilhados
 //    das três telas chegam nas etapas seguintes; por ora só o
 //    encanamento e o README. Cache no-cache + ETag, igual ao HTML:
 //    arquivo comum muda a cada versão e o navegador revalida (304).
 export const ARQUIVOS_VENDOR: Record<string, string> = {
-  "/vendor/leaflet.js": "text/javascript; charset=utf-8",
-  "/vendor/leaflet.css": "text/css; charset=utf-8",
-  "/vendor/images/layers.png": "image/png",
-  "/vendor/images/layers-2x.png": "image/png",
-  "/vendor/images/marker-icon.png": "image/png",
-  "/vendor/images/marker-icon-2x.png": "image/png",
-  "/vendor/images/marker-shadow.png": "image/png",
+  "/vendor/maplibre-gl-4.7.1.js": "text/javascript; charset=utf-8",
+  "/vendor/maplibre-gl-worker-4.7.1.js": "text/javascript; charset=utf-8",
+  "/vendor/maplibre-gl-4.7.1.css": "text/css; charset=utf-8",
 };
 export const ARQUIVOS_COMUM: Record<string, string> = {
   "/comum/README.md": "text/plain; charset=utf-8",
@@ -208,6 +209,7 @@ export const ARQUIVOS_COMUM: Record<string, string> = {
   "/comum/util.js": "text/javascript; charset=utf-8",
   "/comum/modal.js": "text/javascript; charset=utf-8",
   "/comum/acoes.js": "text/javascript; charset=utf-8",
+  "/comum/mapa.js": "text/javascript; charset=utf-8",
 };
 // CSS/JS específicos de cada tela (refatoração etapas 1-5): mesma
 // lista fechada — arquivo fora da lista é 404, nunca leitura livre.

@@ -18,8 +18,8 @@
 // Nova versão = novo aceite. Recusa não apaga conta, extrato nem saldo.
 import { createHash } from "node:crypto";
 
-export const DOCUMENTOS_VERSAO = "2026-12-24-v3";
-export const DOCUMENTOS_DATA = "24 de dezembro de 2026";
+export const DOCUMENTOS_VERSAO = "2026-12-29-v4";
+export const DOCUMENTOS_DATA = "29 de dezembro de 2026";
 
 const marcador = (valor: string | undefined, rotulo: string): string => {
   const v = (valor ?? "").trim();
@@ -281,8 +281,8 @@ apenas sem o registro de distância.
   vinculada e para a plataforma com senha de confirmação, motivo
   declarado e registro de quem viu e por quê.
 - Hospedagem e banco de dados (hoje Render e Neon) como operadores
-  de infraestrutura; mapa (OpenStreetMap) recebe as coordenadas da
-  área exibida e o endereço IP ao carregar os blocos do mapa; a
+  de infraestrutura; mapa (OpenFreeMap, com dados © OpenStreetMap) recebe as
+  coordenadas da área exibida e o endereço IP ao carregar o mapa; a
   consulta de CEP (ViaCEP) recebe o CEP digitado no cadastro do
   motoboy para preencher o endereço. Nenhum dado é vendido.
 - Autoridades e terceiros quando houver obrigação legal, ordem

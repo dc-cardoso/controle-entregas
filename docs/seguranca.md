@@ -195,10 +195,13 @@ faturamento ou conversas das lojas.
 
 - HTTPS no hospedado (Render) + HSTS; headers de segurança (CSP,
   anti-clickjacking, nosniff, referrer e permissions policy). O
-  Leaflet é **local** (`web/vendor/`, v1.26): a CSP não libera nenhum
-  domínio externo em `script-src`/`style-src`; tiles do OpenStreetMap
-  são só imagem, no domínio exato; `connect-src` fechado para
-  `'self'` + ViaCEP exato (busca de CEP do cliente, v1.30).
+  MapLibre GL é **local** (`web/vendor/`, v1.46, build CSP com worker
+  próprio): a CSP não libera nenhum domínio externo em
+  `script-src`/`style-src`; tiles vetoriais/estilo do OpenFreeMap
+  (sem chave e sem exigir referrer — o tile raster do OSM respondia
+  403 com `Referrer-Policy: no-referrer`, mantida) entram só no
+  domínio exato em `connect-src`/`img-src`, ao lado do ViaCEP exato
+  (busca de CEP do cliente, v1.30).
   Desde a v1.45 (refatoração completa) não há JS/CSS inline nas
   telas: `script-src 'self'; style-src 'self'`, sem `unsafe-inline`
   (handlers via `data-acao`, `style=` zerado). Sem internet, o cadastro e

@@ -131,159 +131,6 @@ async function ativarNotificacoes(){
       : 'Permissão não concedida. Toque de novo quando quiser ativar.', p!=='granted');
   }catch(e){ toast('Não consegui pedir a permissão de notificações neste aparelho.', true); }
 }
-/* ===== Seletor de localização da loja (Leaflet + OpenStreetMap) =====
-   Mesmo componente no cadastro da primeira loja e na edição em
-   "Configurações": pin central — arrastar o mapa move o ponto, tocar no
-   mapa posiciona, o pin também pode ser arrastado. Latitude/longitude
-   atualizam ao vivo e continuam editáveis (ajuste fino move o pin).
-   Sem internet/CDN, os campos manuais continuam funcionando. */
-const CENTRO_PADRAO_LOJA = {lat:-15.819, lng:-48.108}; // Ceilândia/DF
-const formatarCoordenada = v => Number(v).toFixed(6);
-function validarCoordenadas(latTexto, lngTexto){
-  const lat = parseNumero(latTexto), lng = parseNumero(lngTexto);
-  if(String(latTexto ?? '').trim()==='' || !Number.isFinite(lat) || lat < -90 || lat > 90)
-    return {ok:false, campo:'lat', erro:'Latitude inválida: use um número entre -90 e 90 (ex.: -15.826700).'};
-  if(String(lngTexto ?? '').trim()==='' || !Number.isFinite(lng) || lng < -180 || lng > 180)
-    return {ok:false, campo:'lng', erro:'Longitude inválida: use um número entre -180 e 180 (ex.: -48.113900).'};
-  return {ok:true, lat, lng};
-}
-const PIN_LOJA_SVG = '<svg class="pin-loja" width="38" height="46" viewBox="0 0 38 46" aria-hidden="true">'
-  + '<path d="M19 1c8.8 0 16 7 16 15.6C35 27.4 19 45 19 45S3 27.4 3 16.6C3 8 10.2 1 19 1Z" fill="#c93a2a" stroke="#fff" stroke-width="2.4"/>'
-  + '<circle cx="19" cy="16.5" r="6.4" fill="#fff"/></svg>';
-function criarSeletorLocalizacao(opcoes){
-  const elMapa = $(opcoes.mapaId), elLat = $(opcoes.latId), elLng = $(opcoes.lngId);
-  const elErro = opcoes.erroId ? $(opcoes.erroId) : null;
-  const centroInicial = opcoes.centroInicial || CENTRO_PADRAO_LOJA;
-  let mapa = null, pin = null, sujo = false, fallbackMostrado = false;
-  // (D4): loja NOVA exige coordenada MARCADA (arrastar/tocar no
-  // mapa, arrastar o pin, usar GPS ou digitar). O centro inicial do
-  // mapa é só onde ele abre — não é valor e não salva sozinho.
-  // Edição de loja existente não exige: a coordenada salva já é a marca.
-  const exigirMarcacao = opcoes.exigirMarcacao === true;
-  let marcada = !exigirMarcacao;
-  let programatico = false, arrastandoPin = false;
-  function mostrarErro(msg){
-    if(elErro) elErro.textContent = msg || '';
-    elLat.classList.toggle('invalido', !!msg);
-    elLng.classList.toggle('invalido', !!msg);
-    elLat.setAttribute('aria-invalid', msg ? 'true' : 'false');
-    elLng.setAttribute('aria-invalid', msg ? 'true' : 'false');
-  }
-  function escreverCampos(lat, lng){
-    elLat.value = formatarCoordenada(lat);
-    elLng.value = formatarCoordenada(lng);
-  }
-  function definir(lat, lng, opts = {}){
-    escreverCampos(lat, lng);
-    mostrarErro('');
-    if(mapa){
-      programatico = true;
-      mapa.setView([lat, lng], opts.zoom || mapa.getZoom(), {animate: !!opts.animar});
-      if(pin) pin.setLatLng([lat, lng]);
-      programatico = false;
-    }
-    if(opts.limpo){ sujo = false; marcada = true; }
-    else if(opts.marcarSujo){ sujo = true; marcada = true; }
-  }
-  function aoDigitar(){
-    const v = validarCoordenadas(elLat.value, elLng.value);
-    if(!v.ok){ marcada = false; mostrarErro(v.erro); return; }
-    mostrarErro('');
-    sujo = true; marcada = true; // digitou coordenada válida = marcou
-    if(mapa){
-      programatico = true;
-      mapa.setView([v.lat, v.lng], mapa.getZoom(), {animate:false});
-      if(pin) pin.setLatLng([v.lat, v.lng]);
-      programatico = false;
-    }
-  }
-  elLat.addEventListener('input', aoDigitar);
-  elLng.addEventListener('input', aoDigitar);
-  [elLat, elLng].forEach(el => el.addEventListener('change', () => {
-    const v = validarCoordenadas(elLat.value, elLng.value);
-    if(v.ok) escreverCampos(v.lat, v.lng);
-  }));
-  function iniciar(){
-    if(mapa){ setTimeout(() => mapa.invalidateSize(), 30); return true; }
-    if(typeof L === 'undefined'){
-      if(fallbackMostrado) return false; // não desfaz coordenadas já digitadas
-      fallbackMostrado = true;
-      elMapa.innerHTML = '<p class="mapa-indisponivel">Mapa indisponível agora '
-        + '(sem conexão com o OpenStreetMap). Você ainda pode digitar a latitude '
-        + 'e a longitude nos campos abaixo.</p>';
-      if(!exigirMarcacao && !validarCoordenadas(elLat.value, elLng.value).ok)
-        escreverCampos(centroInicial.lat, centroInicial.lng);
-      return false;
-    }
-    mapa = L.map(elMapa, {scrollWheelZoom:true})
-      .setView([centroInicial.lat, centroInicial.lng], opcoes.zoom || 16);
-    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
-      maxZoom: 19,
-      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>',
-    }).addTo(mapa);
-    pin = L.marker(mapa.getCenter(), {
-      draggable: true,
-      title: 'Localização da loja',
-      alt: 'Pin da localização da loja',
-      icon: L.divIcon({className:'pin-loja-wrap', html:PIN_LOJA_SVG,
-        iconSize:[38,46], iconAnchor:[19,44]}),
-    }).addTo(mapa);
-    // Pin central: arrastar o mapa move o ponto e os campos acompanham.
-    mapa.on('move', () => {
-      if(arrastandoPin) return;
-      const c = mapa.getCenter();
-      pin.setLatLng(c);
-      escreverCampos(c.lat, c.lng);
-      mostrarErro('');
-      if(!programatico){ sujo = true; marcada = true; }
-    });
-    mapa.on('click', e => { sujo = true; marcada = true; mapa.panTo(e.latlng); });
-    pin.on('dragstart', () => { arrastandoPin = true; });
-    pin.on('drag', () => {
-      const c = pin.getLatLng();
-      escreverCampos(c.lat, c.lng);
-      mostrarErro('');
-      sujo = true; marcada = true;
-    });
-    pin.on('dragend', () => {
-      arrastandoPin = false;
-      mapa.panTo(pin.getLatLng()); // recentra: o pin volta a ser o centro
-    });
-    if(exigirMarcacao){
-      // Campos nascem vazios (placeholder é exemplo, não valor). Se a
-      // pessoa já digitou uma coordenada válida, ela é a marca: centra
-      // o mapa nela em vez de apagar.
-      const digitada = validarCoordenadas(elLat.value, elLng.value);
-      if(marcada && digitada.ok){
-        programatico = true;
-        mapa.setView([digitada.lat, digitada.lng], opcoes.zoom || 16, {animate:false});
-        pin.setLatLng([digitada.lat, digitada.lng]);
-        programatico = false;
-        escreverCampos(digitada.lat, digitada.lng);
-      } else {
-        marcada = false;
-        elLat.value = ''; elLng.value = '';
-      }
-    } else {
-      escreverCampos(centroInicial.lat, centroInicial.lng);
-      marcada = true;
-    }
-    sujo = false;
-    setTimeout(() => mapa.invalidateSize(), 50);
-    return true;
-  }
-  return {
-    iniciar, definir, mostrarErro,
-    obter: () => {
-      if(exigirMarcacao && !marcada)
-        return {ok:false, campo:'lat', erro:'Marque a localização da loja no mapa (arraste até o pin ficar sobre a loja) ou digite a latitude e a longitude — sem coordenada marcada, a loja não é salva.'};
-      return validarCoordenadas(elLat.value, elLng.value);
-    },
-    estaMarcada: () => marcada,
-    estaSujo: () => sujo,
-    limpar: () => { sujo = false; },
-  };
-}
 let seletorCadastro = null, seletorEdicao = null;
 function garantirSeletorCadastro(){
   if(!seletorCadastro) seletorCadastro = criarSeletorLocalizacao({
@@ -324,7 +171,7 @@ function sincronizarEdicaoLocalizacao(){
   if(!bloco || !estado || !estado.loja) return;
   const podeEditar = !estado.eu || estado.eu.perfil === 'administrador';
   bloco.style.display = podeEditar ? '' : 'none';
-  if(!podeEditar || abaAtual !== 'config') return; // Leaflet precisa do mapa visível p/ medir
+  if(!podeEditar || abaAtual !== 'config') return; // mapa precisa estar visível p/ medir
   const seletor = garantirSeletorEdicao();
   if(!seletor || seletor.estaSujo()) return;
   if(document.activeElement && ['locLat','locLng'].includes(document.activeElement.id)) return;
@@ -552,7 +399,7 @@ function alternarCadastro(){
   const abrir = getComputedStyle(d).display==='none';
   d.style.display = abrir ? 'block' : 'none';
   $('login').classList.toggle('com-cadastro', abrir);
-  if(abrir) setTimeout(garantirSeletorCadastro, 30); // Leaflet precisa do mapa visível p/ medir
+  if(abrir) setTimeout(garantirSeletorCadastro, 30); // mapa precisa estar visível p/ medir
 }
 async function criarLoja(){
   // D4: só salva com coordenada marcada no mapa/digitada (obter recusa
@@ -1026,14 +873,27 @@ function render(){
     window.scrollTo({top:rolagem});
 }
 
-/* ===== Mapa de raios/regiões em SVG próprio (sem CDN, funciona offline) ===== */
+/* ===== Mapa de raios/regiões (MapLibre + OpenFreeMap, v1.46) ===== */
 function garantirRascunho(){
   if(!rascunho || (!rascunhoSujo && rascunhoVersao !== estado.tabela.versao)){
     rascunho = JSON.parse(JSON.stringify({faixas:estado.tabela.faixas, regioes:estado.tabela.regioes}));
     rascunhoVersao = estado.tabela.versao; rascunhoSujo = false;
   }
 }
-let mapaRaios = null, camadaRaios = null, centroMapaRaios = null;
+let mapaRaios = null, centroMapaRaios = null, marcadoresRaios = [], estiloRaiosPronto = false;
+function limparMarcadoresRaios(){
+  marcadoresRaios.forEach(m=>m.remove());
+  marcadoresRaios = [];
+}
+function marcadorRotulo(mapa, lng, lat, classe, texto){
+  const el = document.createElement('div');
+  el.className = classe;
+  el.textContent = texto;
+  const m = new maplibregl.Marker({element:el, anchor:'center'})
+    .setLngLat([lng, lat]).addTo(mapa);
+  marcadoresRaios.push(m);
+  return m;
+}
 function desenharMapaRaios(){
   garantirRascunho();
   const el = $('mapaRaios');
@@ -1042,95 +902,148 @@ function desenharMapaRaios(){
   const valida = Number.isFinite(lat) && Number.isFinite(lng)
     && Math.abs(lat) <= 90 && Math.abs(lng) <= 180 && !(lat === 0 && lng === 0);
   if(!valida){
-    mapaRaios = null; camadaRaios = null; centroMapaRaios = null;
+    if(mapaRaios){ mapaRaios.remove(); mapaRaios = null; }
+    centroMapaRaios = null; limparMarcadoresRaios();
     el.innerHTML = '<p class="mapa-indisponivel"><b>Localização da loja ainda não configurada.</b><br>'
       + 'Defina o ponto exato em <b>Configurações → Localização da loja</b> — '
       + 'é dele que os raios de valor partem.</p>';
     return;
   }
-  if(typeof L === 'undefined'){
+  if(typeof maplibregl === 'undefined'){
     el.innerHTML = '<p class="mapa-indisponivel">Mapa indisponível agora '
-      + '(sem conexão com o OpenStreetMap). Os raios e valores continuam '
+      + '(sem conexão com o serviço de mapas). Os raios e valores continuam '
       + 'editáveis na lista abaixo, a partir da localização salva da loja.</p>';
     return;
   }
-  if(abaAtual !== 'mapa' && !mapaRaios) return; // Leaflet precisa do mapa visível p/ medir
+  if(abaAtual !== 'mapa' && !mapaRaios) return; // mapa precisa estar visível p/ medir
   const maiorRaioKm = Math.max(3, ...rascunho.faixas.map(f=>f.ateKm||0));
   if(!mapaRaios){
     el.innerHTML = '';
-    mapaRaios = L.map(el, {scrollWheelZoom:true}).setView([lat,lng], 13);
-    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
-      maxZoom: 19,
-      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>',
-    }).addTo(mapaRaios);
-    camadaRaios = L.layerGroup().addTo(mapaRaios);
+    estiloRaiosPronto = false;
+    mapaRaios = criarMapaBase(el, {
+      centro:{lat, lng}, zoom:13,
+      // Troca de tema recarrega o estilo e apaga as camadas próprias:
+      // redesenha raios/regiões/marcadores por cima do estilo novo.
+      aoCarregarEstilo: ()=>{ estiloRaiosPronto = true; desenharCamadasRaios(lat, lng); },
+      aoErro: ()=>{ if(!estiloRaiosPronto && mapaRaios){
+        mapaRaios.remove(); mapaRaios = null; limparMarcadoresRaios();
+        el.innerHTML = '<p class="mapa-indisponivel">Mapa indisponível agora '
+          + '(sem conexão com o serviço de mapas). Os raios e valores continuam '
+          + 'editáveis na lista abaixo, a partir da localização salva da loja.</p>';
+      }},
+    });
+    if(!mapaRaios) return;
     centroMapaRaios = {lat, lng};
-    mapaRaios.fitBounds(L.circle([lat,lng], {radius:maiorRaioKm*1000}).getBounds().pad(0.08));
+    mapaRaios.fitBounds(limitesCirculo(lat, lng, maiorRaioKm), {padding:30, animate:false});
   } else if(!centroMapaRaios
       || Math.abs(centroMapaRaios.lat-lat) > 1e-9
       || Math.abs(centroMapaRaios.lng-lng) > 1e-9){
     // Localização da loja mudou nas Configurações: raios acompanham.
     centroMapaRaios = {lat, lng};
-    mapaRaios.fitBounds(L.circle([lat,lng], {radius:maiorRaioKm*1000}).getBounds().pad(0.08));
+    mapaRaios.fitBounds(limitesCirculo(lat, lng, maiorRaioKm), {padding:30, animate:false});
   }
-  camadaRaios.clearLayers();
-  // Círculos de raio a partir do pin da loja (maior primeiro p/ o menor ficar clicável).
-  [...rascunho.faixas].sort((a,b)=>b.ateKm-a.ateKm).forEach(f=>{
-    L.circle([lat,lng], {radius:f.ateKm*1000, color:'#0b7a5c', weight:2,
-      dashArray:'7 6', fillColor:'#0b7a5c', fillOpacity:0.05})
-      .bindTooltip(`até ${f.ateKm} km · ${brl(f.valor)}`,
-        {permanent:true, direction:'top', className:'rotulo-raio', opacity:1})
-      .addTo(camadaRaios);
+  if(estiloRaiosPronto) desenharCamadasRaios(lat, lng);
+  setTimeout(()=>{ if(mapaRaios) mapaRaios.resize(); }, 40);
+}
+function desenharCamadasRaios(lat, lng){
+  if(!mapaRaios || !estiloRaiosPronto) return;
+  limparMarcadoresRaios();
+  const fonte = (id, dados)=>{
+    if(mapaRaios.getSource(id)) mapaRaios.getSource(id).setData(dados);
+    else mapaRaios.addSource(id, {type:'geojson', data:dados});
+  };
+  const camada = (def)=>{ if(!mapaRaios.getLayer(def.id)) mapaRaios.addLayer(def); };
+  // Círculos de raio a partir do pin da loja (maior primeiro).
+  const faixas = [...rascunho.faixas].sort((a,b)=>b.ateKm-a.ateKm);
+  fonte('raios', {type:'FeatureCollection', features:faixas.map(f=>({
+    type:'Feature', geometry:poligonoCirculo(lat, lng, f.ateKm), properties:{}}))});
+  camada({id:'raios-preenchimento', type:'fill', source:'raios',
+    paint:{'fill-color':'#0b7a5c', 'fill-opacity':0.05}});
+  camada({id:'raios-linha', type:'line', source:'raios',
+    paint:{'line-color':'#0b7a5c', 'line-width':2, 'line-dasharray':[3,2.5]}});
+  faixas.forEach(f=>{
+    const topo = limitesCirculo(lat, lng, f.ateKm);
+    marcadorRotulo(mapaRaios, lng, topo[1][1], 'rotulo-raio',
+      `até ${f.ateKm} km · ${brl(f.valor)}`);
   });
-  // Regiões nomeadas: círculo + centro arrastável (loja fechada).
+  // Regiões nomeadas: círculo clicável + centro arrastável (loja fechada).
+  fonte('regioes', {type:'FeatureCollection', features:rascunho.regioes.map((r,i)=>({
+    type:'Feature', geometry:poligonoCirculo(r.lat, r.lng, r.raioKm),
+    properties:{indice:i, selecionada:i===regiaoSel}}))});
+  camada({id:'regioes-preenchimento', type:'fill', source:'regioes',
+    paint:{'fill-color':'#f2a900',
+      'fill-opacity':['case', ['get','selecionada'], 0.30, 0.16]}});
+  camada({id:'regioes-linha', type:'line', source:'regioes',
+    paint:{'line-color':'#f2a900',
+      'line-width':['case', ['get','selecionada'], 3, 2]}});
+  if(!mapaRaios.__cliqueRegioes){
+    mapaRaios.__cliqueRegioes = true;
+    mapaRaios.on('click', 'regioes-preenchimento', e=>{
+      const i = e.features && e.features[0] && e.features[0].properties.indice;
+      if(i == null) return;
+      regiaoSel = Number(i); desenharMapaRaios(); renderEditorTabela();
+    });
+    mapaRaios.on('mouseenter', 'regioes-preenchimento',
+      ()=>{ mapaRaios.getCanvas().style.cursor = 'pointer'; });
+    mapaRaios.on('mouseleave', 'regioes-preenchimento',
+      ()=>{ mapaRaios.getCanvas().style.cursor = ''; });
+  }
   rascunho.regioes.forEach((r,i)=>{
-    L.circle([r.lat,r.lng], {radius:r.raioKm*1000, color:'#f2a900',
-      weight:i===regiaoSel?3:2, fillColor:'#f2a900',
-      fillOpacity:i===regiaoSel?0.30:0.16})
-      .bindTooltip(`${esc(r.nome)} · ${brl(r.valor)}`,
-        {permanent:true, direction:'center', className:'rotulo-regiao', opacity:1})
-      .on('click', ()=>{ regiaoSel = i; desenharMapaRaios(); renderEditorTabela(); })
-      .addTo(camadaRaios);
-    const centro = L.marker([r.lat,r.lng], {
-      draggable: !estado.loja.aberta,
-      title: r.nome,
-      icon: L.divIcon({className:'', html:'<span class="centro-regiao u58"></span>',
-        iconSize:[16,16], iconAnchor:[8,8]}),
-    }).addTo(camadaRaios);
-    centro.on('click', ()=>{ regiaoSel = i; desenharMapaRaios(); renderEditorTabela(); });
+    marcadorRotulo(mapaRaios, r.lng, r.lat, 'rotulo-regiao', `${r.nome} · ${brl(r.valor)}`);
+    const elCentro = document.createElement('div');
+    elCentro.className = 'centro-regiao-wrap';
+    elCentro.innerHTML = '<span class="centro-regiao u58"></span>';
+    elCentro.title = r.nome;
+    const centro = new maplibregl.Marker({
+      element:elCentro, draggable:!estado.loja.aberta, anchor:'center',
+    }).setLngLat([r.lng, r.lat]).addTo(mapaRaios);
+    marcadoresRaios.push(centro);
+    elCentro.addEventListener('click', ()=>{
+      regiaoSel = i; desenharMapaRaios(); renderEditorTabela();
+    });
     centro.on('dragend', ()=>{
       if(estado.loja.aberta) return;
-      const pos = centro.getLatLng();
+      const pos = centro.getLngLat();
       rascunho.regioes[i].lat = Math.round(pos.lat*1e6)/1e6;
       rascunho.regioes[i].lng = Math.round(pos.lng*1e6)/1e6;
       rascunhoSujo = true; regiaoSel = i;
       desenharMapaRaios(); renderEditorTabela();
     });
   });
+  // Pedidos ativos e motoboys: pontos com balão ao tocar/passar.
+  const pontos = [];
   estado.pedidos
     .filter(p=>['aguardando_confirmacao','confirmado','pronto','despachado'].includes(p.status))
-    .forEach(p=>{
-      L.circleMarker([p.lat,p.lng], {radius:7, color:'#fff', weight:2,
-        fillColor:'#c93a2a', fillOpacity:1})
-        .bindTooltip(`#${esc(p.codigo)} ${esc(p.cliente)}`)
-        .addTo(camadaRaios);
+    .forEach(p=>pontos.push({lat:p.lat, lng:p.lng, cor:'#c93a2a',
+      texto:`#${p.codigo} ${p.cliente}`}));
+  estado.motoboys.filter(m=>m.localizacao).forEach(m=>pontos.push({
+    lat:m.localizacao.lat, lng:m.localizacao.lng,
+    cor:m.localizacao.suspeito ? '#f2a900' : '#0b7a5c',
+    texto:m.nome + (m.localizacao.suspeito
+      ? ' · localização suspeita (salto/velocidade) — sinal, conferir' : '')}));
+  fonte('pontos', {type:'FeatureCollection', features:pontos.map(p=>({
+    type:'Feature', geometry:{type:'Point', coordinates:[p.lng, p.lat]},
+    properties:{cor:p.cor, texto:p.texto}}))});
+  camada({id:'pontos-circulo', type:'circle', source:'pontos',
+    paint:{'circle-radius':7, 'circle-color':['get','cor'],
+      'circle-stroke-color':'#fff', 'circle-stroke-width':2}});
+  if(!mapaRaios.__cliquePontos){
+    mapaRaios.__cliquePontos = true;
+    const balao = new maplibregl.Popup({closeButton:false, offset:12});
+    mapaRaios.on('click', 'pontos-circulo', e=>{
+      const f = e.features && e.features[0];
+      if(!f) return;
+      balao.setLngLat(f.geometry.coordinates)
+        .setText(f.properties.texto).addTo(mapaRaios);
     });
-  estado.motoboys.filter(m=>m.localizacao).forEach(m=>{
-    L.circleMarker([m.localizacao.lat,m.localizacao.lng], {radius:7,
-      color:'#fff', weight:2,
-      fillColor: m.localizacao.suspeito ? '#f2a900' : '#0b7a5c', fillOpacity:1})
-      .bindTooltip(esc(m.nome) + (m.localizacao.suspeito
-        ? ' · localização suspeita (salto/velocidade) — sinal, conferir' : ''))
-      .addTo(camadaRaios);
-  });
+  }
   // Pin da loja por cima de tudo: é dele que os raios partem.
-  L.marker([lat,lng], {
-    title: estado.loja.nome, alt: 'Pin da loja',
-    icon: L.divIcon({className:'pin-loja-wrap', html:PIN_LOJA_SVG,
-      iconSize:[38,46], iconAnchor:[19,44]}),
-  }).bindTooltip(esc(estado.loja.nome), {direction:'top', offset:[0,-42]})
-    .addTo(camadaRaios);
-  setTimeout(()=>{ if(mapaRaios) mapaRaios.invalidateSize(); }, 40);
+  const pinLoja = new maplibregl.Marker({
+    element:elementoPinLoja(estado.loja.nome), anchor:'bottom',
+  }).setLngLat([lng, lat])
+    .setPopup(new maplibregl.Popup({offset:42}).setText(estado.loja.nome))
+    .addTo(mapaRaios);
+  marcadoresRaios.push(pinLoja);
 }
 function renderEditorTabela(){
   garantirRascunho();
