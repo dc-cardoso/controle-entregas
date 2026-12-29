@@ -148,8 +148,9 @@ lê dela). Histórico em [`CHANGELOG.md`](CHANGELOG.md).
   genérica que não confirma existência, scrypt N=32768 medido p/
   512MB (hash antigo entra e é regravado), subchaves HKDF v2
   (cifrar ≠ indexar, leitura dual v1, índices HMAC migrados na
-  subida) e Leaflet **local** (`web/vendor/`, CSP sem domínio
-  externo de script/style; `unsafe-inline` removido na v1.45).
+  subida) e MapLibre **local** (`web/vendor/`, mapa OpenFreeMap sem chave;
+  CSP sem domínio externo de script/style; `unsafe-inline`
+  removido na v1.45).
 - **Layout (Fase 5)**: cabeçalhos compactos (Sair em
   Ajustes/Configurações, status em 1 linha; motoboy nome/loja/status
   legível), abas curtas (Ajustes, Em rota, Valores, Extrato) cabendo

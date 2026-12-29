@@ -139,7 +139,7 @@ Aba de faturamento dos dois lados: a loja acompanha ganhos e rotas concluídas d
 
 - Sandbox gratuito, sem loja real: conta no Portal do Desenvolvedor gera loja e app de teste; pedidos de teste automáticos ou manuais.
 - Produção exige **homologação** com aplicativo completo e funcional, conta **Profissional com CNPJ e CNAE de tecnologia**. Ponto aberto: CNAEs de desenvolvimento de software não são permitidos ao MEI — conferir o CNAE atual contra a lista aceita pelo portal; se não for aceito, alternativas são abrir ME (com custo de contabilidade) ou operar em modo manual.
-- API e homologação: **gratuitos**. Operação: servidor/banco (grátis no início), mapas gratuitos (OpenStreetMap), domínio ~R$ 40/ano opcional, Play Store US$ 25 únicos se publicar o APK (instalação direta é grátis). Firebase/FCM só se o push de verdade for adotado.
+- API e homologação: **gratuitos**. Operação: servidor/banco (grátis no início), mapas gratuitos (OpenFreeMap/MapLibre), domínio ~R$ 40/ano opcional, Play Store US$ 25 únicos se publicar o APK (instalação direta é grátis). Firebase/FCM só se o push de verdade for adotado.
 - Cada loja real autoriza o acesso aos pedidos dela após a homologação.
 
 ## 13. Fases de construção

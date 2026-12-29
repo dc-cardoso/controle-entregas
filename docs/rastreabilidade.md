@@ -42,7 +42,7 @@ criado pelo dono pela interface).
 | Cadastro duplicado genérico indistinguível | `src/server.ts` | `tests/v126-fases3-5.test.ts` |
 | scrypt N=32768 medido, hash antigo entra e regrava, teto anti-DoS | `src/seguranca.ts`, `src/server.ts` | `tests/v126-fases3-5.test.ts`, `tests/performance.test.ts` |
 | HKDF v2 cifrar≠indexar, leitura dual v1, migração de índices HMAC, falha fechado sem NODE_ENV explícito | `src/seguranca.ts`, `src/db.ts` (`migrarIndicesHmacV2`) | `tests/v126-fases3-5.test.ts` |
-| Leaflet local e CSP sem domínio externo e sem `unsafe-inline` (v1.45) | `web/vendor/`, `web/comum/`, `src/http/infra.ts` | `tests/v126-fases3-5.test.ts`, `tests/ui.test.mjs` |
+| MapLibre local e CSP sem domínio externo e sem `unsafe-inline` (v1.45) | `web/vendor/`, `web/comum/`, `src/http/infra.ts` | `tests/v126-fases3-5.test.ts`, `tests/ui.test.mjs` |
 | Layout Fase 5: cabeçalho compacto, abas curtas em 390px, chat sem cobrir despacho, ≥44px, rótulos, contraste | `web/*.html` | `tests/ui.test.mjs`, `tests/v126-fases3-5.test.ts` |
 | Versão única (package.json = /api/saude) | `src/server.ts` | `tests/v125-fases2-6.test.ts` |
 

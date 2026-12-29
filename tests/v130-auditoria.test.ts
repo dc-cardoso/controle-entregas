@@ -83,13 +83,15 @@ test("U4 painel: sem Render/variáveis/passo a passo; conectar e diagnóstico fi
   assert.match(painel, /id="cfgStatusIfood"/);
 });
 
-test("S3: CSP connect-src fechado (self + ViaCEP exato), mapa em img-src", async () => {
+test("S3: CSP connect-src fechado (self + ViaCEP + OpenFreeMap exatos)", async () => {
   const r = await fetch(base + "/termos");
   const csp = r.headers.get("content-security-policy") || "";
-  assert.match(csp, /connect-src 'self' https:\/\/viacep\.com\.br;/);
+  assert.match(csp, /connect-src 'self' https:\/\/viacep\.com\.br https:\/\/tiles\.openfreemap\.org;/);
   assert.doesNotMatch(csp, /connect-src[^;]*\bhttps:(\s|;)/, "sem https: genérico");
   assert.doesNotMatch(csp, /capacitor:/);
-  assert.match(csp, /img-src 'self' data: https:\/\/tile\.openstreetmap\.org;/);
+  assert.match(csp, /img-src 'self' data: blob: https:\/\/tiles\.openfreemap\.org;/);
+  assert.match(csp, /worker-src 'self';/);
+  assert.doesNotMatch(csp, /tile\.openstreetmap\.org/, "OSM raster fora (403)");
   // unsafe-inline removido na refatoração etapa 8 (v1.39 local).
   assert.match(csp, /script-src 'self';/);
   // O ViaCEP é mesmo chamado do cliente (motoboy) — por isso o host exato.
@@ -114,7 +116,7 @@ test("Termos/Privacidade legíveis sem mudar texto, versão nem hash", () => {
     for (const palavra of palavras.slice(0, 400))
       assert.ok(visivel.includes(palavra), `palavra sumiu da página: ${palavra}`);
   }
-  assert.equal(DOCUMENTOS_VERSAO, "2026-12-24-v3", "versão não muda por renderização");
+  assert.equal(DOCUMENTOS_VERSAO, "2026-12-29-v4", "versão não muda por renderização");
   assert.match(hashDocumentos({}), /^[0-9a-f]{64}$/);
 });
 

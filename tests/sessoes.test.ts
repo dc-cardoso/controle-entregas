@@ -295,7 +295,7 @@ test("reload da página: só o cookie restaura a sessão, sem relogar", async ()
 test("criar a primeira loja já entra logado: cookie do cadastro vale no reload", async () => {
   const cadastro = await chamar("/api/lojas/cadastro", {
     metodo: "POST",
-    corpo: { aceiteDocumentos: true, versaoDocumentos: "2026-12-24-v3",
+    corpo: { aceiteDocumentos: true, versaoDocumentos: "2026-12-29-v4",
       nomeLoja: "Loja Nova (teste)",
       nomeAdmin: "Admin Novo",
       emailAdmin: "admin@loja-nova.example",

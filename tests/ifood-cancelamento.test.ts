@@ -127,7 +127,7 @@ async function sincronizar(eventos: unknown[]) {
 test("setup: loja conectada, motoboy ativo; não existe função de cancelar", async () => {
   const cadastro = await chamar("/api/lojas/cadastro", {
     metodo: "POST",
-    corpo: { aceiteDocumentos: true, versaoDocumentos: "2026-12-24-v3",
+    corpo: { aceiteDocumentos: true, versaoDocumentos: "2026-12-29-v4",
       nomeLoja: "Loja Cancel", nomeAdmin: "Admin Cancel",
       emailAdmin: "admin@cancel.example", senhaAdmin: "senha-forte-123",
       lat: -15.82, lng: -48.11, ifoodMerchantId: "merchant-cancel",

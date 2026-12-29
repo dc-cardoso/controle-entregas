@@ -92,7 +92,7 @@ test("setup: pedido despachado preso (detalhes sem status)", async () => {
   const cadastro = await chamar("/api/lojas/cadastro", "POST", undefined, {
     nomeLoja: "Loja Preso", nomeAdmin: "Admin", emailAdmin: "admin@preso.example",
     senhaAdmin: "senha-forte-123", lat: -15.82, lng: -48.11,
-    aceiteDocumentos: true, versaoDocumentos: "2026-12-24-v3",
+    aceiteDocumentos: true, versaoDocumentos: "2026-12-29-v4",
     ifoodMerchantId: "merchant-preso",
   });
   assert.equal(cadastro.status, 201, JSON.stringify(cadastro.dados));

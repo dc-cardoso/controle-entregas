@@ -144,21 +144,22 @@ for (const [rotulo, caminho] of comApk([
   ok(html.includes("viewport-fit=cover") && html.includes("safe-area-inset-top") && html.includes("safe-area-inset-bottom"),
      "safe-area (topo/rodapé) + viewport-fit=cover");
   if (rotulo === "web") {
-    ok(html.includes('href="vendor/leaflet.css"') &&
-       html.includes('src="vendor/leaflet.js"') && !html.includes("unpkg.com"),
-       "Leaflet local (vendor, sem CDN) no painel web");
-    ok(html.includes("tile.openstreetmap.org") && html.includes("openstreetmap.org/copyright"),
-       "tiles OpenStreetMap com atribuição");
+    ok(html.includes('href="vendor/maplibre-gl-4.7.1.css"') &&
+       html.includes('src="vendor/maplibre-gl-4.7.1.js"') &&
+       html.includes('src="comum/mapa.js"') && !html.includes("unpkg.com") &&
+       !html.includes("vendor/leaflet") && !html.includes("tile.openstreetmap.org/{z}"),
+       "MapLibre local (vendor, sem CDN) e sem Leaflet/OSM raster no painel web");
+    ok(html.includes("tiles.openfreemap.org/styles/liberty") &&
+       html.includes("tiles.openfreemap.org/styles/fiord") &&
+       html.includes("openstreetmap.org/copyright"),
+       "mapa OpenFreeMap claro/escuro com atribuição");
     ok(html.includes('id="mapaCadastroLoja"') && html.includes('id="mapaEditarLoja"') &&
        html.includes('id="cadUsarLocalizacao"') && html.includes('id="locUsarLocalizacao"') &&
        html.includes('id="btnSalvarLocalizacao"') && html.includes("Usar minha localização"),
        "mapa+pin no cadastro e na edição, com botão de localização");
   } else {
-    // APKs Loja/Motoboy conversam com a API hospedada: o painel do APK é a
-    // mesma tela do web, com mapa real (Leaflet/CDN); sem internet, a tela
-    // degrada para a lista de raios/valores.
-    ok(html.includes('src="vendor/leaflet.js"') && html.includes('src="api-hospedada.js"'),
-       "APK: mesma tela do web (mapa real, Leaflet local) + interceptador da API");
+    ok(html.includes('src="vendor/maplibre-gl-4.7.1.js"') && html.includes('src="api-hospedada.js"'),
+       "APK: mesma tela do web (mapa real, MapLibre local) + interceptador da API");
   }
   ok(html.includes('id="manterConectado" checked') && html.includes("30 dias sem usar"),
      "login com 'manter conectado' marcado por padrão (30 dias sem uso)");
@@ -166,7 +167,7 @@ for (const [rotulo, caminho] of comApk([
      "botão sair de todos os aparelhos no painel");
 
   if (rotulo === "web") {
-    // Seletor de localização da loja: lógica testável com Leaflet simulado
+    // Seletor de localização da loja: lógica testável com MapLibre simulado
     const wLoc = abrirPainel(html, []);
     const dLoc = wLoc.document;
     const dormir = ms => new Promise(r => setTimeout(r, ms));
@@ -178,28 +179,43 @@ for (const [rotulo, caminho] of comApk([
        "longitude fora da faixa: mensagem amigável");
     ok(wLoc.eval("validarCoordenadas('','').ok") === false,
        "coordenadas vazias são recusadas");
-    wLoc.eval(`
+    const stubMapLibre = `
       window.__mapas = []; window.__pins = [];
-      L = {
-        map(el, opts){ const m = { el, centro:null, zoom:0, handlers:{},
-          setView(c,z){ this.centro={lat:c[0],lng:c[1]}; this.zoom=z;
-            if(this.handlers.move) this.handlers.move(); return this; },
-          getCenter(){ return this.centro; }, getZoom(){ return this.zoom; },
-          panTo(c){ this.centro={lat:c.lat,lng:c.lng};
-            if(this.handlers.move) this.handlers.move(); },
-          on(ev,fn){ this.handlers[ev]=fn; return this; }, invalidateSize(){} };
-          window.__mapas.push(m); return m; },
-        tileLayer(url, opts){ window.__tiles = {url, opts};
-          return { addTo(){ return this; } }; },
-        marker(c, opts){ const mk = { latlng:{lat:c.lat,lng:c.lng}, opts, handlers:{},
-          addTo(){ return this; },
-          setLatLng(c2){ this.latlng = Array.isArray(c2)
-            ? {lat:c2[0],lng:c2[1]} : {lat:c2.lat,lng:c2.lng}; return this; },
-          getLatLng(){ return this.latlng; },
-          on(ev,fn){ this.handlers[ev]=fn; return this; } };
-          window.__pins.push(mk); return mk; },
-        divIcon(o){ return o; },
-      };`);
+      maplibregl = {
+        setWorkerUrl(u){ window.__workerUrl = u; },
+        NavigationControl: class { },
+        Popup: class { setLngLat(){ return this; } setText(){ return this; } addTo(){ return this; } },
+        Map: class {
+          constructor(opts){ this.el = opts.container; this.estilo = opts.style;
+            this.centro = {lng:opts.center[0], lat:opts.center[1]};
+            this.zoom = opts.zoom; this.handlers = {}; this.fontes = {}; this.camadas = {};
+            this.touchZoomRotate = { disableRotation(){} };
+            window.__mapas.push(this); }
+          addControl(){}
+          on(ev, fn){ (this.handlers[ev] = this.handlers[ev] || []).push(fn); return this; }
+          disparar(ev, arg){ (this.handlers[ev] || []).forEach(fn => fn(arg)); }
+          jumpTo(o){ if(o.center) this.centro = {lng:o.center[0], lat:o.center[1]};
+            if(o.zoom) this.zoom = o.zoom; this.disparar('move'); }
+          easeTo(o){ if(o.center && o.center.lng != null) this.centro = {lng:o.center.lng, lat:o.center.lat};
+            else if(o.center) this.centro = {lng:o.center[0], lat:o.center[1]};
+            this.disparar('move'); }
+          getCenter(){ return this.centro; } getZoom(){ return this.zoom; }
+          resize(){} remove(){} fitBounds(){}
+          getSource(id){ return this.fontes[id]; }
+          addSource(id, def){ this.fontes[id] = { dados:def.data, setData(d){ this.dados = d; } }; }
+          getLayer(id){ return this.camadas[id]; }
+          addLayer(def){ this.camadas[def.id] = def; }
+          getCanvas(){ return { style:{} }; }
+        },
+        Marker: class {
+          constructor(opts){ this.opts = opts; this.handlers = {}; window.__pins.push(this); }
+          setLngLat(c){ this.lngLat = Array.isArray(c) ? {lng:c[0], lat:c[1]} : {lng:c.lng, lat:c.lat}; return this; }
+          getLngLat(){ return this.lngLat; }
+          addTo(){ return this; } remove(){} setPopup(){ return this; }
+          on(ev, fn){ this.handlers[ev] = fn; return this; }
+        },
+      };`;
+    wLoc.eval(stubMapLibre);
     wLoc.eval("alternarCadastro()");
     await dormir(60);
     const mapaCad = wLoc.eval("window.__mapas[0]");
@@ -211,22 +227,23 @@ for (const [rotulo, caminho] of comApk([
        && wLoc.eval("garantirSeletorCadastro().obter().ok") === false
        && wLoc.eval("garantirSeletorCadastro().obter().erro").includes("sem coordenada marcada"),
        "v1.24 cadastro: mapa centrado, campos vazios, sem marcação recusa");
-    ok(wLoc.eval("window.__tiles.url").includes("tile.openstreetmap.org") &&
-       wLoc.eval("window.__pins[0].opts.draggable") === true,
-       "tiles OSM e pin arrastável");
+    ok(wLoc.eval("window.__mapas[0].estilo").includes("tiles.openfreemap.org/styles/") &&
+       wLoc.eval("window.__pins[0].opts.draggable") === true &&
+       html.includes("vendor/maplibre-gl-worker-4.7.1.js"),
+       "estilo OpenFreeMap, pin arrastável e worker local");
     // Arrastar o mapa move o pin central e os campos acompanham
-    mapaCad.centro = {lat:-15.83, lng:-48.12}; mapaCad.handlers.move();
+    mapaCad.centro = {lat:-15.83, lng:-48.12}; mapaCad.disparar('move');
     ok(dLoc.getElementById("cadLat").value === "-15.830000" &&
        dLoc.getElementById("cadLng").value === "-48.120000" &&
-       wLoc.eval("window.__pins[0].latlng.lat") === -15.83,
+       wLoc.eval("window.__pins[0].lngLat.lat") === -15.83,
        "arrastar o mapa atualiza pin e latitude/longitude ao vivo");
     // Tocar no mapa posiciona
-    mapaCad.handlers.click({latlng:{lat:-15.84, lng:-48.13}});
+    mapaCad.disparar('click', {lngLat:{lat:-15.84, lng:-48.13}});
     ok(dLoc.getElementById("cadLat").value === "-15.840000",
        "tocar no mapa posiciona o pin");
     // Arrastar o próprio pin
     const pinCad = wLoc.eval("window.__pins[0]");
-    pinCad.latlng = {lat:-15.845, lng:-48.135};
+    pinCad.lngLat = {lat:-15.845, lng:-48.135};
     pinCad.handlers.dragstart(); pinCad.handlers.drag();
     ok(dLoc.getElementById("cadLat").value === "-15.845000",
        "arrastar o pin atualiza os campos");
@@ -236,7 +253,7 @@ for (const [rotulo, caminho] of comApk([
     const campoLat = dLoc.getElementById("cadLat");
     campoLat.value = "-15.850000";
     campoLat.dispatchEvent(new wLoc.Event("input"));
-    ok(mapaCad.centro.lat === -15.85 && pinCad.latlng.lat === -15.85,
+    ok(mapaCad.centro.lat === -15.85 && pinCad.lngLat.lat === -15.85,
        "editar latitude move mapa e pin");
     campoLat.value = "-100";
     campoLat.dispatchEvent(new wLoc.Event("input"));
@@ -254,34 +271,14 @@ for (const [rotulo, caminho] of comApk([
     const chamadasLoc = [];
     const wEd = abrirPainel(html, chamadasLoc);
     const dEd = wEd.document;
-    wEd.eval(wLoc.eval("window.__stubLeaflet") || `
-      window.__mapas = []; window.__pins = [];
-      L = {
-        map(el, opts){ const m = { el, centro:null, zoom:0, handlers:{},
-          setView(c,z){ this.centro={lat:c[0],lng:c[1]}; this.zoom=z;
-            if(this.handlers.move) this.handlers.move(); return this; },
-          getCenter(){ return this.centro; }, getZoom(){ return this.zoom; },
-          panTo(c){ this.centro={lat:c.lat,lng:c.lng};
-            if(this.handlers.move) this.handlers.move(); },
-          on(ev,fn){ this.handlers[ev]=fn; return this; }, invalidateSize(){} };
-          window.__mapas.push(m); return m; },
-        tileLayer(url, opts){ return { addTo(){ return this; } }; },
-        marker(c, opts){ const mk = { latlng:{lat:c.lat,lng:c.lng}, opts, handlers:{},
-          addTo(){ return this; },
-          setLatLng(c2){ this.latlng = Array.isArray(c2)
-            ? {lat:c2[0],lng:c2[1]} : {lat:c2.lat,lng:c2.lng}; return this; },
-          getLatLng(){ return this.latlng; },
-          on(ev,fn){ this.handlers[ev]=fn; return this; } };
-          window.__pins.push(mk); return mk; },
-        divIcon(o){ return o; },
-      };`);
+    wEd.eval(stubMapLibre);
     wEd.eval(`estado = ${JSON.stringify(estadoFake())}; render(); trocarAba('config');`);
     await dormir(60);
     ok(dEd.getElementById("locLat").value === "-15.826700" &&
        dEd.getElementById("locLng").value === "-48.113900",
        "edição abre centrada nas coordenadas salvas da loja");
     const mapaEd = wEd.eval("window.__mapas[0]");
-    mapaEd.centro = {lat:-15.827, lng:-48.114}; mapaEd.handlers.move();
+    mapaEd.centro = {lat:-15.827, lng:-48.114}; mapaEd.disparar('move');
     wEd.eval("render();"); // refresh automático não desfaz pin não salvo
     ok(dEd.getElementById("locLat").value === "-15.827000",
        "refresh automático preserva o pin ainda não salvo");
@@ -496,31 +493,41 @@ for (const [rotulo, caminho] of comApk([
 
   // Abas: uma por vez, estado preservado ao alternar
   {
-    // Leaflet simulado p/ o mapa de raios: registra círculos/centro
+    // MapLibre simulado p/ o mapa de raios: registra fontes/marcadores
     w.eval(`
-      window.__circulosRaios = []; window.__mapaRaiosMock = null;
-      const camadaFake = () => ({ addTo(){ return this; }, clearLayers(){ window.__circulosRaios = []; } });
-      const formaFake = (centro, opts) => { const f = { centro, opts, tooltip: null,
-        bindTooltip(t){ this.tooltip = t; return this; },
-        on(){ return this; }, addTo(){ window.__circulosRaios.push(this); return this; },
-        getBounds(){ return { pad(){ return this; } }; } }; return f; };
-      L = {
-        map(el){ const m = { el, centro: null, zoom: 0, bounds: null,
-          setView(c,z){ this.centro = {lat:c[0],lng:c[1]}; this.zoom = z; return this; },
-          fitBounds(b){ this.bounds = b; return this; },
-          getCenter(){ return this.centro; }, getZoom(){ return this.zoom; },
-          panTo(c){ this.centro = {lat:c.lat,lng:c.lng}; },
-          on(){ return this; }, invalidateSize(){} };
-          window.__mapaRaiosMock = m; return m; },
-        tileLayer(){ return { addTo(){ return this; } }; },
-        layerGroup: camadaFake,
-        circle: formaFake, circleMarker: formaFake,
-        marker(c, opts){ const mk = formaFake(c, opts);
-          mk.latlng = Array.isArray(c) ? {lat:c[0],lng:c[1]} : c;
-          mk.getLatLng = () => mk.latlng;
-          mk.setLatLng = (c2) => { mk.latlng = Array.isArray(c2) ? {lat:c2[0],lng:c2[1]} : c2; return mk; };
-          return mk; },
-        divIcon(o){ return o; },
+      window.__mapas = []; window.__pins = [];
+      maplibregl = {
+        setWorkerUrl(){},
+        NavigationControl: class { },
+        Popup: class { setLngLat(){ return this; } setText(){ return this; } addTo(){ return this; } },
+        Map: class {
+          constructor(opts){ this.el = opts.container; this.estilo = opts.style;
+            this.centro = {lng:opts.center[0], lat:opts.center[1]};
+            this.zoom = opts.zoom; this.handlers = {}; this.fontes = {}; this.camadas = {};
+            this.touchZoomRotate = { disableRotation(){} };
+            window.__mapas.push(this); window.__mapaRaiosMock = this; }
+          addControl(){}
+          on(ev, a, b){ const fn = typeof a === 'function' ? a : b;
+            (this.handlers[ev] = this.handlers[ev] || []).push(fn);
+            if(ev === 'style.load') fn();
+            return this; }
+          jumpTo(o){ if(o.center) this.centro = {lng:o.center[0], lat:o.center[1]}; }
+          easeTo(){}
+          getCenter(){ return this.centro; } getZoom(){ return this.zoom; }
+          resize(){} remove(){} fitBounds(b){ this.bounds = b; }
+          getSource(id){ return this.fontes[id]; }
+          addSource(id, def){ this.fontes[id] = { dados:def.data, setData(d){ this.dados = d; } }; }
+          getLayer(id){ return this.camadas[id]; }
+          addLayer(def){ this.camadas[def.id] = def; }
+          getCanvas(){ return { style:{} }; }
+        },
+        Marker: class {
+          constructor(opts){ this.opts = opts; this.handlers = {}; window.__pins.push(this); }
+          setLngLat(c){ this.lngLat = Array.isArray(c) ? {lng:c[0], lat:c[1]} : c; return this; }
+          getLngLat(){ return this.lngLat; }
+          addTo(){ return this; } remove(){} setPopup(){ return this; }
+          on(ev, fn){ this.handlers[ev] = fn; return this; }
+        },
       };`);
   }
   w.eval("trocarAba('mapa')");
@@ -528,13 +535,22 @@ for (const [rotulo, caminho] of comApk([
   ok(d.querySelector('[data-aba="mapa"]').classList.contains("ativa") &&
      !d.querySelector('[data-aba="pedidos"]').classList.contains("ativa"), "aba Mapa e valores ativa, Pedidos oculta");
   {
-    const circulos = w.eval("window.__circulosRaios");
-    ok(!!d.getElementById("mapaRaios") && circulos.filter(c => c.opts && c.opts.radius === 3000).length === 1 &&
-       circulos.filter(c => c.opts && c.opts.radius === 6000).length === 1,
-       "mapa de verdade desenha os círculos de raio (3 km e 6 km) em metros");
-    ok(circulos.some(c => Array.isArray(c.centro) && c.centro[0] === -15.8267 && c.centro[1] === -48.1139),
-       "raios partem da localização salva da loja");
-    ok(circulos.some(c => String(c.tooltip || "").includes("Águas Claras")),
+    const raios = w.eval("window.__mapaRaiosMock.fontes.raios.dados.features");
+    const extensaoKm = f => {
+      const lats = f.geometry.coordinates[0].map(c => c[1]);
+      return (Math.max(...lats) - Math.min(...lats)) / 2 * 110.574;
+    };
+    ok(!!d.getElementById("mapaRaios") && raios.length === 2 &&
+       raios.some(f => Math.abs(extensaoKm(f) - 3) < 0.01) &&
+       raios.some(f => Math.abs(extensaoKm(f) - 6) < 0.01),
+       "mapa de verdade desenha os círculos de raio (3 km e 6 km)");
+    ok(raios.every(f => {
+      const lats = f.geometry.coordinates[0].map(c => c[1]);
+      const lngs = f.geometry.coordinates[0].map(c => c[0]);
+      return Math.abs((Math.max(...lats) + Math.min(...lats)) / 2 - (-15.8267)) < 1e-6 &&
+             Math.abs((Math.max(...lngs) + Math.min(...lngs)) / 2 - (-48.1139)) < 1e-6;
+    }), "raios partem da localização salva da loja");
+    ok(w.eval("window.__pins.some(p => p.opts.element && p.opts.element.textContent.includes('Águas Claras'))"),
        "região nomeada com valor no mapa");
     ok(html.includes("Configurações → Localização da loja"),
        "sem localização salva, orienta configurar nas Configurações");
@@ -556,7 +572,7 @@ for (const [rotulo, caminho] of comApk([
     return el;
   };
   const campoRaio = digitar("faixaRaioNum-0", "4.5");
-  ok(w.eval("window.__circulosRaios").some(c => c.opts && c.opts.radius === 4500),
+  ok(w.eval("window.__pins.some(p => p.opts.element && p.opts.element.textContent.includes('até 4.5 km'))"),
      "círculo atualiza ao DIGITAR o raio (4,5 km)");
   ok(d.getElementById("faixaRaioRange-0").value === "4.5", "slider sincroniza com o raio digitado");
   w.eval("render();");
@@ -863,7 +879,7 @@ if (apkDisponivel) {
   ok(htmlPlat.includes("/api/plataforma/login") && htmlPlat.includes("/api/plataforma/estado")
      && htmlPlat.includes("/api/plataforma/lojas") && htmlPlat.includes("desativarLoja")
      && htmlPlat.includes("senha temporária") && htmlPlat.includes('id="mapaNovaLoja"')
-     && htmlPlat.includes('src="vendor/leaflet.js"') && htmlPlat.includes("tile.openstreetmap.org"),
+     && htmlPlat.includes('src="vendor/maplibre-gl-4.7.1.js"') && htmlPlat.includes("tiles.openfreemap.org"),
      "lista de lojas, desativar, senha temporária e mapa na nova loja");
   ok(!htmlPlat.includes("/api/estado'") && !htmlPlat.includes('"/api/estado"'),
      "plataforma não usa endpoint de operação da loja");
@@ -1900,9 +1916,9 @@ for (const [rotulo, caminho] of comApk([
   });
   const wL = domL.window, dL = wL.document;
   await dormirL(40);
-  wL.eval("dados = { documentosLegais: { aceito: false, versao: '2026-12-24-v3' } }; renderAceiteDocumentos();");
+  wL.eval("dados = { documentosLegais: { aceito: false, versao: '2026-12-29-v4' } }; renderAceiteDocumentos();");
   ok(dL.getElementById("aceiteDocumentos").style.display === "block"
-     && dL.getElementById("aceiteVersao").textContent.includes("2026-12-24-v3")
+     && dL.getElementById("aceiteVersao").textContent.includes("2026-12-29-v4")
      && dL.getElementById("btnAceitarDocs").disabled === true,
      "v1.28 LGPD motoboy: banner visível sem aceite, botão desabilitado");
   const checkL = dL.getElementById("aceiteDocsCheck");

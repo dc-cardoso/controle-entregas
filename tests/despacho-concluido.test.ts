@@ -105,7 +105,7 @@ test("setup: loja + pedido confirmado do iFood", async () => {
   const cadastro = await chamar("/api/lojas/cadastro", "POST", undefined, {
     nomeLoja: "Loja Despacho", nomeAdmin: "Admin", emailAdmin: "admin@despacho.example",
     senhaAdmin: "senha-forte-123", lat: -15.82, lng: -48.11,
-    aceiteDocumentos: true, versaoDocumentos: "2026-12-24-v3",
+    aceiteDocumentos: true, versaoDocumentos: "2026-12-29-v4",
     ifoodMerchantId: "merchant-despacho",
   });
   assert.equal(cadastro.status, 201, JSON.stringify(cadastro.dados));

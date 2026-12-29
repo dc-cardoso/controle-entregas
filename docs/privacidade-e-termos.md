@@ -16,7 +16,7 @@ não substitui os textos públicos nem revisão por advogado.
 - **Motoboy e cliente final**: titulares dos dados.
 - Operadores/suboperadores citados: iFood (recebe nome, telefone e tipo
   de veículo do motoboy nas etapas Logistics), Render (hospedagem),
-  Neon (PostgreSQL), OpenStreetMap (tiles do mapa) e ViaCEP (CEP
+  Neon (PostgreSQL), OpenFreeMap (mapa, dados © OpenStreetMap) e ViaCEP (CEP
   digitado no cadastro). Transferência internacional declarada sem
   inventar país.
 

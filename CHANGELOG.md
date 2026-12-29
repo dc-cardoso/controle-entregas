@@ -3,6 +3,26 @@
 O README descreve só o estado atual; o histórico mora aqui. A versão
 vigente é a do `package.json` (fonte única — `/api/saude` lê dela).
 
+## v1.46 (29/12/2026) — mapa moderno gratuito (MapLibre + OpenFreeMap)
+
+O mapa web abria "403 access blocked": `Referrer-Policy: no-referrer`
++ tiles raster do `tile.openstreetmap.org`, que recusa requisição sem
+referrer. Troca por MapLibre GL 4.7.1 servido localmente
+(`web/vendor/`, build CSP com worker próprio, hashes em
+`web/vendor/README.md`) + tiles vetoriais do OpenFreeMap (sem chave,
+sem custo, sem exigir referrer; estilo claro "liberty" e escuro
+"fiord" acompanhando o tema). Comportamento idêntico: seletor de
+localização com pin central arrastável/toque/GPS/lat-lng editáveis
+(agora compartilhado em `web/comum/mapa.js`, sem duplicação
+painel/plataforma), mapa de raios/regiões com rótulos, regiões
+clicáveis e centro arrastável, marcadores de pedidos/motoboys,
+fallback manual sem conexão. CSP sem `unsafe-inline` mantido:
+`connect-src`/`img-src` ganham só `tiles.openfreemap.org`,
+`worker-src 'self'`. Privacidade atualizada (operador do mapa =
+OpenFreeMap, dados © OpenStreetMap): documentos `2026-12-29-v4`,
+novo aceite pedido a loja/motoboy. APK antigo não quebra (API igual),
+mas o mapa dele só se conserta com o APK novo.
+
 ## v1.45 (29/12/2026) — refatoração completa (etapas 1–12 de uma vez)
 
 O dono confirmou os APKs v1.31 corrigidos no aparelho e ordenou

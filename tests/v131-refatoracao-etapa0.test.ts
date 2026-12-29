@@ -201,7 +201,7 @@ test("etapa 0: /comum/ servido por lista fechada, traversal é 404", async () =>
   });
   assert.equal(statusCru, 404, "/comum/../painel.html cru tem de ser 404");
   // Vendor continua igual (cache longo), telas continuam servindo.
-  const vendor = await fetch(base + "/vendor/leaflet.css");
+  const vendor = await fetch(base + "/vendor/maplibre-gl-4.7.1.css");
   assert.equal(vendor.status, 200);
   assert.equal(vendor.headers.get("cache-control"), "public, max-age=604800");
   for (const caminho of ["/painel", "/motoboy", "/plataforma"]) {

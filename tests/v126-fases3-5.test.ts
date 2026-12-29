@@ -187,11 +187,11 @@ test("P2-4 cadastro duplicado: resposta genérica indistinguível", async () => 
   };
   const dupEmail = await chamar("/api/lojas/cadastro", {
     metodo: "POST",
-    corpo: { aceiteDocumentos: true, versaoDocumentos: "2026-12-24-v3", ...corpoLoja, emailAdmin: "admin@loja.demo" },
+    corpo: { aceiteDocumentos: true, versaoDocumentos: "2026-12-29-v4", ...corpoLoja, emailAdmin: "admin@loja.demo" },
   });
   const dupMerchant = await chamar("/api/lojas/cadastro", {
     metodo: "POST",
-    corpo: { aceiteDocumentos: true, versaoDocumentos: "2026-12-24-v3",
+    corpo: { aceiteDocumentos: true, versaoDocumentos: "2026-12-29-v4",
       ...corpoLoja, emailAdmin: "novo-admin@teste.local",
       ifoodMerchantId: "merchant-duplicado-teste",
     },
@@ -208,7 +208,7 @@ test("P2-4 cadastro duplicado: resposta genérica indistinguível", async () => 
       logradouro: "Rua X", numero: "1", bairro: "Centro",
       cidade: "Brasília", uf: "DF", cep: "70000000",
     },
-    placa: "XYZ9K87", senha: "senhaForte123", aceiteTermos: true, versaoDocumentos: "2026-12-24-v3",
+    placa: "XYZ9K87", senha: "senhaForte123", aceiteTermos: true, versaoDocumentos: "2026-12-29-v4",
   };
   const dupTel = await chamar("/api/motoboy/cadastro", {
     metodo: "POST",
@@ -272,18 +272,20 @@ test("P2-5 webhook fora do limite geral e cota por sessão", async () => {
     "webhook tem cota própria, fora do limite geral");
 });
 
-test("P2-1 curto: Leaflet local, CSP sem domínio externo de script/style", async () => {
+test("P2-1 curto: MapLibre local, CSP sem domínio externo de script/style", async () => {
   const painel = await fetch(`${base}/painel`);
   const csp = painel.headers.get("content-security-policy") ?? "";
   assert.doesNotMatch(csp, /unpkg/);
   assert.match(csp, /script-src 'self';/);
   const html = await painel.text();
-  assert.ok(html.includes('src="vendor/leaflet.js"'));
-  assert.ok(!html.includes("unpkg.com"));
-  const js = await fetch(`${base}/vendor/leaflet.js`);
+  assert.ok(html.includes('src="vendor/maplibre-gl-4.7.1.js"'));
+  assert.ok(!html.includes("unpkg.com") && !html.includes("leaflet"));
+  const js = await fetch(`${base}/vendor/maplibre-gl-4.7.1.js`);
   assert.equal(js.status, 200);
-  assert.match(await js.text(), /Leaflet 1\.9\.4/);
-  const css = await fetch(`${base}/vendor/leaflet.css`);
+  assert.match(await js.text(), /MapLibre GL JS/);
+  const worker = await fetch(`${base}/vendor/maplibre-gl-worker-4.7.1.js`);
+  assert.equal(worker.status, 200, "worker local do MapLibre (build CSP)");
+  const css = await fetch(`${base}/vendor/maplibre-gl-4.7.1.css`);
   assert.equal(css.status, 200);
   const fora = await fetch(`${base}/vendor/nao-existe.js`);
   assert.equal(fora.status, 404, "vendor é lista fechada");
