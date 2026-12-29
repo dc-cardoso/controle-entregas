@@ -5,6 +5,7 @@
 // exercitada em tests/ui.test.mjs). Sem migração, sem regra de negócio.
 process.env.NODE_ENV = "test";
 import { test } from "node:test";
+import { lerTelaCompleta } from "./tela-completa.js";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -38,20 +39,23 @@ test("v1.28 any baratos: restam só Consultavel e loja/agg (dívida declarada)",
   const ocorrencias = (arquivo: string) =>
     (ler(arquivo).match(/\bany\b/g) || []).length;
   assert.equal(ocorrencias("src/motoboys.ts"), 0, "somaPor/contaPor tipados");
-  // db.ts: Consultavel.query rows + loja/agg de carregarLoja (tipar cada
-  // linha de retorno é o trabalho grande adiado na verificação).
-  assert.equal(ocorrencias("src/db.ts"), 3);
+  // repos (ex-db.ts): Consultavel.query rows + loja/agg de carregarLoja
+  // (tipar cada linha de retorno é o trabalho grande adiado).
+  const totalRepos = ["nucleo","estado-loja","ifood","sessoes",
+    "login-auditoria","lojas","plataforma"]
+    .reduce((n, f) => n + ocorrencias(`src/repos/${f}.ts`), 0);
+  assert.equal(totalRepos, 3);
 });
 
 test("v1.28 UI-01/UI-02: marcadores do modal e das abas nas telas", () => {
-  const plat = ler("web/plataforma.html");
+  const plat = lerTelaCompleta("plataforma");
   assert.equal((plat.match(/await pedirSenhaModal\(/g) || []).length, 14);
   assert.doesNotMatch(plat, /const senha = prompt\(/);
   assert.match(plat, /<dialog id="modalDialogo"/);
   assert.match(plat, /id="modalCampo" type="password" autocomplete="current-password"/);
   assert.equal((plat.match(/data-aba-btn="/g) || []).length, 6);
   assert.match(plat, /id="badgeSuporte"/);
-  const moto = ler("web/motoboy.html");
+  const moto = lerTelaCompleta("motoboy");
   assert.equal((moto.match(/await confirmarModal\(/g) || []).length, 3);
   assert.equal((moto.match(/await pedirSenhaModal\(/g) || []).length, 1);
   assert.doesNotMatch(moto, /prompt\('|confirm\('|alert\(/);

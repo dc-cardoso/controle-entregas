@@ -4,6 +4,7 @@
 // cadastro público fechado em produção; P2-8 pausa falhando fechado
 // (extrato/rota pré-pausa intactos); marcadores de tela P2-11/P3-2.
 import { test, before, after } from "node:test";
+import { lerTelaCompleta } from "./tela-completa.js";
 import assert from "node:assert/strict";
 import { connect } from "node:net";
 import { newDb } from "pg-mem";
@@ -330,7 +331,9 @@ test("telas v1.24: [hidden] nas 3, coordenadas sem valor pré-preenchido", async
     }),
   );
   for (const html of [painel, motoboy, plataforma])
-    assert.ok(html.includes("[hidden]{display:none!important}"));
+    assert.ok(html.includes('href="comum/base.css"'), "base comum ligada");
+  for (const nome of ["painel", "motoboy", "plataforma"] as const)
+    assert.ok(lerTelaCompleta(nome).includes("[hidden]{display:none!important}"));
   // P2-11: nenhum campo de coordenada nasce com valor de Ceilândia.
   assert.ok(!painel.includes('value="-15.819000"'));
   assert.ok(!painel.includes('value="-48.108000"'));
@@ -338,9 +341,9 @@ test("telas v1.24: [hidden] nas 3, coordenadas sem valor pré-preenchido", async
   assert.ok(!painel.includes('value="-48.108"'));
   assert.ok(!plataforma.includes('value="-15.819000"'));
   assert.ok(!plataforma.includes('value="-48.108000"'));
-  assert.ok(painel.includes("exigirMarcacao:true"));
-  assert.ok(plataforma.includes("exigirMarcacao:true"));
-  assert.ok(painel.includes("sem coordenada marcada o pedido manual não é lançado"));
+  assert.ok(lerTelaCompleta("painel").includes("exigirMarcacao:true"));
+  assert.ok(lerTelaCompleta("plataforma").includes("exigirMarcacao:true"));
+  assert.ok(lerTelaCompleta("painel").includes("sem coordenada marcada o pedido manual não é lançado"));
   // Sessão do serviço e bloqueio da v1.23 intactos nas telas.
-  assert.ok(motoboy.includes("Conta bloqueada"));
+  assert.ok(lerTelaCompleta("motoboy").includes("Conta bloqueada"));
 });

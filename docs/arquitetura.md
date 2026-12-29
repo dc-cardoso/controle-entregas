@@ -31,9 +31,16 @@ Princípios:
   cancelado/devolução) e `CANCELLED` segue a regra de
   devolução/decisão de pagamento. Ack só após persistir.
 - Regras de negócio isoladas em `src/dominio.ts`, testáveis sem servidor.
-- **PostgreSQL multi-loja** (`src/db.ts`): toda tabela tem `loja_id`, toda
+- **PostgreSQL multi-loja** (`src/repos/` por domínio, `src/db.ts`
+  barrel reexportando tudo): toda tabela tem `loja_id`, toda
   consulta filtra pela loja do usuário logado, operações críticas em
   transação com trava por loja. Migrations versionadas no código.
+- Organização pós-refatoração v1.45: `src/server.ts` monta o gate
+  (sessão/CSRF/corpo/aceite/pausa, nesta ordem) e encadeia os
+  domínios de `src/rotas/` (publico, auth, plataforma, sessao, loja,
+  pedidos, motoboy, chat-financeiro); infra HTTP e visões seguras em
+  `src/http/`; telas em `web/*.html` + `web/comum/` + `web/<tela>/`
+  (CSS/JS externos, lista fechada de arquivos servidos).
 - Segurança em `src/seguranca.ts` + `src/server.ts` (ver `docs/seguranca.md`):
   scrypt, sessões longas com renovação silenciosa e rotação de token,
   autorização por perfil em toda rota, validação,

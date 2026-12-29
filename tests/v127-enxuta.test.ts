@@ -4,6 +4,7 @@
 // guardas do teste Postgres; PERF-01 exportação sem SELECT *.
 process.env.NODE_ENV = "test";
 import { test, before, after } from "node:test";
+import { lerTelaCompleta } from "./tela-completa.js";
 import assert from "node:assert/strict";
 import { createCipheriv, createHash, randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -442,9 +443,9 @@ test("DATA-01 completar/editar identificação: ilegível não é apagado nem bl
 });
 
 test("DATA-01 telas: marcadores de ilegível nas três telas", () => {
-  const painel = readFileSync(join(process.cwd(), "web/painel.html"), "utf8");
-  const plataforma = readFileSync(join(process.cwd(), "web/plataforma.html"), "utf8");
-  const motoboy = readFileSync(join(process.cwd(), "web/motoboy.html"), "utf8");
+  const painel = lerTelaCompleta("painel");
+  const plataforma = lerTelaCompleta("plataforma");
+  const motoboy = lerTelaCompleta("motoboy");
   assert.match(painel, /localizadorIlegivel/);
   assert.match(painel, /Localizador do pedido <b>ilegível<\/b>/);
   assert.match(plataforma, /avisoBusca/);

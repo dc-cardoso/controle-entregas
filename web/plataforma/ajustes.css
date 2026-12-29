@@ -1,0 +1,4 @@
+/* Ajustes finais de cascata: valores que na tela original venciam
+   o bloco comum por virem depois dele. */
+:root{--raio:20px;--raio-p:14px}
+.kpi{padding:18px;border-radius:20px}

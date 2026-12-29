@@ -4,6 +4,7 @@
 process.env.NODE_ENV = "test";
 process.env.ROTACERTA_LOGIN_ATRASO_BASE_MS = "5";
 import { test, before, after } from "node:test";
+import { lerTelaCompleta } from "./tela-completa.js";
 import assert from "node:assert/strict";
 import { createCipheriv, createHash, createHmac, randomBytes, scryptSync } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -275,7 +276,7 @@ test("P2-1 curto: Leaflet local, CSP sem domínio externo de script/style", asyn
   const painel = await fetch(`${base}/painel`);
   const csp = painel.headers.get("content-security-policy") ?? "";
   assert.doesNotMatch(csp, /unpkg/);
-  assert.match(csp, /script-src 'self' 'unsafe-inline';/);
+  assert.match(csp, /script-src 'self';/);
   const html = await painel.text();
   assert.ok(html.includes('src="vendor/leaflet.js"'));
   assert.ok(!html.includes("unpkg.com"));
@@ -451,9 +452,9 @@ test("corrida invariantes: despacho repetido recusa, CHEGUEI/entrega não duplic
 test("Fase 5 telas: Ajustes, Sair fora do topo, Aparência no fim, alvos 44px", () => {
   const ler = (arq: string) =>
     readFileSync(join(process.cwd(), "web", arq), "utf8");
-  const painel = ler("painel.html");
-  const motoboy = ler("motoboy.html");
-  const plataforma = ler("plataforma.html");
+  const painel = lerTelaCompleta("painel");
+  const motoboy = lerTelaCompleta("motoboy");
+  const plataforma = lerTelaCompleta("plataforma");
   for (const html of [painel, motoboy, plataforma]) {
     assert.ok(html.includes("button.mini{min-height:44px"), "mini >= 44px");
     assert.ok(!html.includes("button.mini{min-height:38px}"), "sem mini de 38px valendo");

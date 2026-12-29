@@ -6,6 +6,7 @@
 // configuração, exportação) passa com a loja pausada — no servidor,
 // não só escondido na tela.
 import { test, before, after } from "node:test";
+import { lerTelaCompleta } from "./tela-completa.js";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { newDb } from "pg-mem";
@@ -305,19 +306,20 @@ test("reativar reflete na hora e volta a operar", async () => {
 });
 
 test("UI: card pausado sem fundo fixo claro, sem duplicar, relatórios no admin", () => {
-  const painel = readFileSync(new URL("../web/painel.html", import.meta.url), "utf8");
-  const plataforma = readFileSync(new URL("../web/plataforma.html", import.meta.url), "utf8");
-  const motoboy = readFileSync(new URL("../web/motoboy.html", import.meta.url), "utf8");
+  const painel = lerTelaCompleta("painel");
+  const plataforma = lerTelaCompleta("plataforma");
+  const motoboy = lerTelaCompleta("motoboy");
   for (const html of [painel, plataforma, motoboy]) {
     assert.ok(!html.includes("var(--superficie"), "variável inexistente --superficie");
     assert.ok(!html.includes("var(--fundo)"), "variável inexistente --fundo");
     assert.ok(!html.includes("var(--borda"), "variável inexistente --borda");
   }
-  assert.match(painel, /id="avisoAssinatura"[^>]*background:var\(--cartao\);color:var\(--texto\)/);
+  assert.match(painel, /class="u17" id="avisoAssinatura"/);
+  assert.match(painel, /\.u17\.u17\{[^}]*background:var\(--cartao\);color:var\(--texto\)/);
   const ocorrencias = painel.split("Favor entrar em contato com o administrador do RotaCerta para reativar").length - 1;
   assert.equal(ocorrencias, 1, "mensagem de contato não duplicada na tela");
   assert.match(plataforma, /Extrato de pagamentos/);
   assert.match(plataforma, /Lojas e rotas realizadas/);
-  assert.match(plataforma, /exportarExtratoPagamentos\('xlsx'\)/);
+  assert.match(plataforma, /data-acao="exportarExtratoPagamentos" data-args="'xlsx'"/);
   assert.match(motoboy, /lojaPausada/);
 });

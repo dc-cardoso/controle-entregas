@@ -16,19 +16,24 @@ logística**, do despacho em diante, e não solicita cancelamento.
 - Matriz requisito → módulo → teste: [`docs/rastreabilidade.md`](docs/rastreabilidade.md)
 - Histórico de versões: [`CHANGELOG.md`](CHANGELOG.md)
 
-## Estado atual (v1.31 — 25/12/2026)
+## Estado atual (v1.45 — 29/12/2026)
 
 Versão vigente é a do `package.json` (fonte única; `GET /api/saude`
 lê dela). Histórico em [`CHANGELOG.md`](CHANGELOG.md).
 
-- **Refatoração em andamento (etapa 0 de 12)**: plano aprovado pelo
-  dono em 25/12/2026 para organizar o código antes da primeira loja
-  real, uma etapa por versão e sem mudar comportamento. A v1.31 é
-  só rede de segurança (travas de contagem que só descem, inventário
-  fechado de rotas) e encanamento (`web/comum/` servido por lista
-  fechada e sincronizado para o APK); nenhuma tela mudou. CSS/JS
-  comuns, handlers, CSP sem `unsafe-inline` e divisão do
-  servidor/banco vêm nas etapas seguintes.
+- **Refatoração completa (v1.32–v1.45, publicada de uma vez na
+  v1.45)**: plano aprovado pelo dono em 25/12/2026, executado etapa
+  por etapa localmente em 29/12/2026 com os especialistas seniores,
+  sem mudar comportamento nem regra de negócio. Telas: CSS comum
+  (`web/comum/tokens|base|componentes.css`) + CSS/JS por tela
+  (`web/painel|motoboy|plataforma/`), JS comum (`util/modal/acoes`),
+  zero handler inline (distribuidor `data-acao`), zero `style=`,
+  CSP sem `unsafe-inline` em script/style. Servidor: infra HTTP e
+  visões em `src/http/`, rotas por domínio em `src/rotas/` (gate de
+  sessão/CSRF/aceite/pausa continua no `src/server.ts`, na mesma
+  ordem), repositórios em `src/repos/` com `src/db.ts` como barrel
+  (nenhuma consulta SQL mudou). Registro etapa por etapa em
+  `docs/refatoracao-etapas.md`.
 
 - **Banco PostgreSQL real** com migrations versionadas (só aditivas),
   transações e isolamento **multi-loja** (cada loja só vê os próprios
@@ -98,8 +103,8 @@ lê dela). Histórico em [`CHANGELOG.md`](CHANGELOG.md).
   Na v1.30 os diálogos nativos restantes também migraram: zero
   `prompt(`/`confirm(`/`alert(` nas três telas (trava em teste),
   CSP `connect-src` fechado para `'self'` + ViaCEP exato e
-  encerramento gracioso no SIGTERM. CSP/`unsafe-inline` segue
-  dívida declarada para a versão própria do FE-01/FE-02.
+  encerramento gracioso no SIGTERM. Na v1.45 o CSP fechou:
+  `script-src 'self'; style-src 'self'` sem `unsafe-inline`.
 - **LGPD e Termos de Uso (v1.28)**: Termos e Aviso de Privacidade
   públicos e versionados em `/termos` e `/privacidade` (sem login,
   legíveis no celular, versão + hash dos textos). Loja e motoboy só
@@ -144,8 +149,7 @@ lê dela). Histórico em [`CHANGELOG.md`](CHANGELOG.md).
   512MB (hash antigo entra e é regravado), subchaves HKDF v2
   (cifrar ≠ indexar, leitura dual v1, índices HMAC migrados na
   subida) e Leaflet **local** (`web/vendor/`, CSP sem domínio
-  externo de script/style; `unsafe-inline` continua — dívida
-  declarada P2-1 longo).
+  externo de script/style; `unsafe-inline` removido na v1.45).
 - **Layout (Fase 5)**: cabeçalhos compactos (Sair em
   Ajustes/Configurações, status em 1 linha; motoboy nome/loja/status
   legível), abas curtas (Ajustes, Em rota, Valores, Extrato) cabendo

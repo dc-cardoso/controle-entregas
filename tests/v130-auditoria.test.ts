@@ -5,6 +5,7 @@
 // gracioso). Sem migração, sem mudança de payload/rota.
 process.env.NODE_ENV = "test";
 import { test, before, after } from "node:test";
+import { lerTelaCompleta } from "./tela-completa.js";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -18,9 +19,9 @@ import {
 } from "../src/documentos-legais.js";
 
 const ler = (caminho: string) => readFileSync(join(process.cwd(), caminho), "utf8");
-const painel = ler("web/painel.html");
-const moto = ler("web/motoboy.html");
-const plat = ler("web/plataforma.html");
+const painel = lerTelaCompleta("painel");
+const moto = lerTelaCompleta("motoboy");
+const plat = lerTelaCompleta("plataforma");
 
 // Pool falso mínimo: /termos e /painel não consultam o banco.
 const poolFalso = {
@@ -89,8 +90,8 @@ test("S3: CSP connect-src fechado (self + ViaCEP exato), mapa em img-src", async
   assert.doesNotMatch(csp, /connect-src[^;]*\bhttps:(\s|;)/, "sem https: genérico");
   assert.doesNotMatch(csp, /capacitor:/);
   assert.match(csp, /img-src 'self' data: https:\/\/tile\.openstreetmap\.org;/);
-  // unsafe-inline é dívida declarada separada: não mexer nesta versão.
-  assert.match(csp, /script-src 'self' 'unsafe-inline';/);
+  // unsafe-inline removido na refatoração etapa 8 (v1.39 local).
+  assert.match(csp, /script-src 'self';/);
   // O ViaCEP é mesmo chamado do cliente (motoboy) — por isso o host exato.
   assert.match(moto, /fetch\('https:\/\/viacep\.com\.br\/ws\/'/);
 });

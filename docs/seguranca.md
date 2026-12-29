@@ -199,9 +199,9 @@ faturamento ou conversas das lojas.
   domínio externo em `script-src`/`style-src`; tiles do OpenStreetMap
   são só imagem, no domínio exato; `connect-src` fechado para
   `'self'` + ViaCEP exato (busca de CEP do cliente, v1.30).
-  `unsafe-inline` continua (JS
-  inline das telas) — dívida declarada P2-1 longo, adiada para não
-  quebrar as telas sem teste no aparelho. Sem internet, o cadastro e
+  Desde a v1.45 (refatoração completa) não há JS/CSS inline nas
+  telas: `script-src 'self'; style-src 'self'`, sem `unsafe-inline`
+  (handlers via `data-acao`, `style=` zerado). Sem internet, o cadastro e
   a edição da localização continuam pelos campos de
   latitude/longitude. Alterar a
   localização da loja é só do administrador e fica na auditoria

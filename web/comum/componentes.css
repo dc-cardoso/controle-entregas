@@ -1,0 +1,308 @@
+/* RotaCerta · CSS comum (componentes) — refatoração etapas 1-2.
+   Carregado DEPOIS do CSS da tela: os remendos comuns venciam regras
+   da tela na cascata original e essa ordem preserva o resultado. */
+  .marca .nome em{font-style:normal;color:var(--sinal)}
+  #login h2{margin:14px 0 4px;font-size:24px;letter-spacing:-.02em}
+  #login .muted{margin:0 0 18px}
+  #login input{width:100%;margin:0 0 10px}
+  #loginErro{color:var(--alerta);font-weight:600;min-height:1.2em;margin:10px 0 0}
+  /* Restauração de sessão: só um "carregando" neutro — nunca o login piscando */
+  #login{display:none}
+  #carregandoSessao{max-width:400px;margin:18vh auto 24px;text-align:center;color:var(--suave);font-weight:650}
+  #carregandoSessao .girando{width:34px;height:34px;margin:0 auto 12px;border-radius:50%;
+    border:4px solid var(--linha);border-top-color:var(--rota);animation:girar .8s linear infinite}
+  @keyframes girar{to{transform:rotate(360deg)}}
+  #btnEntrar:disabled{opacity:.65;cursor:wait}
+  .manter-conectado{display:flex;gap:9px;align-items:flex-start;font-size:13.5px;line-height:1.35;margin:4px 0 14px;cursor:pointer}
+  .manter-conectado input{width:22px;height:22px;margin:2px 0 0;flex:none}
+  .manter-conectado{min-height:44px}
+  .manter-conectado small{display:block;color:var(--suave)}
+  #app{display:none}
+  section.bloco>h2 svg{color:var(--rota);flex:none}
+  .muted{color:var(--suave);font-size:13px}
+  button.sec:hover{border-color:var(--rota);background:var(--rota-claro)}
+  /* ---- toast ---- */
+  #toast{position:fixed;left:50%;bottom:calc(24px + env(safe-area-inset-bottom,0px));transform:translate(-50%,16px);z-index:60;
+    background:var(--tinta);color:#eef6f2;font-weight:700;font-size:14.5px;
+    padding:13px 20px;border-radius:13px;box-shadow:0 16px 38px -12px rgba(14,27,24,.65);
+    opacity:0;pointer-events:none;transition:opacity .2s,transform .2s;max-width:min(92vw,480px);
+    text-align:center}
+  #toast.mostra{opacity:1;transform:translate(-50%,0)}
+  #toast.erro{background:var(--alerta);color:#fff}
+  section.bloco[data-aba]{display:none}
+  section.bloco[data-aba].ativa{display:block}
+  @media (prefers-color-scheme:dark){
+    html[data-tema="automatico"],html:not([data-tema]){--papel:#0a120f;--cartao:#121e19;--linha:#22332b;--texto:#e9f2ec;
+      --suave:#93a89b;--rota-claro:#103126;--sinal-fundo:#382b07}
+  }
+  header.topo{background:var(--tinta);border-bottom:3px solid var(--sinal)}
+  .marca .nome{font-weight:900;letter-spacing:-.03em}
+  section.bloco{border-radius:var(--raio);box-shadow:none;padding:20px 18px}
+  section.bloco>h2{font-size:19px;font-weight:850}
+  .pedido,.motoboy,.fin{border-radius:var(--raio);box-shadow:none}
+  button.primario,button.rota,#btnDespachar{border-radius:12px;min-height:54px}
+  button.sec,.btn{min-height:44px;border-radius:11px}
+  input,select,textarea{border-radius:11px;min-height:48px}
+  .kpi{border-radius:var(--raio);box-shadow:none}
+  .kpi .num{font-variant-numeric:tabular-nums;letter-spacing:-.03em}
+  nav.abas button{min-height:50px;border-radius:999px}
+  /* formulário em seções (cadastro do motoboy) */
+  .form-secao{border:1px solid var(--linha);border-radius:var(--raio);
+    padding:16px 14px 6px;margin:14px 0;background:var(--cartao)}
+  .form-secao>h3{margin:0 0 4px;font-size:15px;font-weight:850;
+    display:flex;align-items:center;gap:8px}
+  .form-secao>h3 .passo{display:inline-flex;align-items:center;justify-content:center;
+    width:24px;height:24px;border-radius:50%;background:var(--tinta);color:var(--sinal);
+    font-size:13px;font-weight:900;flex:none}
+  .form-secao .ajuda{color:var(--suave);font-size:13px;margin:0 0 12px}
+  .campo{margin-bottom:12px}
+  .campo label{display:block;font-weight:750;font-size:13.5px;margin-bottom:6px}
+  .campo .dica{color:var(--suave);font-size:12.5px;margin-top:5px}
+  .campo .erro-campo{color:var(--alerta);font-size:13px;font-weight:700;margin-top:5px;display:none}
+  .campo.invalido input{border-color:var(--alerta)}
+  .campo.invalido .erro-campo{display:block}
+  .grade-2{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+  .grade-cep{display:grid;grid-template-columns:1.2fr .8fr;gap:12px}
+  @media (max-width:420px){.grade-2{grid-template-columns:1fr 1fr}}
+  /* lista de lojas do motoboy */
+  .loja-linha{display:flex;align-items:center;gap:12px;width:100%;text-align:left;
+    background:var(--cartao);border:1.5px solid var(--linha);border-radius:var(--raio);
+    padding:16px;margin:10px 0;color:inherit;font:inherit;min-height:72px}
+  .loja-linha:hover{border-color:var(--rota)}
+  .loja-linha .avatar-loja{width:46px;height:46px;border-radius:13px;flex:none;
+    display:flex;align-items:center;justify-content:center;font-weight:900;font-size:18px;
+    background:var(--rota-claro);color:var(--rota-escuro)}
+  @media (prefers-color-scheme:dark){html[data-tema="automatico"] .loja-linha .avatar-loja,html:not([data-tema]) .loja-linha .avatar-loja{color:#7fd8bb}}
+  .loja-linha .info{flex:1;min-width:0}
+  .loja-linha .nome-loja{font-weight:850;font-size:16.5px;white-space:nowrap;
+    overflow:hidden;text-overflow:ellipsis}
+  .loja-linha .meta-loja{color:var(--suave);font-size:13px;margin-top:2px}
+  .loja-linha .saldo-loja{text-align:right;flex:none}
+  .loja-linha .saldo-loja b{font-size:16px;font-variant-numeric:tabular-nums}
+  .loja-linha .saldo-loja small{display:block;color:var(--suave);font-size:11.5px;font-weight:700}
+  .selo{display:inline-block;padding:3px 9px;border-radius:999px;font-size:11px;
+    font-weight:850;letter-spacing:.04em;text-transform:uppercase;vertical-align:2px}
+  .selo.ativa{background:var(--rota);color:#fff}
+  .selo.vinculado{background:var(--rota-claro);color:var(--rota-escuro)}
+  .selo.desligado{background:var(--papel);color:var(--suave);border:1px solid var(--linha)}
+  .selo.convite{background:var(--sinal);color:#2b1d00}
+  .selo.pendencia{background:var(--alerta);color:#fff}
+  @media (prefers-color-scheme:dark){html[data-tema="automatico"] .selo.vinculado,html:not([data-tema]) .selo.vinculado{color:#7fd8bb}}
+  .codigo-config{background:var(--tinta);color:#eef6f2;border-radius:var(--raio);
+    padding:20px;text-align:center;margin:12px 0}
+  .codigo-config .codigo-grande{font-size:30px;font-weight:900;letter-spacing:.14em;
+    color:var(--sinal);font-variant-numeric:tabular-nums;margin:6px 0}
+  .codigo-config small{color:#9db8ad}
+  /* navegação inferior do motoboy (polegar, luva, pressa) */
+  @media (max-width:760px){
+    nav.abas{position:fixed;left:0;right:0;bottom:0;z-index:40;margin:0;
+      background:var(--cartao);border-top:1.5px solid var(--linha);
+      padding:8px 10px calc(8px + env(safe-area-inset-bottom,0px));gap:6px}
+    nav.abas button{flex-direction:column;gap:2px;padding:9px 4px;font-size:12.5px;
+      border:0;background:transparent;border-radius:14px;min-height:58px;position:relative}
+    nav.abas button.ativa{background:var(--tinta);color:#eef6f2}
+    nav.abas .badge{position:absolute;top:4px;right:calc(50% - 24px)}
+    main{padding-bottom:calc(96px + env(safe-area-inset-bottom,0px))}
+    #chatFab{bottom:calc(92px + env(safe-area-inset-bottom,0px))}
+    #chatPainel{bottom:calc(162px + env(safe-area-inset-bottom,0px))}
+    #toast{bottom:calc(96px + env(safe-area-inset-bottom,0px))}
+  }
+  .tema-opcoes{display:flex;gap:6px;background:var(--papel);border:1px solid var(--linha);
+    border-radius:14px;padding:5px;max-width:430px}
+  .tema-opcoes button{flex:1;border:0;background:transparent;color:var(--suave);font-weight:750;
+    padding:10px 6px;border-radius:10px;font-size:14px;transition:background .18s,color .18s}
+  .tema-opcoes button[aria-pressed="true"]{background:var(--rota);color:#fff;
+    box-shadow:0 6px 16px -8px rgba(11,122,92,.8)}
+  button:active{transform:scale(.975)}
+  .btn:hover,.primario:hover{filter:brightness(1.07)}
+  section.bloco{transition:box-shadow .2s ease}
+  input,select,textarea{transition:border-color .15s ease,box-shadow .15s ease}
+  body input:focus,body select:focus,body textarea:focus{border-color:var(--rota);
+    box-shadow:0 0 0 3px var(--rota-claro);outline:none}
+  .pagamento-destaque{border:1.5px solid var(--rota);background:var(--rota-claro);
+    border-radius:16px;padding:14px;margin:12px 0}
+  .pagamento-destaque h3{margin:0 0 4px}
+  .btn-pagar-motoboy{background:var(--rota);color:#fff;border:0;font-weight:800;
+    border-radius:11px;padding:10px 16px;font-size:14.5px}
+  @media (prefers-color-scheme:light){
+    html[data-tema="automatico"],html:not([data-tema]){--alerta:#a82e20}}
+  ::selection{background:var(--sinal);color:#2b1d00}
+  h1,h2,h3{letter-spacing:-.022em;text-wrap:balance}
+  .num,.codigo,.kpi .num,td,th{font-variant-numeric:tabular-nums}
+  /* cartões e blocos: borda mais suave, respiro consistente */
+  section.bloco{border-radius:22px;padding:22px}
+  .kpi{border-radius:18px;padding:16px;position:relative;overflow:hidden}
+  .kpi::before{content:"";position:absolute;inset:0 auto 0 0;width:4px;background:var(--rota)}
+  .kpi.destaque::before{background:var(--sinal)}
+  .pedido,.cartao,article{border-radius:18px}
+  @media(hover:hover){.pedido{transition:border-color .15s,box-shadow .2s,transform .2s}
+    .pedido:hover{box-shadow:var(--sombra)}}
+  /* botões: alvo de toque, hierarquia primária clara, estado desabilitado */
+  button.btn,button.primario,button.sec,button.perigo,.btn-topo{min-height:var(--toque)}
+  button.btn,button.primario{border-radius:13px;padding:11px 20px;
+    box-shadow:0 8px 20px -10px rgba(11,122,92,.75)}
+  button.btn:disabled,button.primario:disabled,button.sec:disabled{
+    opacity:.55;cursor:not-allowed;box-shadow:none;transform:none}
+  button.mini{min-height:44px}
+  /* campos: toque confortável e foco visível nos dois temas */
+  input,select,textarea{min-height:var(--toque);border-radius:12px}
+  input:focus,select:focus,textarea:focus{box-shadow:var(--anel)}
+  input[type=checkbox],input[type=radio]{min-height:0}
+  /* abas: controle segmentado, ativa inequívoca */
+  nav.abas button{min-height:48px;border-radius:999px;transition:background .15s,color .15s,border-color .15s}
+  nav.abas button:active{transform:scale(.98)}
+  /* tabelas de relatório/extrato: cabeçalho fixo, leitura em linhas */
+  table{border-collapse:separate;border-spacing:0;width:100%}
+  thead th{position:sticky;top:0;background:var(--cartao);z-index:2;
+    text-align:left;font-size:12.5px;color:var(--suave);padding:10px 12px;
+    border-bottom:1.5px solid var(--linha)}
+  tbody td{padding:10px 12px;border-bottom:1px solid var(--linha);vertical-align:top}
+  tbody tr:last-child td{border-bottom:0}
+  @media(hover:hover){tbody tr:hover td{background:var(--papel)}}
+  /* estado vazio: convite à ação, não beco sem saída */
+  .vazio{border:1.5px dashed var(--linha);border-radius:18px;padding:34px 20px;background:var(--papel)}
+  .vazio b{font-size:16.5px}
+  /* carregando: esqueleto discreto reutilizável + spinner existente */
+  .esqueleto{border-radius:12px;min-height:18px;
+    background:linear-gradient(90deg,var(--linha) 25%,var(--papel) 50%,var(--linha) 75%);
+    background-size:200% 100%;animation:esqueleto 1.4s ease-in-out infinite}
+  @keyframes esqueleto{from{background-position:200% 0}to{background-position:-200% 0}}
+  /* status com ponto: leitura rápida sem depender só da cor do fundo */
+  .status{display:inline-flex;align-items:center;gap:6px}
+  .status::before{content:"";width:7px;height:7px;border-radius:50%;background:currentColor;flex:none}
+  /* login: cartão com assinatura da marca no topo */
+  #login{border-radius:24px;padding:32px 28px;position:relative;overflow:hidden}
+  #login::before{content:"";position:absolute;inset:0 0 auto 0;height:5px;
+    background:linear-gradient(90deg,var(--rota) 0 72%,var(--sinal) 72% 100%)}
+  /* toast e diálogos: elevação consistente */
+  #toast{border-radius:14px;box-shadow:0 16px 40px -12px rgba(14,27,24,.5);max-width:min(92vw,480px)}
+  dialog{border:1px solid var(--linha);border-radius:20px;background:var(--cartao);color:var(--texto);
+    box-shadow:0 24px 64px -16px rgba(14,27,24,.45);padding:22px;max-width:min(94vw,560px)}
+  dialog::backdrop{background:rgba(14,27,24,.55);backdrop-filter:blur(3px)}
+  /* entrada suave do conteúdo (uma vez, leve; reduced-motion já desliga) */
+  main{animation:entrar .28s ease-out}
+  @keyframes entrar{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+  /* celular: respiro e títulos sem apertar */
+  @media(max-width:640px){body{font-size:15px}main{padding-left:14px;padding-right:14px}
+    section.bloco{padding:18px 16px;border-radius:20px}.kpi .num{font-size:27px}}
+  section.bloco{border-radius:24px}
+  /* ===== v1.26 Fase 5: cabeçalho compacto, alvos >=44px, rótulos ===== */
+  header.topo{flex-wrap:nowrap;padding-top:calc(10px + env(safe-area-inset-top,0px));padding-bottom:10px;gap:10px}
+  header.topo .marca{min-width:0}
+  #lojaInfo,#euInfo{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:46vw}
+  #quem{white-space:normal;line-height:1.3}
+  button.mini{min-height:44px;min-width:44px}
+  .campo-senha .mostrar-senha{min-height:44px;min-width:44px}
+  .tema-opcoes button{min-height:44px}
+  #chatPainel .cab-chat button,.cab-chat button{min-height:44px;min-width:44px}
+  .btn-topo{min-height:44px}
+  nav.abas button{min-height:50px}
+  .rotulo-campo{display:block;font-weight:750;font-size:13.5px;margin:10px 0 5px;text-align:left}
+  #login .rotulo-campo{margin-top:12px}
+  @media(max-width:760px){
+    header.topo .marca .sub{display:none}
+    header.topo .marca .nome{font-size:18px}
+    #lojaInfo,#euInfo{max-width:38vw;font-size:12px;padding:5px 9px}
+    nav.abas button{flex:1 1 0;min-width:0;padding:8px 2px;font-size:11px;gap:2px}
+    nav.abas button svg{width:18px;height:18px}
+  }
+  /* ===== v1.29 G/I/H: cabeçalho sem sobreposição, FAB com respiro ===== */
+  .btn-topo{white-space:nowrap;flex:none}
+  header.topo .marca .nome{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  #quem{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:52vw}
+  main{padding-bottom:calc(104px + env(safe-area-inset-bottom,0px))}
+  @media(max-width:760px){main{padding-bottom:calc(150px + env(safe-area-inset-bottom,0px))}}
+  /* ===== modal próprio (<dialog>): confirmação, senha mascarada,
+     texto/motivo/telefone/valor e escolha por opções ===== */
+  .modal-dialogo{width:min(94vw,440px)}
+  .modal-dialogo h2{margin:0 0 8px;font-size:20px;letter-spacing:-.01em}
+  .modal-dialogo p{white-space:pre-line;color:var(--texto);margin:0 0 14px}
+  .modal-dialogo input{width:100%}
+  .modal-acoes{display:flex;gap:10px;margin-top:18px}
+  .modal-acoes button{flex:1;min-height:48px}
+  /* ===== U1: checkbox do login/cadastro em 22px (especificidade vence
+     a regra de largura total dos campos do #login) ===== */
+  #login .manter-conectado input{width:22px;height:22px;margin:2px 0 0;flex:none}
+
+/* Classes utilitárias (etapa 7): cada uma é um style= que existia
+   nas telas, sem mudar valor. Especificidade dobrada para vencer as
+   regras de componente como o atributo inline vencia. */
+body .u1.u1{flex:1;}
+body .u2.u2{margin-top:10px;}
+body .u3.u3{padding:9px 8px;border-bottom:1px dashed var(--linha);}
+body .u4.u4{display:none;}
+body .u5.u5{color:var(--alerta);font-weight:600;min-height:1.2em;}
+body .u6.u6{margin-top:8px;}
+body .u7.u7{width:100%;}
+body .u8.u8{text-transform:uppercase;}
+body .u9.u9{text-align:center;}
+body .u10.u10{flex:1;min-width:180px;}
+body .u11.u11{margin-top:12px;}
+body .u12.u12{margin:0 0 10px;}
+body .u13.u13{min-height:48px;}
+body .u14.u14{width:100%;margin:0 0 10px;}
+body .u15.u15{color:var(--alerta);}
+body .u16.u16{color:var(--suave);}
+body .u17.u17{display:none;margin-bottom:14px;padding:16px;border-radius:12px;border:2px solid var(--alerta,#b3261e);background:var(--cartao);color:var(--texto);}
+body .u18.u18{color:var(--alerta);font-weight:600;}
+body .u19.u19{flex:1;min-width:170px;}
+body .u20.u20{display:none;position:fixed;inset:0;background:rgba(14,27,24,.72);z-index:60;padding:20px;overflow:auto;}
+body .u21.u21{max-width:400px;margin:9vh auto;background:var(--cartao);padding:30px 28px;border-radius:20px;box-shadow:var(--sombra);border:1px solid var(--linha);}
+body .u22.u22{margin:0 0 4px;}
+body .u23.u23{color:var(--texto);}
+body .u24.u24{flex:1;min-width:220px;}
+body .u25.u25{margin-top:14px;}
+body .u26.u26{overflow-x:auto;}
+body .u27.u27{margin:0 0 8px;}
+body .u28.u28{margin:0 0 12px;}
+body .u29.u29{display:flex;gap:10px;flex-wrap:wrap;margin-top:10px;}
+body .u30.u30{margin-top:0;}
+body .u31.u31{flex-wrap:wrap;}
+body .u32.u32{width:100%;padding:13px;font-size:16px;}
+body .u33.u33{display:block;}
+body .u34.u34{flex:1;min-width:200px;}
+body .u35.u35{font-weight:800;margin:14px 0 6px;}
+body .u36.u36{margin-top:0;color:var(--texto);}
+body .u37.u37{color:var(--rota);}
+body .u38.u38{width:100%;margin-top:6px;}
+body .u39.u39{display:none;margin-top:14px;}
+body .u40.u40{display:none;margin-bottom:14px;}
+body .u41.u41{background:var(--tinta);}
+body .u42.u42{background:var(--alerta);}
+body .u43.u43{background:var(--rota);}
+body .u44.u44{background:rgba(242,169,0,.55);}
+body .u45.u45{text-align:center;margin:6px 0;}
+body .u46.u46{margin:16px 0 4px;}
+body .u47.u47{margin-top:6px;}
+body .u48.u48{width:100%;padding:13px;font-size:16px;margin-top:12px;}
+body .u49.u49{width:100%;margin-top:10px;}
+body .u50.u50{display:none;text-align:left;}
+body .u51.u51{max-width:120px;}
+body .u52.u52{display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap;margin-bottom:12px;}
+body .u53.u53{border:1.5px solid var(--sinal);background:var(--sinal-fundo);color:var(--sinal-texto);
+    border-radius:16px;padding:14px 16px;margin:0 0 14px;font-weight:700;line-height:1.45;}
+body .u54.u54{display:none;margin-top:16px;}
+body .u55.u55{background:var(--rota-claro);color:var(--rota-escuro);}
+body .u56.u56{width:22px;height:22px;font-size:10px;}
+body .u57.u57{margin:8px 0 2px;}
+body .u58.u58{display:block;width:16px;height:16px;}
+body .u59.u59{width:140px;}
+body .u60.u60{grid-column:1/-1;}
+body .u61.u61{width:100%;border-collapse:collapse;font-size:14px;}
+body .u62.u62{text-align:left;padding:10px 8px;border-bottom:2px solid var(--linha);}
+body .u63.u63{font-weight:400;font-size:12.5px;}
+body .u64.u64{text-align:center;padding:18px;}
+body .u65.u65{width:100%;text-align:left;margin:6px 0;padding:14px;}
+body .u66.u66{color:var(--alerta);font-weight:800;}
+body .u67.u67{margin-top:8px;align-items:center;}
+body .u68.u68{min-width:118px;}
+body .u69.u69{width:100%;margin-bottom:12px;}
+body .u70.u70{color:var(--sinal-texto);}
+body .u71.u71{text-align:center;padding:14px;}
+body .u72.u72{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px;}
+body .u73.u73{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px;}
+body .u74.u74{font-weight:800;}
+body .u75.u75{display:flex;gap:8px;flex-wrap:wrap;margin-top:14px;}
+body .u76.u76{flex:1;min-width:190px;}
+body .u77.u77{margin:12px 0;padding:12px;border:1px solid var(--linha);background:var(--cartao);color:var(--texto);border-radius:10px;}
+body .u78.u78{width:110px;}

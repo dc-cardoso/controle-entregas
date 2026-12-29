@@ -3,6 +3,33 @@
 O README descreve só o estado atual; o histórico mora aqui. A versão
 vigente é a do `package.json` (fonte única — `/api/saude` lê dela).
 
+## v1.45 (29/12/2026) — refatoração completa (etapas 1–12 de uma vez)
+
+O dono confirmou os APKs v1.31 corrigidos no aparelho e ordenou
+concluir toda a refatoração localmente, etapa por etapa com testes,
+publicando uma vez só no fim. Comportamento e regras idênticos;
+nenhuma funcionalidade nova, nenhuma migração nova, nenhuma consulta
+SQL alterada. Registro detalhado em `docs/refatoracao-etapas.md`.
+
+- Telas: CSS comum (`web/comum/tokens|base|componentes.css`, prova
+  de cascata 0 diferenças contra as telas originais) + CSS por tela
+  com ajustes finais; JS comum (`util/modal/acoes/tema-inicial`) e
+  JS por tela em `web/<tela>/<tela>.js`; HTMLs de 3.524/2.117/1.780
+  para 473/264/225 linhas.
+- Zero handler inline (197 `onclick=` → distribuidor `data-acao`,
+  sem eval), zero `style=` (184 → classes utilitárias), `!important`
+  só nos dois usos legítimos (`[hidden]`, reduced-motion).
+- CSP fechado: `script-src 'self'; style-src 'self'`, sem
+  `unsafe-inline` — dívida P2-1 encerrada.
+- Servidor: `src/http/` (infra + visões), `src/rotas/` por domínio
+  com cadeia sequencial na mesma ordem (gate de sessão/CSRF/corpo/
+  aceite/pausa intacto no `server.ts`, 4.896 → ~750 linhas).
+- Banco: `src/repos/` por domínio, `src/db.ts` barrel (3.887 → 11
+  linhas); `comLoja` moveu sem tocar SQL nem ordem upsert/delete.
+- APK: sincronização espelha `comum/` + pastas das telas com
+  exclusão; reempacotador inclui as pastas, exclui README e trava
+  duplicados/referências/flavor (lição da v1.31).
+
 ## v1.31 (25/12/2026) — refatoração etapa 0: rede de segurança e encanamento
 
 Plano de refatoração aprovado pelo dono em 25/12/2026 (13 versões,

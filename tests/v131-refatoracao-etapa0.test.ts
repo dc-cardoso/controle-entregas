@@ -13,12 +13,15 @@ import { request } from "node:http";
 import { join } from "node:path";
 import * as db from "../src/db.js";
 import { criarServidor } from "../src/server.js";
+import { lerTelaCompleta } from "./tela-completa.js";
+import { readdirSync } from "node:fs";
 
 const ler = (caminho: string) => readFileSync(join(process.cwd(), caminho), "utf8");
+// Pós-etapas 1-8: tela completa = HTML + CSS/JS externos.
 const telas = {
-  painel: ler("web/painel.html"),
-  motoboy: ler("web/motoboy.html"),
-  plataforma: ler("web/plataforma.html"),
+  painel: lerTelaCompleta("painel"),
+  motoboy: lerTelaCompleta("motoboy"),
+  plataforma: lerTelaCompleta("plataforma"),
 };
 const contar = (texto: string, padrao: RegExp) => (texto.match(padrao) || []).length;
 
@@ -57,14 +60,19 @@ test("etapa 0: duplicação CSS/JS entre as três telas só desce", () => {
   });
   const comum = [...linhasCss[0]].filter((l) => linhasCss[1].has(l) && linhasCss[2].has(l));
   assert.ok(comum.length <= 281, `CSS comum subiu: ${comum.length} > 281`);
-  const funcoes = Object.values(telas).map((html) =>
-    new Set([...html.matchAll(/(?:async\s+)?function\s+([A-Za-z_$][\w$]*)/g)].map((m) => m[1])));
+  // Duplicação = definida no JS de cada tela (comum é compartilhado).
+  const funcoes = ["painel", "motoboy", "plataforma"].map((nome) =>
+    new Set([...ler(`web/${nome}/${nome}.js`).matchAll(/(?:async\s+)?function\s+([A-Za-z_$][\w$]*)/g)].map((m) => m[1])));
   const nasTres = [...funcoes[0]].filter((f) => funcoes[1].has(f) && funcoes[2].has(f));
-  assert.ok(nasTres.length <= 26, `funções nas três telas subiram: ${nasTres.length} > 26`);
+  assert.ok(nasTres.length <= 15, `funções duplicadas nas três telas subiram: ${nasTres.length} > 15`);
 });
 
 test("etapa 0: inventário fechado de rotas método+caminho", () => {
-  const servidorTs = ler("src/server.ts");
+  // Pós-etapas 9-10: rotas moram em src/rotas/; inventário varre tudo.
+  const servidorTs = [ler("src/server.ts"),
+    ...readdirSync(join(process.cwd(), "src/rotas")).map((f) => ler(`src/rotas/${f}`)),
+    ...readdirSync(join(process.cwd(), "src/http")).map((f) => ler(`src/http/${f}`)),
+  ].join("\n");
   const encontradas = new Set<string>();
   for (const m of servidorTs.matchAll(/metodo === "(GET|POST)" && (?:caminho|rota) === "([^"]+)"/g))
     encontradas.add(`${m[1]} ${m[2]}`);
@@ -203,7 +211,11 @@ test("etapa 0: /comum/ servido por lista fechada, traversal é 404", async () =>
   }
 });
 
-test("etapa 0: nenhuma tela usa web/comum ainda (só encanamento)", () => {
-  for (const [nome, html] of Object.entries(telas))
-    assert.ok(!html.includes("comum/"), `${nome} já referencia comum/ — isso é etapa seguinte`);
+test("etapas 1-8: as três telas usam web/comum (CSS/JS externos)", () => {
+  for (const nome of ["painel", "motoboy", "plataforma"]) {
+    const html = ler(`web/${nome}.html`);
+    assert.ok(html.includes("comum/tokens.css"), `${nome}: tokens comum`);
+    assert.ok(html.includes("comum/util.js"), `${nome}: util comum`);
+    assert.ok(!html.includes("<style>"), `${nome}: sem CSS inline`);
+  }
 });

@@ -1,0 +1,14 @@
+/* RotaCerta · CSS comum (base) — refatoração etapas 1-2.
+   Carregado DEPOIS do CSS da tela: os remendos comuns venciam regras
+   da tela na cascata original e essa ordem preserva o resultado. */
+  *{box-sizing:border-box}
+  /* [hidden] vence sempre: selo com 0 some (antes o display
+     inline-flex do .badge ganhava do atributo hidden e o "0" aparecia) */
+  [hidden]{display:none!important}
+  html{-webkit-text-size-adjust:100%}
+  button{font-family:inherit;cursor:pointer}
+  :focus-visible{outline:3px solid var(--sinal);outline-offset:2px;border-radius:6px}
+  @media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+  body{letter-spacing:-.005em}
+  button{transition:transform .12s ease,filter .15s ease,background .15s ease}
+  body{font-size:15.5px;line-height:1.5;-webkit-tap-highlight-color:transparent}

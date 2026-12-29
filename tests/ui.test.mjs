@@ -3,7 +3,21 @@
 // Android), foco/teclado preservados, diária editável, raio digitável e
 // seleção circular moderna.
 // Rodar: node tests/ui.test.mjs   (requer jsdom; JSDOM_PATH aponta p/ a lib)
-import { readFileSync, existsSync } from "node:fs";
+import { readFileSync as readFileSyncBruto, existsSync } from "node:fs";
+// Refatoração: CSS/JS das telas moram em arquivos externos
+// (comum/, painel/, motoboy/, plataforma/). Para os testes, a "tela"
+// é HTML + arquivos locais embutidos na ordem de carregamento —
+// mesmas expectativas de conteúdo/comportamento de antes.
+function readFileSync(caminho, codificacao) {
+  const texto = readFileSyncBruto(caminho, codificacao);
+  if (typeof texto !== "string" || !String(caminho).endsWith(".html")) return texto;
+  const pasta = dirname(String(caminho));
+  return texto
+    .replace(/<link rel="stylesheet" href="((?:comum|painel|motoboy|plataforma)\/[^"]+)">/g,
+      (tag, href) => tag + "\n<style>\n" + readFileSyncBruto(join(pasta, href), "utf8") + "</style>")
+    .replace(/<script src="((?:comum|painel|motoboy|plataforma)\/[^"]+)"><\/script>/g,
+      (tag, src) => tag + "\n<script>\n" + readFileSyncBruto(join(pasta, src), "utf8") + "</script>");
+}
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 
@@ -447,7 +461,7 @@ for (const [rotulo, caminho] of comApk([
   d.querySelector('[data-pedido-card="p1"] .cliente').click();
   ok(d.querySelectorAll(".selPedido:checked").length === 3, "toque no card seleciona de novo");
   const sel = d.getElementById("motoboyDespacho");
-  sel.value = "m2"; sel.dispatchEvent(new w.Event("change"));
+  sel.value = "m2"; sel.dispatchEvent(new w.Event("change", { bubbles: true }));
   d.getElementById("chatTexto").value = "mensagem sendo digitada";
 
   // Refresh automático (o polling de 8s chama render de novo)
@@ -768,7 +782,7 @@ for (const caminho of comApk([join(raiz, "web", "motoboy.html"), join(apkWww, "m
      "sem botões/deep links separados de Waze ou Maps");
   ok(w.eval("urlRotaGenerica(-15.82,-48.1)") === "geo:-15.82,-48.1?q=-15.82,-48.1",
      "intent genérica geo: com as coordenadas do cliente");
-  ok(botoesRota[0].getAttribute("onclick").includes("iniciarRota(-15.82,-48.1)"),
+  ok(botoesRota[0].getAttribute("data-acao") === "iniciarRota" && botoesRota[0].getAttribute("data-args") === "-15.82,-48.1",
      "botão dispara a rota para as coordenadas do pedido");
   // Bug v1.4: fallback por timer abria o Google Maps sozinho enquanto o
   // popup do Android esperava a escolha. Um clique = UM disparo geo:, só.
@@ -1206,7 +1220,7 @@ for (const [rotulo, caminho] of comApk([
      rotulo + ": banner de cancelamento recusado no card");
   // Seleção + texto digitado + rolagem sobrevivem ao refresh manual
   const caixa = d.querySelector('.selPedido[value="p2"]');
-  caixa.checked = true; caixa.dispatchEvent(new w.Event("change"));
+  caixa.checked = true; caixa.dispatchEvent(new w.Event("change", { bubbles: true }));
   d.getElementById("obs-p2").value = "sem cebola";
   let rolouPara = null;
   Object.defineProperty(w, "scrollY", { value: 420, configurable: true });
@@ -1287,15 +1301,21 @@ for (const [rotulo, caminho] of comApk([
      rotulo + " motoboy: sem botão nem chamada de cancelamento");
 }
 
-// Estrutura HTML íntegra: um único <style> e </head> antes do <body> (regressão /plataforma)
+// Estrutura HTML íntegra (refatoração etapas 1-2): CSS externo
+// (tela + comum + ajustes, nesta ordem) e </head> antes do <body>.
 for (const arq of ["painel.html", "motoboy.html", "plataforma.html"]) {
-  const h = readFileSync(join(raiz, "web", arq), "utf8");
-  ok((h.match(/<style>/g) || []).length === 1 && (h.match(/<\/style>/g) || []).length === 1
-     && h.indexOf("</head>") > -1 && h.indexOf("</head>") < h.indexOf("<body"),
-     arq + " com estrutura head/style íntegra");
+  const tela = arq.replace(".html", "");
+  const bruto = readFileSyncBruto(join(raiz, "web", arq), "utf8");
+  const ordem = [`href="${tela}/${tela}.css"`, 'href="comum/tokens.css"',
+    'href="comum/base.css"', 'href="comum/componentes.css"', `href="${tela}/ajustes.css"`]
+    .map((trecho) => bruto.indexOf(trecho));
+  ok(!bruto.includes("<style>") && ordem.every((i) => i > -1)
+     && ordem.every((v, i) => i === 0 || ordem[i - 1] < v)
+     && bruto.indexOf("</head>") > -1 && bruto.indexOf("</head>") < bruto.indexOf("<body"),
+     arq + " com estrutura head/CSS externo íntegra");
 }
 
-// XSS em onclick com nome/login: esc() sozinho não basta (o navegador
+// XSS em data-args com nome/login: esc() sozinho não basta (o navegador
 // decodifica &#39; antes do JS). Todas as telas usam escJs (JSON+esc).
 for (const [rotulo, caminho] of comApk([
   ["web painel", join(raiz, "web", "painel.html")],
@@ -1305,7 +1325,7 @@ for (const [rotulo, caminho] of comApk([
   const html = readFileSync(caminho, "utf8");
   ok(html.includes("const escJs") && html.includes("escJs(")
      && !/esc\([^)]*\)\.replace/.test(html),
-     rotulo + ": onclick com texto usa escJs, sem o padrão vulnerável");
+     rotulo + ": data-args com texto usa escJs, sem o padrão vulnerável");
   // Nome malicioso com aspas vira string JS inofensiva.
   const esc = s2 => String(s2 ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const escJs = s2 => esc(JSON.stringify(String(s2 ?? '')));
@@ -1468,8 +1488,8 @@ for (const [rotulo, caminho] of comApk([
      && htmlPlatV119.includes("Pausar serviço")
      && htmlPlatV119.includes("Pausar automaticamente se não renovar em 5 dias"),
      "v1.19 plataforma: confirmar pagamento e renovar mês é a ação principal, com pausa manual/automática");
-  ok(htmlPlatV119.includes("exportarMotoboys('pdf')")
-     && htmlPlatV119.includes("exportarMotoboys('xlsx')")
+  ok(htmlPlatV119.includes('data-acao="exportarMotoboys" data-args="\'pdf\'"')
+     && htmlPlatV119.includes('data-acao="exportarMotoboys" data-args="\'xlsx\'"')
      && htmlPlatV119.includes("exportarCpfCompleto")
      && htmlPlatV119.includes("/api/plataforma/motoboys/exportar")
      && htmlPlatV119.includes("baixarArquivo"),
@@ -1483,12 +1503,12 @@ for (const [rotulo, caminho] of comApk([
 
   // v1.20: card pausado legível, extrato de pagamentos, rotas por loja
   ok(!htmlPainelV119.includes("var(--superficie") && !htmlPainelV119.includes("var(--fundo)")
-     && /id="avisoAssinatura"[^>]*background:var\(--cartao\);color:var\(--texto\)/.test(htmlPainelV119)
+     && /class="u17" id="avisoAssinatura"/.test(htmlPainelV119) && htmlPainelV119.includes("background:var(--cartao);color:var(--texto)")
      && htmlPainelV119.split("Favor entrar em contato com o administrador do RotaCerta para reativar").length - 1 === 1,
      "v1.20 painel: card pausado com fundo do tema, texto legível e sem duplicar");
   ok(htmlPlatV119.includes("Extrato de pagamentos")
-     && htmlPlatV119.includes("exportarExtratoPagamentos('pdf')")
-     && htmlPlatV119.includes("exportarExtratoPagamentos('xlsx')")
+     && htmlPlatV119.includes('data-acao="exportarExtratoPagamentos" data-args="\'pdf\'"')
+     && htmlPlatV119.includes('data-acao="exportarExtratoPagamentos" data-args="\'xlsx\'"')
      && htmlPlatV119.includes("/api/plataforma/pagamentos"),
      "v1.20 plataforma: extrato de pagamentos com filtro, total e PDF/Excel");
   ok(htmlPlatV119.includes("Lojas e rotas realizadas")
@@ -2035,6 +2055,29 @@ for (const [rotulo, caminho] of comApk([
   ok(/header\.topo\{[^}]*flex-wrap:wrap/.test(painel131)
      || /@media\(max-width:760px\)\{\s*header\.topo\{flex-wrap:wrap\}/.test(painel131),
      "v1.31 painel: cabeçalho com flex-wrap (U2 não regride)");
+}
+
+// ---- v1.45 revisao Marina/Livia: regressoes da refatoracao ----
+{
+  const bruto = (t) => readFileSync(join(raiz, "web", t), "utf8");
+  for (const nome of ["painel.html", "motoboy.html", "plataforma.html"]) {
+    const html = bruto(nome);
+    // Atributo duplicado numa tag e descartado pelo HTML (dialog).
+    const duplicado = [...html.matchAll(/<([a-z]+)([^>]*)>/g)].some((m) => {
+      const attrs = [...m[2].matchAll(/\s([a-z-]+)=/g)].map((a) => a[1]);
+      return new Set(attrs).size !== attrs.length;
+    });
+    ok(!duplicado, `v1.45 ${nome}: nenhum atributo duplicado em tag`);
+  }
+  const painelJs = bruto("painel/painel.js");
+  ok(painelJs.includes("btnDesconectar.style.display =")
+     && painelJs.includes("? 'inline-block' : 'none'"),
+     "v1.45 painel: Desconectar iFood mostra com display explicito (u4)");
+  ok(painelJs.includes("$('chatVoltar').style.display = 'inline-block'"),
+     "v1.45 painel: voltar do chat mostra com display explicito (u4)");
+  const modalJs = bruto("comum/modal.js");
+  ok(modalJs.includes("addEventListener('cancel'") && modalJs.includes("addEventListener('click', modalCliqueFundo)"),
+     "v1.45 modal: cancel e clique no fundo com listeners proprios");
 }
 
 console.log(`\nUI: ${passou} passaram, ${falhou} falharam` + (puladosApk ? `, ${puladosApk} seções do APK puladas (repo irmão ausente)` : ""));
